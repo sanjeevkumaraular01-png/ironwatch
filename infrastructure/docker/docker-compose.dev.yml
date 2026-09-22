@@ -1,0 +1,83 @@
+name: nexusbmc-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nexusbmc-dev-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nexusbmc
+      POSTGRES_USER: nexusbmc
+      POSTGRES_PASSWORD: nexusbmc_password
+    volumes:
+      - dev_postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexusbmc -d nexusbmc"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: nexusbmc-dev-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - dev_redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Bull Board (queue monitoring UI)
+  bull-board:
+    image: deadly0/bull-board
+    container_name: nexusbmc-dev-bull-board
+    restart: unless-stopped
+    depends_on:
+      - redis
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      BULL_PREFIX: bull
+    ports:
+      - "3001:3000"
+
+  # pgAdmin for database management
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: nexusbmc-dev-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@nexusbmc.local
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    volumes:
+      - dev_pgadmin_data:/var/lib/pgadmin
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+
+  # Redis Insight (Redis monitoring)
+  redis-insight:
+    image: redis/redisinsight:latest
+    container_name: nexusbmc-dev-redis-insight
+    restart: unless-stopped
+    ports:
+      - "5540:5540"
+    volumes:
+      - dev_redis_insight:/data
+    depends_on:
+      - redis
+
+volumes:
+  dev_postgres_data:
+  dev_redis_data:
+  dev_pgadmin_data:
+  dev_redis_insight:

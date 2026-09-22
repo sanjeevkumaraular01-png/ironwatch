@@ -1,0 +1,471 @@
+'use client';
+
+import { useState, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { toast } from 'sonner';
+import { useAssets, useCreateAsset, useDeleteAsset, type AssetStatus, type AssetType, type AssetFilters } from '@/hooks/use-assets';
+import { apiPatch } from '@/lib/api';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { AssetTypeIcon, assetTypeLabel } from '@/components/assets/asset-type-icon';
+import { DataCenterLoader } from '@/components/ui/data-center-loader';
+import { EmptyState } from '@/components/ui/empty-state';
+import * as Dialog from '@radix-ui/react-dialog';
+import * as Select from '@radix-ui/react-select';
+import { formatDistanceToNow } from 'date-fns';
+import {
+  Search,
+  Plus,
+  Server,
+  Trash2,
+  Tag,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  X,
+  Check,
+  Filter,
+  Loader2,
+} from 'lucide-react';
+
+const ASSET_STATUSES: AssetStatus[] = ['ONLINE', 'OFFLINE', 'DEGRADED', 'CRITICAL', 'MAINTENANCE', 'UNKNOWN'];
+const ASSET_TYPES: AssetType[] = ['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'UNKNOWN'];
+
+const addAssetSchema = z.object({
+  hostname: z.string().min(1, 'Hostname is required'),
+  ipAddress: z.string().min(1, 'IP address is required'),
+  ipmiAddress: z.string().optional(),
+  type: z.enum(['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'UNKNOWN']),
+  vendor: z.string().optional(),
+  model: z.string().optional(),
+  datacenter: z.string().optional(),
+});
+
+type AddAssetFormData = z.infer<typeof addAssetSchema>;
+
+export default function AssetsPage() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<AssetStatus | ''>(
+    (searchParams.get('status') as AssetStatus) || '',
+  );
+  const [typeFilter, setTypeFilter] = useState<AssetType | ''>('');
+  const [datacenterFilter, setDatacenterFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [addOpen, setAddOpen] = useState(false);
+
+  const filters: AssetFilters = {
+    page,
+    limit: 20,
+    ...(search && { search }),
+    ...(statusFilter && { status: statusFilter }),
+    ...(typeFilter && { type: typeFilter }),
+    ...(datacenterFilter && { datacenter: datacenterFilter }),
+  };
+
+  const qc = useQueryClient();
+  const { data, isLoading, isFetching, isError, refetch } = useAssets(filters);
+  const createAsset = useCreateAsset();
+  const deleteAsset = useDeleteAsset();
+
+  const assets = data?.items ?? [];
+  const totalPages = data?.totalPages ?? 1;
+
+  const form = useForm<AddAssetFormData>({
+    resolver: zodResolver(addAssetSchema),
+    defaultValues: { type: 'SERVER', hostname: '', ipAddress: '' },
+  });
+
+  const handleAddAsset = (formData: AddAssetFormData) => {
+    setAddOpen(false);
+    form.reset();
+    const tid = toast.loading('Adding asset...');
+    const cleaned = Object.fromEntries(
+      Object.entries(formData).filter(([, v]) => v !== '' && v !== undefined),
+    ) as AddAssetFormData;
+    createAsset.mutate(cleaned, {
+      onSuccess: () => toast.success('Asset added', { id: tid }),
+      onError: () => {
+        toast.error('Failed to add asset', { id: tid });
+        setAddOpen(true);
+      },
+    });
+  };
+
+  const handleDelete = async (id: string, hostname: string) => {
+    if (!confirm(`Delete asset "${hostname}"? This action cannot be undone.`)) return;
+    try {
+      await deleteAsset.mutateAsync(id);
+      toast.success('Asset deleted');
+      setSelectedIds((prev) => { const next = new Set(prev); next.delete(id); return next; });
+    } catch {
+      toast.error('Failed to delete asset');
+    }
+  };
+
+  const handleBulkTag = async () => {
+    const input = window.prompt('Enter comma-separated tags to add to selected assets:');
+    if (input === null) return;
+    const newTags = input.split(',').map((t) => t.trim()).filter(Boolean);
+    if (newTags.length === 0) { toast.error('No tags entered'); return; }
+    const ids = Array.from(selectedIds);
+    let failed = 0;
+    for (const id of ids) {
+      try { await apiPatch(`/assets/${id}`, { tags: newTags }); } catch { failed++; }
+    }
+    qc.invalidateQueries({ queryKey: ['assets'] });
+    if (failed === 0) toast.success(`Tagged ${ids.length} assets`);
+    else toast.error(`Failed to tag ${failed} assets`);
+  };
+
+  const handleBulkDelete = async () => {
+    if (!confirm(`Delete ${selectedIds.size} selected assets?`)) return;
+    const ids = Array.from(selectedIds);
+    let failed = 0;
+    for (const id of ids) {
+      try { await deleteAsset.mutateAsync(id); } catch { failed++; }
+    }
+    setSelectedIds(new Set());
+    if (failed === 0) toast.success(`Deleted ${ids.length} assets`);
+    else toast.error(`Failed to delete ${failed} assets`);
+  };
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const allSelected = assets.length > 0 && assets.every((a) => selectedIds.has(a.id));
+  const toggleAll = () => {
+    if (allSelected) setSelectedIds(new Set());
+    else setSelectedIds(new Set(assets.map((a) => a.id)));
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-foreground">Assets</h1>
+          <p className="text-sm text-muted-foreground">
+            {data?.total ?? 0} total assets
+          </p>
+        </div>
+        <Dialog.Root open={addOpen} onOpenChange={setAddOpen}>
+          <Dialog.Trigger asChild>
+            <button className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity">
+              <Plus className="h-4 w-4" />
+              Add Asset
+            </button>
+          </Dialog.Trigger>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-40 bg-background/60 backdrop-blur-sm" />
+            <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-6 shadow-xl">
+              <div className="mb-5 flex items-center justify-between">
+                <Dialog.Title className="text-lg font-semibold text-foreground">Add Asset</Dialog.Title>
+                <Dialog.Close asChild>
+                  <button className="rounded-md p-1 text-muted-foreground hover:bg-accent"><X className="h-4 w-4" /></button>
+                </Dialog.Close>
+              </div>
+              <form onSubmit={form.handleSubmit(handleAddAsset)} className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <FormField label="Hostname" error={form.formState.errors.hostname?.message}>
+                    <input {...form.register('hostname')} placeholder="server01.corp.local" className="form-input" />
+                  </FormField>
+                  <FormField label="IP Address" error={form.formState.errors.ipAddress?.message}>
+                    <input {...form.register('ipAddress')} placeholder="192.168.1.10" className="form-input" />
+                  </FormField>
+                </div>
+                <FormField label="IPMI/BMC Address" error={form.formState.errors.ipmiAddress?.message}>
+                  <input {...form.register('ipmiAddress')} placeholder="192.168.100.10 (optional)" className="form-input" />
+                </FormField>
+                <div className="grid grid-cols-2 gap-4">
+                  <FormField label="Type">
+                    <select {...form.register('type')} className="form-input">
+                      {ASSET_TYPES.map((t) => <option key={t} value={t}>{assetTypeLabel(t)}</option>)}
+                    </select>
+                  </FormField>
+                  <FormField label="Vendor">
+                    <input {...form.register('vendor')} placeholder="Dell, HPE..." className="form-input" />
+                  </FormField>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <FormField label="Model">
+                    <input {...form.register('model')} placeholder="PowerEdge R750" className="form-input" />
+                  </FormField>
+                  <FormField label="Datacenter">
+                    <input {...form.register('datacenter')} placeholder="DC1" className="form-input" />
+                  </FormField>
+                </div>
+                <div className="flex justify-end gap-3 pt-2">
+                  <Dialog.Close asChild>
+                    <button type="button" className="rounded-lg border border-border px-4 py-2 text-sm text-foreground hover:bg-accent transition-colors">Cancel</button>
+                  </Dialog.Close>
+                  <button
+                    type="submit"
+                    disabled={createAsset.isPending}
+                    className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                  >
+                    {createAsset.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Add Asset
+                  </button>
+                </div>
+              </form>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <input
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            placeholder="Search by hostname, IP, model..."
+            className="w-full rounded-lg border border-border bg-background pl-9 pr-4 py-2 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+          />
+        </div>
+        <SelectFilter
+          value={statusFilter}
+          onChange={(v) => { setStatusFilter(v as AssetStatus | ''); setPage(1); }}
+          placeholder="All Statuses"
+          options={ASSET_STATUSES.map((s) => ({ value: s, label: s }))}
+        />
+        <SelectFilter
+          value={typeFilter}
+          onChange={(v) => { setTypeFilter(v as AssetType | ''); setPage(1); }}
+          placeholder="All Types"
+          options={ASSET_TYPES.map((t) => ({ value: t, label: assetTypeLabel(t) }))}
+        />
+        <input
+          value={datacenterFilter}
+          onChange={(e) => { setDatacenterFilter(e.target.value); setPage(1); }}
+          placeholder="Datacenter..."
+          className="rounded-lg border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary w-32"
+        />
+        {(statusFilter || typeFilter || datacenterFilter || search) && (
+          <button
+            onClick={() => { setStatusFilter(''); setTypeFilter(''); setDatacenterFilter(''); setSearch(''); setPage(1); }}
+            className="flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-accent transition-colors"
+          >
+            <X className="h-3.5 w-3.5" />
+            Clear
+          </button>
+        )}
+      </div>
+
+      {/* Bulk actions */}
+      {selectedIds.size > 0 && (
+        <div className="flex items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-2">
+          <span className="text-sm text-foreground">{selectedIds.size} selected</span>
+          <button
+            onClick={handleBulkDelete}
+            className="flex items-center gap-1.5 rounded-md bg-red-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-600 transition-colors"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete
+          </button>
+          <button
+            onClick={handleBulkTag}
+            className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent transition-colors"
+          >
+            <Tag className="h-3.5 w-3.5" />
+            Tag
+          </button>
+          <button
+            onClick={() => setSelectedIds(new Set())}
+            className="ml-auto text-xs text-muted-foreground hover:text-foreground"
+          >
+            Clear selection
+          </button>
+        </div>
+      )}
+
+      {/* Table */}
+      <div className="rounded-xl border border-border bg-card overflow-hidden">
+        {isLoading ? (
+          <DataCenterLoader label="Loading assets..." className="h-64" />
+        ) : isError ? (
+          <div className="flex h-64 flex-col items-center justify-center gap-3">
+            <p className="text-sm text-muted-foreground">Failed to load assets — is the backend running?</p>
+            <button
+              onClick={() => refetch()}
+              className="rounded-lg border border-border px-4 py-2 text-sm text-foreground hover:bg-accent"
+            >
+              Retry
+            </button>
+          </div>
+        ) : assets.length === 0 ? (
+          <EmptyState
+            icon={Server}
+            title="No assets found"
+            description="Add your first asset or adjust the filters."
+            action={
+              <button
+                onClick={() => setAddOpen(true)}
+                className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+              >
+                <Plus className="h-4 w-4" />
+                Add Asset
+              </button>
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border bg-muted/40">
+                  <th className="w-10 px-4 py-3 text-left">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={toggleAll}
+                      className="rounded border-border"
+                    />
+                  </th>
+                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Hostname</th>
+                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">IP Address</th>
+                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Type</th>
+                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Vendor / Model</th>
+                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Status</th>
+                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Last Seen</th>
+                  <th className="px-4 py-3 text-right font-medium text-muted-foreground">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {assets.map((asset) => (
+                  <tr
+                    key={asset.id}
+                    className="group hover:bg-accent/30 transition-colors cursor-pointer"
+                    onClick={() => router.push(`/assets/${asset.id}`)}
+                  >
+                    <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(asset.id)}
+                        onChange={() => toggleSelect(asset.id)}
+                        className="rounded border-border"
+                      />
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="font-medium text-foreground">{asset.hostname}</span>
+                      {asset.displayName && asset.displayName !== asset.hostname && (
+                        <span className="ml-1.5 text-xs text-muted-foreground">({asset.displayName})</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{asset.ipAddress}</td>
+                    <td className="px-4 py-3">
+                      <AssetTypeIcon type={asset.type} showLabel />
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground">
+                      {[asset.vendor, asset.model].filter(Boolean).join(' ') || '—'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <StatusBadge status={asset.status} />
+                    </td>
+                    <td className="px-4 py-3 text-xs text-muted-foreground">
+                      {asset.lastSeen
+                        ? formatDistanceToNow(new Date(asset.lastSeen), { addSuffix: true })
+                        : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        onClick={() => handleDelete(asset.id, asset.hostname)}
+                        className="invisible rounded-md p-1.5 text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-colors group-hover:visible"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between text-sm text-muted-foreground">
+          <span>
+            Page {page} of {totalPages} ({data?.total ?? 0} total)
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page === 1}
+              className="rounded-md border border-border p-1.5 hover:bg-accent disabled:opacity-50 transition-colors"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page === totalPages}
+              className="rounded-md border border-border p-1.5 hover:bg-accent disabled:opacity-50 transition-colors"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
+
+function FormField({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium text-foreground">{label}</label>
+      {children}
+      {error && <p className="text-xs text-red-500">{error}</p>}
+    </div>
+  );
+}
+
+function SelectFilter({
+  value,
+  onChange,
+  placeholder,
+  options,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  options: { value: string; label: string }[];
+}) {
+  return (
+    <Select.Root value={value || 'all'} onValueChange={(v) => onChange(v === 'all' ? '' : v)}>
+      <Select.Trigger className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground hover:bg-accent outline-none min-w-[130px]">
+        <Select.Value placeholder={placeholder} />
+        <Select.Icon><ChevronDown className="h-3.5 w-3.5 text-muted-foreground" /></Select.Icon>
+      </Select.Trigger>
+      <Select.Portal>
+        <Select.Content className="z-50 rounded-lg border border-border bg-popover p-1 shadow-lg">
+          <Select.Viewport>
+            <Select.Item value="all" className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground outline-none hover:bg-accent cursor-pointer">
+              <Select.ItemText>{placeholder}</Select.ItemText>
+              <Select.ItemIndicator><Check className="h-3.5 w-3.5" /></Select.ItemIndicator>
+            </Select.Item>
+            {options.map((opt) => (
+              <Select.Item key={opt.value} value={opt.value} className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-foreground outline-none hover:bg-accent cursor-pointer">
+                <Select.ItemText>{opt.label}</Select.ItemText>
+                <Select.ItemIndicator><Check className="h-3.5 w-3.5" /></Select.ItemIndicator>
+              </Select.Item>
+            ))}
+          </Select.Viewport>
+        </Select.Content>
+      </Select.Portal>
+    </Select.Root>
+  );
+}

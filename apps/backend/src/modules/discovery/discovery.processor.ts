@@ -1,0 +1,191 @@
+import { Logger } from '@nestjs/common';
+import { Process, Processor } from '@nestjs/bull';
+import type { Job } from 'bull';
+import * as dns from 'dns/promises';
+import * as https from 'https';
+import axios from 'axios';
+import { AssetType } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ping, probePort, rmcpPing } from '../../common/utils/network.util';
+import { DiscoveryService } from './discovery.service';
+
+interface ScanJobData {
+  jobId: string;
+  orgId: string;
+  cidrRange: string;
+  protocols: string[];
+  timeout?: number;
+  ports?: number[];
+}
+
+const MAX_HOSTS = 4096;
+const CONCURRENCY = 32;
+const PROTOCOL_PORTS: Record<string, number> = { SSH: 22, HTTP: 80, HTTPS: 443, REDFISH: 443, IPMI: 623 };
+
+function expandCidr(cidr: string): string[] {
+  const [ip, prefixStr] = cidr.split('/');
+  const prefix = Number(prefixStr ?? 32);
+  const octets = ip.split('.').map(Number);
+  if (octets.length !== 4 || octets.some((o) => isNaN(o) || o < 0 || o > 255) || prefix < 0 || prefix > 32) {
+    throw new Error(`Invalid CIDR: ${cidr}`);
+  }
+  const base = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+  const size = 2 ** (32 - prefix);
+  const network = prefix === 0 ? 0 : (base & (~0 << (32 - prefix))) >>> 0;
+  const start = size > 2 ? network + 1 : network;
+  const end = size > 2 ? network + size - 2 : network + size - 1;
+  const hosts: string[] = [];
+  for (let n = start; n <= end && hosts.length < MAX_HOSTS; n++) {
+    hosts.push([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.'));
+  }
+  return hosts;
+}
+
+async function probeRedfish(ip: string, timeoutMs: number): Promise<{ vendor?: string; model?: string } | null> {
+  try {
+    const res = await axios.get(`https://${ip}/redfish/v1`, {
+      timeout: timeoutMs,
+      httpsAgent: new https.Agent({ rejectUnauthorized: false }),
+      validateStatus: () => true,
+    });
+    if (res.status >= 200 && res.status < 300 && res.data && typeof res.data === 'object' && 'RedfishVersion' in res.data) {
+      const d = res.data as { Vendor?: string; Product?: string; Oem?: Record<string, unknown> };
+      const vendor = d.Vendor ?? (d.Oem ? Object.keys(d.Oem)[0] : undefined);
+      return { vendor, model: d.Product };
+    }
+  } catch {
+    // not a Redfish endpoint
+  }
+  return null;
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+@Processor('discovery')
+export class DiscoveryProcessor {
+  private readonly logger = new Logger(DiscoveryProcessor.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly discoveryService: DiscoveryService,
+  ) {}
+
+  @Process('scan')
+  async scan(job: Job<ScanJobData>) {
+    const { jobId, cidrRange, protocols = [], timeout = 2000 } = job.data;
+    const upperProtocols = protocols.map((p) => String(p).toUpperCase());
+    const useIcmp = upperProtocols.includes('ICMP') || upperProtocols.length === 0;
+    const ports = Array.from(
+      new Set([...(job.data.ports ?? []), ...upperProtocols.map((p) => PROTOCOL_PORTS[p]).filter(Boolean)]),
+    );
+
+    this.logger.log(`Scan ${jobId}: ${cidrRange} protocols=${upperProtocols.join(',')} ports=${ports.join(',')}`);
+
+    let hosts: string[];
+    try {
+      hosts = expandCidr(cidrRange);
+    } catch (err) {
+      await this.discoveryService.markJobFailed(jobId, err instanceof Error ? err.message : String(err));
+      return;
+    }
+
+    let discovered = 0;
+    let skipped = 0;
+    let failed = 0;
+    let scanned = 0;
+    const useIpmi = upperProtocols.includes('IPMI');
+    const total = hosts.length;
+
+    await this.prisma.discoveryJob.update({
+      where: { id: jobId },
+      data: { totalHosts: total, options: { timeout, ports: job.data.ports ?? [], progress: 0 } },
+    });
+
+    const reportProgress = async (force = false) => {
+      if (!force) scanned++;
+      if (!force && scanned % 16 !== 0) return;
+      const progress = Math.min(100, Math.round((scanned / Math.max(1, total)) * 100));
+      await this.prisma.discoveryJob
+        .update({ where: { id: jobId }, data: { discoveredHosts: discovered, options: { timeout, ports: job.data.ports ?? [], progress } } })
+        .catch(() => undefined);
+    };
+
+    try {
+      await mapLimit(hosts, CONCURRENCY, async (ip) => {
+        try {
+          const [rtt, ipmi] = await Promise.all([
+            useIcmp ? ping(ip, timeout) : Promise.resolve(null),
+            useIpmi ? rmcpPing(ip, timeout) : Promise.resolve(false),
+          ]);
+          const portResults = await Promise.all(ports.map((p) => probePort(ip, p, timeout)));
+          const openPorts = ports.filter((_, i) => portResults[i]);
+          const isOnline = rtt !== null || ipmi || openPorts.length > 0;
+
+          if (!isOnline) {
+            skipped++;
+            await reportProgress();
+            return;
+          }
+
+          const redfish = openPorts.includes(443) ? await probeRedfish(ip, timeout) : null;
+          const hostname = await dns.reverse(ip).then((n) => n[0]).catch(() => undefined);
+
+          let detectedType: AssetType = 'UNKNOWN';
+          if (redfish) detectedType = 'BMC';
+          else if (ipmi) detectedType = 'BMC';
+          else if (openPorts.includes(22) || openPorts.includes(623)) detectedType = 'SERVER';
+
+          const protocolMap: Record<string, boolean> = { icmp: rtt !== null };
+          for (const p of upperProtocols) {
+            const port = PROTOCOL_PORTS[p];
+            if (port) protocolMap[p.toLowerCase()] = openPorts.includes(port);
+          }
+          if (ipmi) protocolMap.ipmi = true;
+          if (redfish) protocolMap.redfish = true;
+
+          await this.prisma.discoveryResult.create({
+            data: {
+              jobId,
+              ipAddress: ip,
+              hostname,
+              isOnline: true,
+              responseTimeMs: rtt ?? undefined,
+              detectedType,
+              vendor: redfish?.vendor,
+              model: redfish?.model,
+              openPorts,
+              protocols: protocolMap,
+              rawData: redfish ? { redfish } : {},
+              processedAt: new Date(),
+            },
+          });
+          discovered++;
+          await reportProgress();
+        } catch (err) {
+          failed++;
+          await reportProgress();
+          this.logger.warn(`Scan ${jobId}: ${ip} failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      });
+
+      await reportProgress(true);
+      await this.discoveryService.markJobComplete(jobId, { discovered, failed, skipped });
+      this.logger.log(`Scan ${jobId} complete: ${discovered} online, ${skipped} offline, ${failed} errors`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.error(`Scan ${jobId} failed: ${msg}`);
+      await this.discoveryService.markJobFailed(jobId, msg);
+    }
+  }
+}

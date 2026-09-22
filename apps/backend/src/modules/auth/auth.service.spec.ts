@@ -1,0 +1,442 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { AuthProvider } from '@prisma/client';
+
+import { PrismaService } from '../../prisma/prisma.service';
+import { MfaService } from './mfa.service';
+import { LdapService } from './ldap.service';
+import { AuditService } from '../audit/audit.service';
+
+// ---------------------------------------------------------------------------
+// Mock argon2 to avoid slow hashing in unit tests (ESM: register the mock
+// before importing anything that depends on argon2)
+// ---------------------------------------------------------------------------
+const argon2Mock = {
+  verify: jest.fn(),
+  hash: jest.fn().mockResolvedValue('$argon2id$hashed'),
+};
+jest.unstable_mockModule('argon2', () => ({ ...argon2Mock, default: argon2Mock }));
+
+const argon2 = argon2Mock;
+const { TokenService } = await import('./token.service');
+const { AuthService } = await import('./auth.service');
+type AuthServiceT = InstanceType<typeof AuthService>;
+
+// ---------------------------------------------------------------------------
+// Shared mock data
+// ---------------------------------------------------------------------------
+
+const baseUser = {
+  id: 'user-1',
+  email: 'alice@example.com',
+  username: 'alice',
+  passwordHash: '$argon2id$hashed',
+  firstName: 'Alice',
+  lastName: 'Smith',
+  isSuperAdmin: false,
+  mfaEnabled: false,
+  mfaSecret: null,
+  mfaBackupCodes: [],
+  avatarUrl: null,
+  isActive: true,
+  authProvider: AuthProvider.LOCAL,
+  lockedUntil: null,
+  failedLoginAttempts: 0,
+  lastLoginAt: null,
+  lastLoginIp: null,
+  memberships: [],
+};
+
+const tokenPair = { accessToken: 'access.jwt', refreshToken: 'raw-refresh', expiresIn: 900 };
+
+// ---------------------------------------------------------------------------
+// Mock factories
+// ---------------------------------------------------------------------------
+
+const prismaMock = {
+  user: {
+    findFirst: jest.fn(),
+    findUnique: jest.fn(),
+    findUniqueOrThrow: jest.fn(),
+    update: jest.fn(),
+    create: jest.fn(),
+  },
+  session: {
+    create: jest.fn(),
+    update: jest.fn(),
+    updateMany: jest.fn(),
+  },
+  refreshToken: {
+    findMany: jest.fn(),
+  },
+};
+
+const tokenServiceMock = {
+  generateTokenPair: jest.fn().mockResolvedValue(tokenPair),
+  rotateRefreshToken: jest.fn().mockResolvedValue(tokenPair),
+  revokeAllUserTokens: jest.fn().mockResolvedValue(undefined),
+};
+
+const mfaServiceMock = {
+  verifyToken: jest.fn().mockReturnValue(true),
+  generateSecret: jest.fn().mockReturnValue('MFASECRET'),
+  generateSetupData: jest.fn().mockResolvedValue({
+    secret: 'MFASECRET',
+    qrCodeUrl: 'data:image/png;base64,QR',
+    backupCodes: ['AAAA1111'],
+  }),
+  generateBackupCodes: jest.fn().mockReturnValue(['BACKUP1']),
+  hashBackupCode: jest.fn().mockReturnValue('hashed_backup'),
+  validateBackupCode: jest.fn().mockReturnValue(0),
+};
+
+const ldapServiceMock = {
+  authenticate: jest.fn(),
+};
+
+const auditServiceMock = {
+  log: jest.fn().mockResolvedValue(undefined),
+};
+
+const configServiceMock = {
+  get: jest.fn().mockReturnValue(undefined),
+};
+
+// ---------------------------------------------------------------------------
+// Suite
+// ---------------------------------------------------------------------------
+
+describe('AuthService', () => {
+  let service: AuthServiceT;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+
+    // Default: password is valid
+    argon2.verify.mockResolvedValue(true);
+
+    // Default: session create returns an id
+    prismaMock.session.create.mockResolvedValue({ id: 'session-1' });
+    prismaMock.user.update.mockResolvedValue(baseUser);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        AuthService,
+        { provide: PrismaService, useValue: prismaMock },
+        { provide: TokenService, useValue: tokenServiceMock },
+        { provide: MfaService, useValue: mfaServiceMock },
+        { provide: LdapService, useValue: ldapServiceMock },
+        { provide: ConfigService, useValue: configServiceMock },
+        { provide: AuditService, useValue: auditServiceMock },
+      ],
+    }).compile();
+
+    service = module.get(AuthService);
+  });
+
+  // -------------------------------------------------------------------------
+  // login() – success path
+  // -------------------------------------------------------------------------
+
+  describe('login() – success', () => {
+    beforeEach(() => {
+      prismaMock.user.findFirst.mockResolvedValue({ ...baseUser });
+    });
+
+    it('returns tokens and user info on valid credentials', async () => {
+      const result = await service.login({ login: 'alice', password: 'password123' });
+
+      expect(result.tokens).toEqual(tokenPair);
+      expect(result.user.email).toBe('alice@example.com');
+      expect(result.requiresMfa).toBe(false);
+    });
+
+    it('calls TokenService.generateTokenPair with the user id', async () => {
+      await service.login({ login: 'alice', password: 'password123' });
+      expect(tokenServiceMock.generateTokenPair).toHaveBeenCalledWith(
+        'user-1',
+        expect.any(String),
+        expect.any(String),
+        expect.any(Boolean),
+        undefined, // orgId: baseUser has no memberships
+        undefined, // orgRole
+        expect.any(Boolean),
+        expect.any(String),
+      );
+    });
+
+    it('writes an audit LOGIN event', async () => {
+      await service.login({ login: 'alice', password: 'password123' }, '127.0.0.1');
+      expect(auditServiceMock.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'LOGIN', resource: 'auth' }),
+      );
+    });
+
+    it('resets failedLoginAttempts to 0 on success', async () => {
+      await service.login({ login: 'alice', password: 'pass' });
+      expect(prismaMock.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ failedLoginAttempts: 0 }),
+        }),
+      );
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // login() – wrong password
+  // -------------------------------------------------------------------------
+
+  describe('login() – invalid password', () => {
+    beforeEach(() => {
+      prismaMock.user.findFirst.mockResolvedValue({ ...baseUser });
+      argon2.verify.mockResolvedValue(false);
+      prismaMock.user.findUnique.mockResolvedValue({ failedLoginAttempts: 0 });
+    });
+
+    it('throws UnauthorizedException', async () => {
+      await expect(
+        service.login({ login: 'alice', password: 'wrong' }),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('increments failedLoginAttempts', async () => {
+      await expect(service.login({ login: 'alice', password: 'wrong' })).rejects.toThrow();
+      expect(prismaMock.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ failedLoginAttempts: 1 }),
+        }),
+      );
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // login() – account locked
+  // -------------------------------------------------------------------------
+
+  describe('login() – locked account', () => {
+    it('throws ForbiddenException when lockedUntil is in the future', async () => {
+      prismaMock.user.findFirst.mockResolvedValue({
+        ...baseUser,
+        lockedUntil: new Date(Date.now() + 60 * 60 * 1000),
+      });
+
+      await expect(
+        service.login({ login: 'alice', password: 'any' }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // login() – MFA required
+  // -------------------------------------------------------------------------
+
+  describe('login() – MFA flow', () => {
+    const mfaUser = { ...baseUser, mfaEnabled: true, mfaSecret: 'TOTP_SECRET' };
+
+    it('returns requiresMfa:true and no tokens when MFA code is absent', async () => {
+      prismaMock.user.findFirst.mockResolvedValue(mfaUser);
+
+      const result = await service.login({ login: 'alice', password: 'correct' });
+
+      expect(result.requiresMfa).toBe(true);
+      expect(result.tokens).toBeNull();
+    });
+
+    it('returns tokens when valid MFA code is supplied', async () => {
+      prismaMock.user.findFirst.mockResolvedValue(mfaUser);
+      mfaServiceMock.verifyToken.mockReturnValue(true);
+
+      const result = await service.login({
+        login: 'alice',
+        password: 'correct',
+        mfaCode: '123456',
+      });
+
+      expect(result.requiresMfa).toBe(false);
+      expect(result.tokens).toEqual(tokenPair);
+    });
+
+    it('throws UnauthorizedException when MFA code is invalid and no backup code matches', async () => {
+      prismaMock.user.findFirst.mockResolvedValue(mfaUser);
+      mfaServiceMock.verifyToken.mockReturnValue(false);
+      mfaServiceMock.validateBackupCode.mockImplementation(() => {
+        throw new BadRequestException('Invalid backup code');
+      });
+
+      await expect(
+        service.login({ login: 'alice', password: 'correct', mfaCode: '000000' }),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // login() – user not found
+  // -------------------------------------------------------------------------
+
+  it('throws UnauthorizedException when user does not exist', async () => {
+    prismaMock.user.findFirst.mockResolvedValue(null);
+
+    await expect(service.login({ login: 'nobody', password: 'x' })).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  // -------------------------------------------------------------------------
+  // refreshTokens()
+  // -------------------------------------------------------------------------
+
+  describe('refreshTokens()', () => {
+    const refreshEntry = {
+      id: 'rt-1',
+      tokenHash: 'hash',
+      expiresAt: new Date(Date.now() + 86400_000),
+      isRevoked: false,
+      user: { ...baseUser },
+    };
+
+    beforeEach(() => {
+      prismaMock.refreshToken.findMany.mockResolvedValue([refreshEntry]);
+      argon2.verify.mockResolvedValue(true);
+    });
+
+    it('returns a new token pair', async () => {
+      const result = await service.refreshTokens('raw-refresh-token');
+      expect(result).toEqual(tokenPair);
+    });
+
+    it('calls TokenService.rotateRefreshToken with correct args', async () => {
+      await service.refreshTokens('raw-refresh-token');
+      expect(tokenServiceMock.rotateRefreshToken).toHaveBeenCalledWith(
+        'raw-refresh-token',
+        'user-1',
+        'alice@example.com',
+        'alice',
+        false,
+      );
+    });
+
+    it('throws UnauthorizedException when no token hash matches', async () => {
+      argon2.verify.mockResolvedValue(false);
+      await expect(service.refreshTokens('bad-token')).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('throws UnauthorizedException when token has expired', async () => {
+      prismaMock.refreshToken.findMany.mockResolvedValue([
+        { ...refreshEntry, expiresAt: new Date(Date.now() - 1000) },
+      ]);
+      await expect(service.refreshTokens('raw-token')).rejects.toThrow(UnauthorizedException);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // logout()
+  // -------------------------------------------------------------------------
+
+  describe('logout()', () => {
+    it('revokes all tokens when logoutAll is true', async () => {
+      prismaMock.session.updateMany.mockResolvedValue({ count: 1 });
+      await service.logout('user-1', 'session-1', true);
+      expect(tokenServiceMock.revokeAllUserTokens).toHaveBeenCalledWith('user-1');
+    });
+
+    it('deactivates the single session when logoutAll is false', async () => {
+      prismaMock.session.update.mockResolvedValue({});
+      await service.logout('user-1', 'session-1', false);
+      expect(prismaMock.session.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'session-1' } }),
+      );
+    });
+
+    it('writes an audit LOGOUT event', async () => {
+      prismaMock.session.update.mockResolvedValue({});
+      await service.logout('user-1', 'session-1');
+      expect(auditServiceMock.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'LOGOUT', resource: 'auth' }),
+      );
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // setupMfa()
+  // -------------------------------------------------------------------------
+
+  describe('setupMfa()', () => {
+    it('returns secret and QR code URL', async () => {
+      prismaMock.user.findUniqueOrThrow.mockResolvedValue({ ...baseUser, mfaEnabled: false });
+
+      const result = await service.setupMfa('user-1');
+
+      expect(result.secret).toBe('MFASECRET');
+      expect(result.qrCodeUrl).toContain('data:image');
+    });
+
+    it('stores the generated secret on the user record', async () => {
+      prismaMock.user.findUniqueOrThrow.mockResolvedValue({ ...baseUser, mfaEnabled: false });
+
+      await service.setupMfa('user-1');
+
+      expect(prismaMock.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ mfaSecret: 'MFASECRET' }) }),
+      );
+    });
+
+    it('throws BadRequestException when MFA is already enabled', async () => {
+      prismaMock.user.findUniqueOrThrow.mockResolvedValue({ ...baseUser, mfaEnabled: true });
+
+      await expect(service.setupMfa('user-1')).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // verifyAndEnableMfa()
+  // -------------------------------------------------------------------------
+
+  describe('verifyAndEnableMfa()', () => {
+    it('enables MFA and returns backup codes on valid TOTP token', async () => {
+      prismaMock.user.findUniqueOrThrow.mockResolvedValue({
+        ...baseUser,
+        mfaSecret: 'TOTP_SECRET',
+      });
+      mfaServiceMock.verifyToken.mockReturnValue(true);
+
+      const result = await service.verifyAndEnableMfa('user-1', '123456');
+
+      expect(Array.isArray(result.backupCodes)).toBe(true);
+      expect(result.backupCodes.length).toBeGreaterThan(0);
+    });
+
+    it('sets mfaEnabled:true in the DB', async () => {
+      prismaMock.user.findUniqueOrThrow.mockResolvedValue({
+        ...baseUser,
+        mfaSecret: 'TOTP_SECRET',
+      });
+
+      await service.verifyAndEnableMfa('user-1', '123456');
+
+      expect(prismaMock.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ mfaEnabled: true }) }),
+      );
+    });
+
+    it('throws BadRequestException when MFA setup was not initiated (no secret)', async () => {
+      prismaMock.user.findUniqueOrThrow.mockResolvedValue({ ...baseUser, mfaSecret: null });
+
+      await expect(service.verifyAndEnableMfa('user-1', '123456')).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('throws BadRequestException when TOTP code is invalid', async () => {
+      prismaMock.user.findUniqueOrThrow.mockResolvedValue({
+        ...baseUser,
+        mfaSecret: 'TOTP_SECRET',
+      });
+      mfaServiceMock.verifyToken.mockReturnValue(false);
+
+      await expect(service.verifyAndEnableMfa('user-1', '000000')).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+  });
+});

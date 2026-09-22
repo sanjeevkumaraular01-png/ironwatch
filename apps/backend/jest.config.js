@@ -1,0 +1,50 @@
+/** @type {import('jest').Config} */
+// NestJS 12 ships ESM-only packages, so Jest must run in ESM mode:
+//   node --experimental-vm-modules <jest> (see the "test" scripts in package.json)
+module.exports = {
+  rootDir: 'src',
+  testRegex: '.*\\.spec\\.ts$',
+  moduleFileExtensions: ['js', 'json', 'ts'],
+  extensionsToTreatAsEsm: ['.ts'],
+  transform: {
+    '^.+\\.ts$': [
+      'ts-jest',
+      {
+        useESM: true,
+        isolatedModules: true,
+        tsconfig: '<rootDir>/../tsconfig.spec.json',
+      },
+    ],
+  },
+  setupFiles: ['<rootDir>/../jest.setup.ts'],
+  moduleNameMapper: {
+    '^(\\.{1,2}/.*)\\.js$': '$1',
+    '^@/(.*)$': '<rootDir>/$1',
+    '^@nexusbmc/shared(.*)$': '<rootDir>/../../packages/shared/src$1',
+    // CommonJS Nest add-ons require() the ESM-only @nestjs/common, which Jest cannot load
+    '^@nestjs/jwt$': '<rootDir>/../test/stubs/nestjs-jwt.ts',
+    '^@nestjs/passport$': '<rootDir>/../test/stubs/nestjs-passport.ts',
+    '^@nestjs/axios$': '<rootDir>/../test/stubs/nestjs-axios.ts',
+    '^@nestjs/throttler$': '<rootDir>/../test/stubs/nestjs-throttler.ts',
+  },
+  collectCoverageFrom: [
+    '**/*.(t|j)s',
+    '!**/*.module.ts',
+    '!**/main.ts',
+    '!**/*.dto.ts',
+    '!**/*.interface.ts',
+    '!**/*.decorator.ts',
+    '!**/*.config.ts',
+    '!**/index.ts',
+  ],
+  coverageDirectory: '../coverage',
+  testEnvironment: 'node',
+  coverageThreshold: {
+    global: {
+      branches: 60,
+      functions: 70,
+      lines: 70,
+      statements: 70,
+    },
+  },
+};

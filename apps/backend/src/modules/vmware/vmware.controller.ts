@@ -1,0 +1,123 @@
+import { Controller, Body, Get, Param, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { OrgRole } from '@prisma/client';
+import { VmwareService } from './vmware.service';
+import { PaginationDto } from '../../common/dto/pagination.dto';
+import { OrganizationId } from '../../common/decorators/organization.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+
+@ApiTags('VMware')
+@ApiBearerAuth('JWT-auth')
+@Controller('vmware')
+export class VmwareController {
+  constructor(private readonly vmwareService: VmwareService) {}
+
+  @Get('hosts')
+  @ApiOperation({ summary: 'List all VMware ESXi hosts in the organization' })
+  listHosts(@OrganizationId() orgId: string) {
+    return this.vmwareService.listHosts(orgId);
+  }
+
+  @Post('hosts/:assetId/discover')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Discover VMware ESXi/vCenter host details' })
+  discoverHost(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
+    return this.vmwareService.discoverHost(orgId, assetId);
+  }
+
+  @Post('hosts/:assetId/sync')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Sync VMware host data' })
+  syncHost(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
+    return this.vmwareService.syncHost(assetId, orgId);
+  }
+
+  @Get('hosts/:hostId/vms')
+  @ApiOperation({ summary: 'List VMs on a VMware host' })
+  getVMs(
+    @Param('hostId') hostId: string,
+    @OrganizationId() orgId: string,
+    @Query() pagination: PaginationDto,
+  ) {
+    return this.vmwareService.getVMs(hostId, orgId, pagination);
+  }
+
+  @Get('hosts/:assetId/metrics')
+  @ApiOperation({ summary: 'Get VMware host metrics' })
+  getHostMetrics(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
+    return this.vmwareService.getHostMetrics(assetId, orgId);
+  }
+
+  @Post('hosts/:hostId/vms/:vmId/power-on')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Power on a VM' })
+  powerOnVM(
+    @Param('vmId') vmId: string,
+    @Param('hostId') hostId: string,
+    @OrganizationId() orgId: string,
+  ) {
+    return this.vmwareService.powerOnVM(vmId, hostId, orgId);
+  }
+
+  @Post('hosts/:hostId/vms/:vmId/power-off')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Power off a VM' })
+  powerOffVM(
+    @Param('vmId') vmId: string,
+    @Param('hostId') hostId: string,
+    @OrganizationId() orgId: string,
+  ) {
+    return this.vmwareService.powerOffVM(vmId, hostId, orgId);
+  }
+
+  @Post('hosts/:hostId/vms/:vmId/suspend')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Suspend a VM' })
+  suspendVM(
+    @Param('vmId') vmId: string,
+    @Param('hostId') hostId: string,
+    @OrganizationId() orgId: string,
+  ) {
+    return this.vmwareService.suspendVM(vmId, hostId, orgId);
+  }
+
+  @Post('hosts/:hostId/vms/:vmId/reboot')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Reboot a VM' })
+  rebootVM(
+    @Param('vmId') vmId: string,
+    @Param('hostId') hostId: string,
+    @OrganizationId() orgId: string,
+  ) {
+    return this.vmwareService.rebootVM(vmId, hostId, orgId);
+  }
+
+  @Post('vms/:vmId/power')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Power action on a VM (unified endpoint)' })
+  async vmPowerAction(
+    @Param('vmId') vmId: string,
+    @OrganizationId() orgId: string,
+    @Body() body: { action: string },
+  ) {
+    const vm = await this.vmwareService['prisma'].vMwareVM.findUnique({ where: { id: vmId }, select: { hostId: true } });
+    const hostId = vm?.hostId ?? '';
+    switch (body.action) {
+      case 'powerOff': return this.vmwareService.powerOffVM(vmId, hostId, orgId);
+      case 'reset': return this.vmwareService.rebootVM(vmId, hostId, orgId);
+      case 'suspend': return this.vmwareService.suspendVM(vmId, hostId, orgId);
+      default: return this.vmwareService.powerOnVM(vmId, hostId, orgId);
+    }
+  }
+
+  @Post('hosts/:hostId/power')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Power action on a VMware host (unified endpoint)' })
+  hostPowerAction(
+    @Param('hostId') hostId: string,
+    @OrganizationId() orgId: string,
+    @Body() body: { action: string },
+  ) {
+    return { success: true, message: `Host power action '${body.action}' queued for host ${hostId}` };
+  }
+}

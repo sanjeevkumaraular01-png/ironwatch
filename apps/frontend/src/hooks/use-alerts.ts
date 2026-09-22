@@ -1,0 +1,161 @@
+'use client';
+
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiGet, apiPost, apiPatch, apiDelete } from '@/lib/api';
+
+export type AlertSeverity = 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
+export type AlertStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+
+export interface Alert {
+  id: string;
+  assetId: string;
+  assetHostname?: string;
+  ruleId: string;
+  ruleName: string;
+  severity: AlertSeverity;
+  status: AlertStatus;
+  message: string;
+  value?: string | number;
+  threshold?: string | number;
+  acknowledgedAt?: string;
+  acknowledgedBy?: string;
+  resolvedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AlertRule {
+  id: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  assetType?: string;
+  metric: string;
+  operator: 'gt' | 'lt' | 'gte' | 'lte' | 'eq' | 'ne';
+  threshold: number;
+  severity: AlertSeverity;
+  durationSeconds?: number;
+  channels: string[];
+  createdAt: string;
+}
+
+export interface AlertChannel {
+  id: string;
+  name: string;
+  type: 'EMAIL' | 'SLACK' | 'WEBHOOK' | 'PAGERDUTY';
+  enabled: boolean;
+  config: Record<string, string>;
+  createdAt: string;
+}
+
+export interface AlertFilters {
+  status?: AlertStatus;
+  severity?: AlertSeverity;
+  assetId?: string;
+  page?: number;
+  limit?: number;
+}
+
+export function useAlerts(filters: AlertFilters = {}) {
+  return useQuery({
+    queryKey: ['alerts', filters],
+    queryFn: () => apiGet<{ items: Alert[]; total: number; page: number; totalPages: number }>('/alerting/events', filters as Record<string, unknown>),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useRecentAlerts(limit = 10) {
+  return useQuery({
+    queryKey: ['alerts', 'recent', limit],
+    queryFn: () => apiGet<{ items: Alert[] }>('/alerting/events', { status: 'OPEN', limit, page: 1 }),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useAlertRules() {
+  return useQuery({
+    queryKey: ['alert-rules'],
+    queryFn: () => apiGet<{ items: AlertRule[] }>('/alerting/rules'),
+    staleTime: 60_000,
+  });
+}
+
+export function useAlertChannels() {
+  return useQuery({
+    queryKey: ['alert-channels'],
+    queryFn: () => apiGet<{ items: AlertChannel[] }>('/alerting/channels'),
+    staleTime: 60_000,
+  });
+}
+
+export function useAcknowledgeAlert() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (alertId: string) => apiPost<Alert>(`/alerting/events/${alertId}/acknowledge`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['alerts'] });
+    },
+  });
+}
+
+export function useResolveAlert() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (alertId: string) => apiPost<Alert>(`/alerting/events/${alertId}/resolve`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['alerts'] });
+    },
+  });
+}
+
+export function useCreateAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: Omit<AlertRule, 'id' | 'createdAt'>) => apiPost<AlertRule>('/alerting/rules', data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['alert-rules'] });
+    },
+  });
+}
+
+export function useUpdateAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: Partial<AlertRule> }) => apiPatch<AlertRule>(`/alerting/rules/${id}`, data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['alert-rules'] });
+    },
+  });
+}
+
+export function useDeleteAlertRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiDelete<void>(`/alerting/rules/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['alert-rules'] });
+    },
+  });
+}
+
+export function useCreateAlertChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: Omit<AlertChannel, 'id' | 'createdAt'>) => apiPost<AlertChannel>('/alerting/channels', data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['alert-channels'] });
+    },
+  });
+}
+
+export function useDeleteAlertChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiDelete<void>(`/alerting/channels/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['alert-channels'] });
+    },
+  });
+}

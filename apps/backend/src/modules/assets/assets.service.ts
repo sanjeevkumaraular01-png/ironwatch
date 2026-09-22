@@ -1,0 +1,230 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { AssetStatus, AssetType } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
+import { CreateAssetDto, UpdateAssetDto, AssetFilterDto } from './dto/asset.dto';
+import { AuditService } from '../audit/audit.service';
+
+@Injectable()
+export class AssetsService {
+  constructor(
+    private prisma: PrismaService,
+    private auditService: AuditService,
+  ) {}
+
+  async findAll(orgId: string, pagination: PaginationDto, filters?: AssetFilterDto) {
+    const search = pagination.search;
+
+    const where = {
+      organizationId: orgId,
+      ...(filters?.type && { assetType: filters.type }),
+      ...(filters?.status && { status: filters.status }),
+      ...(filters?.datacenter && { datacenter: filters.datacenter }),
+      ...(filters?.vendor && { vendor: { contains: filters.vendor, mode: 'insensitive' as const } }),
+      ...(filters?.hasIpmi && { AND: [{ ipmiAddress: { not: null } }, { ipmiAddress: { not: '' } }] }),
+      ...(search && {
+        OR: [
+          { hostname: { contains: search, mode: 'insensitive' as const } },
+          { ipAddress: { contains: search } },
+          { serialNumber: { contains: search, mode: 'insensitive' as const } },
+          { vendor: { contains: search, mode: 'insensitive' as const } },
+          { model: { contains: search, mode: 'insensitive' as const } },
+        ],
+      }),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.asset.findMany({
+        where,
+        include: {
+          _count: {
+            select: { metrics: true, eventLogs: true, alertEvents: true },
+          },
+        },
+        orderBy: { [pagination.sortBy || 'createdAt']: pagination.sortOrder || 'desc' },
+        skip: pagination.skip,
+        take: pagination.limit,
+      }),
+      this.prisma.asset.count({ where }),
+    ]);
+
+    return paginate(items, total, pagination);
+  }
+
+  async findOne(id: string, orgId: string) {
+    const asset = await this.prisma.asset.findFirst({
+      where: { id, organizationId: orgId },
+      include: {
+        credentials: {
+          select: {
+            id: true,
+            type: true,
+            username: true,
+            port: true,
+            isDefault: true,
+            createdAt: true,
+          },
+        },
+        ipmiData: true,
+        redfishData: true,
+        vmwareHostData: true,
+        proxmoxNodeData: true,
+        projects: {
+          include: {
+            project: { select: { id: true, name: true, color: true } },
+          },
+        },
+        _count: {
+          select: {
+            metrics: true,
+            eventLogs: true,
+            alertEvents: true,
+            firmwareUpdates: true,
+          },
+        },
+      },
+    });
+
+    if (!asset) throw new NotFoundException('Asset not found');
+    return asset;
+  }
+
+  async create(orgId: string, dto: CreateAssetDto, userId: string) {
+    const { type, ...rest } = dto;
+    const asset = await this.prisma.asset.create({
+      data: {
+        ...rest,
+        assetType: type,
+        organizationId: orgId,
+        discoveredAt: new Date(),
+      },
+    });
+
+    void this.auditService.log({
+      userId,
+      orgId,
+      action: 'CREATE',
+      resource: 'asset',
+      resourceId: asset.id,
+      newValue: { hostname: asset.hostname, ipAddress: asset.ipAddress, assetType: asset.assetType },
+    });
+
+    return asset;
+  }
+
+  async update(id: string, orgId: string, dto: UpdateAssetDto, userId: string) {
+    const existing = await this.findOne(id, orgId);
+    const { type, ...rest } = dto;
+
+    const asset = await this.prisma.asset.update({
+      where: { id },
+      data: { ...rest, ...(type && { assetType: type }) },
+    });
+
+    void this.auditService.log({
+      userId,
+      orgId,
+      action: 'UPDATE',
+      resource: 'asset',
+      resourceId: id,
+      oldValue: { status: existing.status, hostname: existing.hostname },
+      newValue: { status: asset.status, hostname: asset.hostname },
+    });
+
+    return asset;
+  }
+
+  async remove(id: string, orgId: string, userId: string) {
+    const asset = await this.findOne(id, orgId);
+    await this.prisma.asset.delete({ where: { id } });
+
+    void this.auditService.log({
+      userId,
+      orgId,
+      action: 'DELETE',
+      resource: 'asset',
+      resourceId: id,
+      oldValue: { hostname: asset.hostname, ipAddress: asset.ipAddress },
+    });
+
+    return { message: 'Asset deleted successfully' };
+  }
+
+  async updateStatus(id: string, orgId: string, status: AssetStatus) {
+    return this.prisma.asset.update({
+      where: { id },
+      data: { status, lastSeenAt: status === AssetStatus.ONLINE ? new Date() : undefined },
+    });
+  }
+
+  async getStats(orgId: string) {
+    const [total, byStatus, byType, activeAlerts] = await Promise.all([
+      this.prisma.asset.count({ where: { organizationId: orgId } }),
+      this.prisma.asset.groupBy({
+        by: ['status'],
+        where: { organizationId: orgId },
+        _count: { status: true },
+      }),
+      this.prisma.asset.groupBy({
+        by: ['assetType'],
+        where: { organizationId: orgId },
+        _count: { assetType: true },
+      }),
+      this.prisma.alertEvent.count({
+        where: { asset: { organizationId: orgId }, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+      }),
+    ]);
+
+    return {
+      total,
+      activeAlerts,
+      byStatus: Object.fromEntries(byStatus.map((s) => [s.status, s._count.status])),
+      byType: Object.fromEntries(byType.map((t) => [t.assetType, t._count.assetType])),
+    };
+  }
+
+  async getRecentlyAdded(orgId: string, limit = 10) {
+    return this.prisma.asset.findMany({
+      where: { organizationId: orgId },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      select: {
+        id: true,
+        hostname: true,
+        ipAddress: true,
+        assetType: true,
+        status: true,
+        vendor: true,
+        model: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async getActivity(orgId: string, limit = 8) {
+    const logs = await this.prisma.auditLog.findMany({
+      where: { orgId, resource: 'asset' },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      include: { user: { select: { username: true, firstName: true, lastName: true } } },
+    });
+
+    const assetIds = [...new Set(logs.map((l) => l.resourceId).filter(Boolean) as string[])];
+    const assets = await this.prisma.asset.findMany({
+      where: { id: { in: assetIds } },
+      select: { id: true, hostname: true },
+    });
+    const assetMap = Object.fromEntries(assets.map((a) => [a.id, a.hostname]));
+
+    return {
+      items: logs.map((l) => ({
+        id: l.id,
+        assetId: l.resourceId ?? '',
+        hostname: (l.resourceId && assetMap[l.resourceId]) ? assetMap[l.resourceId] : (l.newValue as Record<string, unknown>)?.hostname as string ?? 'Unknown',
+        action: l.action,
+        performedBy: l.user ? (l.user.firstName ? `${l.user.firstName} ${l.user.lastName ?? ''}`.trim() : l.user.username) : 'System',
+        timestamp: l.createdAt.toISOString(),
+      })),
+    };
+  }
+}

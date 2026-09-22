@@ -1,0 +1,106 @@
+'use client';
+
+import { useEffect, useRef, useCallback } from 'react';
+import { io, Socket } from 'socket.io-client';
+import { useQueryClient } from '@tanstack/react-query';
+import { useAuthStore } from '@/stores/auth.store';
+
+const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL?.replace('/api/v1', '') || 'http://localhost:4000';
+
+let socketInstance: Socket | null = null;
+
+export function useSocket() {
+  const queryClient = useQueryClient();
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const currentOrgId = useAuthStore((s) => s.currentOrgId);
+  const socketRef = useRef<Socket | null>(null);
+
+  useEffect(() => {
+    if (!isAuthenticated || !accessToken) {
+      if (socketInstance) {
+        socketInstance.disconnect();
+        socketInstance = null;
+      }
+      return;
+    }
+
+    if (!socketInstance) {
+      socketInstance = io(SOCKET_URL, {
+        auth: { token: accessToken },
+        query: { orgId: currentOrgId },
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+        reconnectionAttempts: 5,
+        reconnectionDelay: 2000,
+      });
+    }
+
+    socketRef.current = socketInstance;
+
+    socketInstance.on('connect', () => {
+      console.log('[Socket] Connected:', socketInstance?.id);
+    });
+
+    socketInstance.on('disconnect', (reason) => {
+      console.log('[Socket] Disconnected:', reason);
+    });
+
+    socketInstance.on('asset:update', (data: { assetId: string; changes: Record<string, unknown> }) => {
+      queryClient.invalidateQueries({ queryKey: ['assets'] });
+      queryClient.invalidateQueries({ queryKey: ['asset', data.assetId] });
+    });
+
+    socketInstance.on('asset:status', (data: { assetId: string; status: string }) => {
+      queryClient.invalidateQueries({ queryKey: ['assets'] });
+      queryClient.invalidateQueries({ queryKey: ['asset', data.assetId] });
+      queryClient.invalidateQueries({ queryKey: ['asset-stats'] });
+    });
+
+    socketInstance.on('alert:new', () => {
+      queryClient.invalidateQueries({ queryKey: ['alerts'] });
+      queryClient.invalidateQueries({ queryKey: ['alert-stats'] });
+    });
+
+    socketInstance.on('alert:acknowledged', () => {
+      queryClient.invalidateQueries({ queryKey: ['alerts'] });
+    });
+
+    socketInstance.on('discovery:progress', () => {
+      queryClient.invalidateQueries({ queryKey: ['discovery-jobs'] });
+    });
+
+    socketInstance.on('firmware:update', () => {
+      queryClient.invalidateQueries({ queryKey: ['firmware'] });
+    });
+
+    return () => {
+      if (socketInstance) {
+        socketInstance.off('asset:update');
+        socketInstance.off('asset:status');
+        socketInstance.off('alert:new');
+        socketInstance.off('alert:acknowledged');
+        socketInstance.off('discovery:progress');
+        socketInstance.off('firmware:update');
+      }
+    };
+  }, [isAuthenticated, accessToken, currentOrgId, queryClient]);
+
+  const emit = useCallback((event: string, data?: unknown) => {
+    socketRef.current?.emit(event, data);
+  }, []);
+
+  const subscribe = useCallback((event: string, handler: (...args: unknown[]) => void) => {
+    socketRef.current?.on(event, handler);
+    return () => {
+      socketRef.current?.off(event, handler);
+    };
+  }, []);
+
+  return {
+    socket: socketRef.current,
+    emit,
+    subscribe,
+    isConnected: socketRef.current?.connected ?? false,
+  };
+}

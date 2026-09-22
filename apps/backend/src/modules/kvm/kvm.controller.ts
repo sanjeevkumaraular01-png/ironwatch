@@ -1,0 +1,47 @@
+import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { OrgRole } from '@prisma/client';
+import { KvmService } from './kvm.service';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { OrganizationId } from '../../common/decorators/organization.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+
+@ApiTags('KVM')
+@ApiBearerAuth('JWT-auth')
+@Controller('kvm')
+export class KvmController {
+  constructor(private readonly kvmService: KvmService) {}
+
+  @Get('sessions')
+  @ApiOperation({ summary: 'Get active KVM sessions for the organization' })
+  getSessions(@OrganizationId() orgId: string) {
+    return this.kvmService.getSessions(orgId);
+  }
+
+  @Post('assets/:assetId/session')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Create a new KVM session for an asset' })
+  async createSession(
+    @Param('assetId') assetId: string,
+    @OrganizationId() orgId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() body: { port?: number } = {},
+  ) {
+    const session = await this.kvmService.createSession(assetId, orgId, user.sub, { port: body?.port ? Number(body.port) : undefined });
+    return { ...session, wsPath: `/kvm/ws?sessionId=${session.id}&token=${session.token}` };
+  }
+
+  @Get('sessions/:sessionId')
+  @ApiOperation({ summary: 'Get KVM session details' })
+  getSession(@Param('sessionId') sessionId: string) {
+    return this.kvmService.getSession(sessionId);
+  }
+
+  @Delete('sessions/:sessionId')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Terminate a KVM session' })
+  terminateSession(@Param('sessionId') sessionId: string) {
+    return this.kvmService.terminateSession(sessionId);
+  }
+}

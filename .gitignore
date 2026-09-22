@@ -1,0 +1,98 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build outputs
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Environment variables
+.env
+.env.local
+.env.development
+.env.test
+.env.production
+!.env.example
+!.env.docker
+
+# Turbo
+.turbo/
+
+# Testing
+coverage/
+.nyc_output/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+
+# OS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V7
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Prisma
+apps/backend/prisma/migrations/
+!apps/backend/prisma/migrations/.gitkeep
+
+# Uploads
+uploads/
+public/uploads/
+
+# Docker volumes data
+infrastructure/docker/data/
+infrastructure/docker/volumes/
+
+# Kubernetes secrets
+infrastructure/kubernetes/secrets/
+!infrastructure/kubernetes/secrets/.gitkeep
+
+# Helm
+charts/*.tgz
+
+# Certificates
+*.pem
+*.key
+*.crt
+*.cert
+*.p12
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+
+# Test results
+test-results/
+playwright-report/
+
+# Cache
+.cache/
+.eslintcache
+.stylelintcache

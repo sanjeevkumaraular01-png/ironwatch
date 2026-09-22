@@ -1,0 +1,962 @@
+// ============================================================
+// NexusBMC - Complete Database Schema
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["fullTextSearch"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// USERS & AUTHENTICATION
+// ============================================================
+
+model User {
+  id                   String    @id @default(cuid())
+  email                String    @unique
+  username             String    @unique
+  passwordHash         String?
+  firstName            String?
+  lastName             String?
+  avatarUrl            String?
+  isActive             Boolean   @default(true)
+  isSuperAdmin         Boolean   @default(false)
+  mfaEnabled           Boolean   @default(false)
+  mfaSecret            String?
+  mfaBackupCodes       String[]  @default([])
+  lastLoginAt          DateTime?
+  lastLoginIp          String?
+  failedLoginAttempts  Int       @default(0)
+  lockedUntil          DateTime?
+  passwordResetToken   String?
+  passwordResetExpiry  DateTime?
+  emailVerified        Boolean   @default(false)
+  emailVerifyToken     String?
+  authProvider         AuthProvider @default(LOCAL)
+  externalId           String?
+  preferences          Json      @default("{}")
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  // Relations
+  memberships          OrganizationMember[]
+  sessions             Session[]
+  refreshTokens        RefreshToken[]
+  auditLogs            AuditLog[]
+  createdAlertRules    AlertRule[]
+  acknowledgedAlerts   AlertEvent[]         @relation("AcknowledgedBy")
+  createdDiscoveries   DiscoveryJob[]
+  uploadedFirmware     FirmwareUpdate[]
+  createdAlertChannels AlertChannel[]
+
+  @@index([email])
+  @@index([username])
+  @@index([authProvider])
+  @@map("users")
+}
+
+model Session {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token       String    @unique
+  userAgent   String?
+  ipAddress   String?
+  isActive    Boolean   @default(true)
+  lastSeenAt  DateTime  @default(now())
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+  @@index([token])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model RefreshToken {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String    @unique
+  family      String
+  isRevoked   Boolean   @default(false)
+  userAgent   String?
+  ipAddress   String?
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+  @@index([tokenHash])
+  @@index([family])
+  @@map("refresh_tokens")
+}
+
+// ============================================================
+// ORGANIZATIONS & MULTI-TENANCY
+// ============================================================
+
+model Organization {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  description String?
+  logoUrl     String?
+  website     String?
+  isActive    Boolean   @default(true)
+  plan        OrgPlan   @default(FREE)
+  settings    Json      @default("{}")
+  metadata    Json      @default("{}")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  members        OrganizationMember[]
+  teams          Team[]
+  projects       Project[]
+  assets         Asset[]
+  discoveryJobs  DiscoveryJob[]
+  alertRules     AlertRule[]
+  alertChannels  AlertChannel[]
+  vmMedia        VirtualMediaLibrary[]
+  proxmoxClusters ProxmoxCluster[]
+
+  @@index([slug])
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String    @id @default(cuid())
+  organizationId String
+  userId         String
+  role           OrgRole   @default(MEMBER)
+  isActive       Boolean   @default(true)
+  invitedById    String?
+  joinedAt       DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  teamMemberships TeamMember[]
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+  @@map("organization_members")
+}
+
+model Team {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members        TeamMember[]
+  projects       ProjectTeam[]
+
+  @@index([organizationId])
+  @@map("teams")
+}
+
+model TeamMember {
+  id       String   @id @default(cuid())
+  teamId   String
+  memberId String
+  role     TeamRole @default(MEMBER)
+  joinedAt DateTime @default(now())
+
+  team   Team               @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  member OrganizationMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, memberId])
+  @@map("team_members")
+}
+
+model Project {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  color          String?
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  teams          ProjectTeam[]
+  assets         AssetProject[]
+
+  @@index([organizationId])
+  @@map("projects")
+}
+
+model ProjectTeam {
+  projectId String
+  teamId    String
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team      Team    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, teamId])
+  @@map("project_teams")
+}
+
+// ============================================================
+// ASSET INVENTORY
+// ============================================================
+
+model Asset {
+  id              String      @id @default(cuid())
+  organizationId  String
+  hostname        String?
+  ipAddress       String?
+  ipmiAddress     String?
+  macAddress      String?
+  vendor          String?
+  model           String?
+  serialNumber    String?
+  partNumber      String?
+  firmwareVersion String?
+  biosVersion     String?
+  assetType       AssetType
+  status          AssetStatus @default(UNKNOWN)
+  osType          String?
+  osVersion       String?
+  location        String?
+  datacenter      String?
+  rack            String?
+  rackUnit        String?
+  rackPosition    Int?
+  powerWatts      Float?
+  notes           String?
+  tags            String[]    @default([])
+  metadata        Json        @default("{}")
+  isManaged       Boolean     @default(true)
+  managementUrl   String?
+  lastSeenAt      DateTime?
+  discoveredAt    DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  // Relations
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  credentials     AssetCredential[]
+  projects        AssetProject[]
+  metrics         MetricReading[]
+  eventLogs       EventLog[]
+  firmwareUpdates FirmwareUpdate[]
+  alertEvents     AlertEvent[]
+  mediaMounts     VirtualMediaMount[]
+  ipmiData        IpmiAsset?
+  redfishData     RedfishAsset?
+  vmwareHostData  VMwareHost?
+  proxmoxNodeData ProxmoxNode?
+
+  @@index([organizationId])
+  @@index([ipAddress])
+  @@index([assetType])
+  @@index([status])
+  @@index([hostname])
+  @@map("assets")
+}
+
+model AssetCredential {
+  id              String         @id @default(cuid())
+  assetId         String
+  asset           Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  type            CredentialType
+  username        String?
+  password        String?
+  privateKey      String?
+  port            Int?
+  communityString String?
+  authProtocol    String?
+  privProtocol    String?
+  authPassword    String?
+  privPassword    String?
+  isDefault       Boolean        @default(false)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([assetId])
+  @@map("asset_credentials")
+}
+
+model AssetProject {
+  assetId   String
+  projectId String
+
+  asset   Asset   @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([assetId, projectId])
+  @@map("asset_projects")
+}
+
+// ============================================================
+// IPMI INTEGRATION
+// ============================================================
+
+model IpmiAsset {
+  id              String    @id @default(cuid())
+  assetId         String    @unique
+  asset           Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  bmcVersion      String?
+  powerState      String?
+  bootDevice      String?
+  chassisStatus   Json?
+  lastPowerOnAt   DateTime?
+  lastPowerOffAt  DateTime?
+  lastPollAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@map("ipmi_assets")
+}
+
+// ============================================================
+// REDFISH INTEGRATION
+// ============================================================
+
+model RedfishAsset {
+  id                  String    @id @default(cuid())
+  assetId             String    @unique
+  asset               Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  redfishVersion      String?
+  systemId            String?
+  managerId           String?
+  chassisId           String?
+  powerState          String?
+  healthStatus        String?
+  biosVersion         String?
+  processorSummary    Json?
+  memorySummary       Json?
+  networkInterfaces   Json?
+  storage             Json?
+  lastPollAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@map("redfish_assets")
+}
+
+// ============================================================
+// VMWARE INTEGRATION
+// ============================================================
+
+model VMwareHost {
+  id              String    @id @default(cuid())
+  assetId         String    @unique
+  asset           Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  vcenterUrl      String?
+  hostMoId        String?
+  esxiVersion     String?
+  buildNumber     String?
+  cpuMhz          Int?
+  numCpuCores     Int?
+  numCpuPkgs      Int?
+  numCpuThreads   Int?
+  memorySize      BigInt?
+  connectionState String?
+  powerState      String?
+  maintenanceMode Boolean   @default(false)
+  overallStatus   String?
+  datastores      Json?
+  networks        Json?
+  lastSyncAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  vms VMwareVM[]
+
+  @@map("vmware_hosts")
+}
+
+model VMwareVM {
+  id              String     @id @default(cuid())
+  hostId          String?
+  host            VMwareHost? @relation(fields: [hostId], references: [id], onDelete: SetNull)
+  vmMoId          String?
+  name            String
+  guestOs         String?
+  guestOsId       String?
+  powerState      String?
+  connectionState String?
+  cpuCount        Int?
+  memoryMB        Int?
+  diskGB          Float?
+  ipAddress       String?
+  ipAddresses     String[]  @default([])
+  toolsStatus     String?
+  toolsVersion    String?
+  numSnapshots    Int?      @default(0)
+  overallStatus   String?
+  annotation      String?
+  tags            String[]  @default([])
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([hostId])
+  @@map("vmware_vms")
+}
+
+// ============================================================
+// PROXMOX INTEGRATION
+// ============================================================
+
+model ProxmoxCluster {
+  id             String    @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  apiUrl         String
+  port           Int       @default(8006)
+  verifySsl      Boolean   @default(false)
+  isActive       Boolean   @default(true)
+  lastSyncAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  nodes ProxmoxNode[]
+
+  @@index([organizationId])
+  @@map("proxmox_clusters")
+}
+
+model ProxmoxNode {
+  id              String         @id @default(cuid())
+  assetId         String         @unique
+  asset           Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  clusterId       String?
+  cluster         ProxmoxCluster? @relation(fields: [clusterId], references: [id], onDelete: SetNull)
+  nodeName        String
+  status          String?
+  cpuCount        Int?
+  cpuUsage        Float?
+  totalMemory     BigInt?
+  usedMemory      BigInt?
+  totalDisk       BigInt?
+  usedDisk        BigInt?
+  pveVersion      String?
+  kernelVersion   String?
+  uptime          BigInt?
+  lastSyncAt      DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  vms             ProxmoxVM[]
+
+  @@map("proxmox_nodes")
+}
+
+model ProxmoxVM {
+  id          String      @id @default(cuid())
+  nodeId      String
+  node        ProxmoxNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  vmId        Int
+  name        String
+  vmType      ProxmoxVmType @default(QEMU)
+  status      String?
+  cpuCount    Int?
+  cpuUsage    Float?
+  memoryMB    Int?
+  memoryUsage Float?
+  diskGB      Float?
+  ipAddress   String?
+  osType      String?
+  tags        String[]    @default([])
+  template    Boolean     @default(false)
+  uptime      BigInt?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@unique([nodeId, vmId])
+  @@index([nodeId])
+  @@map("proxmox_vms")
+}
+
+// ============================================================
+// NETWORK DISCOVERY
+// ============================================================
+
+model DiscoveryJob {
+  id              String      @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdById     String
+  createdBy       User        @relation(fields: [createdById], references: [id])
+  name            String
+  cidrRange       String
+  protocols       DiscoveryProtocol[] @default([])
+  status          JobStatus   @default(PENDING)
+  scheduleCron    String?
+  isScheduled     Boolean     @default(false)
+  lastRunAt       DateTime?
+  nextRunAt       DateTime?
+  totalHosts      Int?
+  discoveredHosts Int?
+  errorMessage    String?
+  options         Json        @default("{}")
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  results DiscoveryResult[]
+
+  @@index([organizationId])
+  @@index([status])
+  @@map("discovery_jobs")
+}
+
+model DiscoveryResult {
+  id              String           @id @default(cuid())
+  jobId           String
+  job             DiscoveryJob     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  ipAddress       String
+  hostname        String?
+  isOnline        Boolean          @default(false)
+  responseTimeMs  Int?
+  detectedType    AssetType?
+  vendor          String?
+  model           String?
+  openPorts       Int[]            @default([])
+  protocols       Json             @default("{}")
+  rawData         Json             @default("{}")
+  importedAssetId String?
+  processedAt     DateTime?
+  createdAt       DateTime         @default(now())
+
+  @@index([jobId])
+  @@index([ipAddress])
+  @@map("discovery_results")
+}
+
+// ============================================================
+// MONITORING & METRICS
+// ============================================================
+
+model MetricReading {
+  id         String     @id @default(cuid())
+  assetId    String
+  asset      Asset      @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  metricType MetricType
+  name       String?
+  value      Float
+  unit       String?
+  status     String?
+  labels     Json       @default("{}")
+  timestamp  DateTime   @default(now())
+
+  @@index([assetId])
+  @@index([metricType])
+  @@index([timestamp])
+  @@index([assetId, metricType, timestamp])
+  @@map("metric_readings")
+}
+
+// ============================================================
+// EVENT LOGS
+// ============================================================
+
+model EventLog {
+  id          String      @id @default(cuid())
+  assetId     String
+  asset       Asset       @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  source      LogSource
+  severity    LogSeverity @default(INFO)
+  eventId     String?
+  message     String
+  details     Json        @default("{}")
+  rawData     Json?
+  occurredAt  DateTime    @default(now())
+  createdAt   DateTime    @default(now())
+
+  @@index([assetId])
+  @@index([source])
+  @@index([severity])
+  @@index([occurredAt])
+  @@map("event_logs")
+}
+
+// ============================================================
+// ALERTING
+// ============================================================
+
+model AlertRule {
+  id              String         @id @default(cuid())
+  organizationId  String
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdById     String
+  createdBy       User           @relation(fields: [createdById], references: [id])
+  name            String
+  description     String?
+  metricType      MetricType?
+  condition       AlertCondition
+  threshold       Float?
+  thresholdUpper  Float?
+  severity        AlertSeverity  @default(WARNING)
+  isActive        Boolean        @default(true)
+  channelIds      String[]       @default([])
+  assetFilters    Json           @default("{}")
+  cooldownMinutes Int            @default(30)
+  evaluationWindow Int           @default(5)
+  notifyOnResolve Boolean        @default(true)
+  lastEvaluatedAt DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  events AlertEvent[]
+
+  @@index([organizationId])
+  @@index([isActive])
+  @@map("alert_rules")
+}
+
+model AlertEvent {
+  id               String        @id @default(cuid())
+  ruleId           String
+  rule             AlertRule     @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  assetId          String
+  asset            Asset         @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  severity         AlertSeverity
+  message          String
+  value            Float?
+  threshold        Float?
+  status           AlertStatus   @default(OPEN)
+  notificationSent Boolean       @default(false)
+  acknowledgedById String?
+  acknowledgedBy   User?         @relation("AcknowledgedBy", fields: [acknowledgedById], references: [id])
+  acknowledgedAt   DateTime?
+  resolvedAt       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([ruleId])
+  @@index([assetId])
+  @@index([status])
+  @@index([severity])
+  @@index([createdAt])
+  @@map("alert_events")
+}
+
+model AlertChannel {
+  id             String      @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdById    String
+  createdBy      User        @relation(fields: [createdById], references: [id])
+  name           String
+  type           ChannelType
+  config         Json
+  isActive       Boolean     @default(true)
+  testSentAt     DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@index([organizationId])
+  @@map("alert_channels")
+}
+
+// ============================================================
+// FIRMWARE MANAGEMENT
+// ============================================================
+
+model FirmwareUpdate {
+  id              String         @id @default(cuid())
+  assetId         String
+  asset           Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  uploadedById    String
+  uploadedBy      User           @relation(fields: [uploadedById], references: [id])
+  targetVersion   String
+  currentVersion  String?
+  filename        String
+  filePath        String
+  fileSize        BigInt?
+  checksum        String?
+  checksumAlgo    String?        @default("sha256")
+  component       String?
+  status          FirmwareStatus @default(PENDING)
+  scheduledAt     DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  errorMessage    String?
+  rollbackVersion String?
+  progress        Int?           @default(0)
+  jobId           String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([assetId])
+  @@index([status])
+  @@map("firmware_updates")
+}
+
+// ============================================================
+// VIRTUAL MEDIA
+// ============================================================
+
+model VirtualMediaLibrary {
+  id             String    @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  description    String?
+  filename       String
+  filePath       String
+  fileSize       BigInt
+  checksum       String?
+  mediaType      MediaType @default(ISO)
+  isPublic       Boolean   @default(false)
+  uploadedById   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  mounts VirtualMediaMount[]
+
+  @@index([organizationId])
+  @@map("virtual_media_library")
+}
+
+model VirtualMediaMount {
+  id          String              @id @default(cuid())
+  mediaId     String
+  media       VirtualMediaLibrary @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  assetId     String
+  asset       Asset               @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  status      MountStatus         @default(MOUNTING)
+  mountedAt   DateTime?
+  unmountedAt DateTime?
+  errorMessage String?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@index([mediaId])
+  @@index([assetId])
+  @@map("virtual_media_mounts")
+}
+
+// ============================================================
+// AUDIT LOGS (Immutable)
+// ============================================================
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  orgId      String?
+  action     String
+  resource   String
+  resourceId String?
+  ipAddress  String?
+  userAgent  String?
+  oldValue   Json?
+  newValue   Json?
+  metadata   Json     @default("{}")
+  status     String   @default("success")
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@index([orgId])
+  @@index([action])
+  @@index([resource])
+  @@index([resourceId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum AuthProvider {
+  LOCAL
+  LDAP
+  AD
+  SAML
+  OAUTH2
+}
+
+enum OrgPlan {
+  FREE
+  STARTER
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum TeamRole {
+  LEAD
+  MEMBER
+}
+
+enum AssetType {
+  SERVER
+  BMC
+  OPENBMC
+  IDRAC
+  ILO
+  VMWARE_HOST
+  PROXMOX_NODE
+  STORAGE
+  SWITCH
+  PDU
+  UPS
+  UNKNOWN
+}
+
+enum AssetStatus {
+  ONLINE
+  OFFLINE
+  MAINTENANCE
+  DEGRADED
+  CRITICAL
+  UNKNOWN
+}
+
+enum CredentialType {
+  IPMI
+  SSH
+  REDFISH
+  SNMP_V1
+  SNMP_V2C
+  SNMP_V3
+  VMWARE
+  PROXMOX
+  API_KEY
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  PAUSED
+}
+
+enum DiscoveryProtocol {
+  ICMP
+  ARP
+  SNMP
+  REDFISH
+  IPMI
+  SSH
+  HTTP
+  HTTPS
+}
+
+enum MetricType {
+  CPU_TEMP
+  INLET_TEMP
+  EXHAUST_TEMP
+  AMBIENT_TEMP
+  FAN_SPEED
+  VOLTAGE_12V
+  VOLTAGE_5V
+  VOLTAGE_3V3
+  POWER_USAGE
+  CPU_USAGE
+  MEMORY_USAGE
+  DISK_USAGE
+  NETWORK_IN
+  NETWORK_OUT
+  BATTERY_VOLTAGE
+  SYSTEM_WATTS
+}
+
+enum LogSource {
+  IPMI
+  REDFISH
+  SYSTEM
+  OPENBMC
+  AGENT
+  VMWARE
+  PROXMOX
+  SNMP
+}
+
+enum LogSeverity {
+  DEBUG
+  INFO
+  WARNING
+  ERROR
+  CRITICAL
+}
+
+enum AlertCondition {
+  GREATER_THAN
+  LESS_THAN
+  EQUALS
+  NOT_EQUALS
+  GREATER_THAN_OR_EQUAL
+  LESS_THAN_OR_EQUAL
+  STATUS_CHANGE
+  OFFLINE
+  THRESHOLD_BREACH
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  ERROR
+  CRITICAL
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+  SUPPRESSED
+}
+
+enum ChannelType {
+  EMAIL
+  SLACK
+  WEBHOOK
+  PAGERDUTY
+  TEAMS
+  OPSGENIE
+}
+
+enum FirmwareStatus {
+  PENDING
+  UPLOADING
+  VALIDATING
+  SCHEDULED
+  RUNNING
+  COMPLETED
+  FAILED
+  ROLLED_BACK
+  CANCELLED
+}
+
+enum ProxmoxVmType {
+  QEMU
+  LXC
+}
+
+enum MediaType {
+  ISO
+  IMG
+  FLOPPY
+}
+
+enum MountStatus {
+  MOUNTING
+  MOUNTED
+  UNMOUNTING
+  UNMOUNTED
+  ERROR
+}

@@ -1,0 +1,228 @@
+import { Logger } from '@nestjs/common';
+import { Process, Processor } from '@nestjs/bull';
+import type { Job } from 'bull';
+import { AssetStatus, MetricType, Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ping } from '../../common/utils/network.util';
+import { CredentialsService } from '../assets/credentials.service';
+import { IpmiService } from '../ipmi/ipmi.service';
+import { RedfishService } from '../redfish/redfish.service';
+import { AlertEngineService } from '../alerting/alert-engine.service';
+import { EventsGateway } from '../events/events.gateway';
+
+interface CollectJobData {
+  assetId: string;
+}
+
+interface Reading {
+  metricType: MetricType;
+  name: string;
+  value: number;
+  unit?: string;
+  status?: string;
+}
+
+interface RedfishSensorPayload {
+  temperatures?: Array<{ Name?: string; ReadingCelsius?: number; Status?: { Health?: string } }>;
+  fans?: Array<{ Name?: string; Reading?: number; ReadingUnits?: string; Status?: { Health?: string } }>;
+  voltages?: Array<{ Name?: string; ReadingVolts?: number; Status?: { Health?: string } }>;
+  powerControl?: Array<{ Name?: string; PowerConsumedWatts?: number }>;
+  raw?: unknown;
+}
+
+function classifyTemp(name: string): MetricType {
+  const n = name.toLowerCase();
+  if (n.includes('inlet') || n.includes('intake') || n.includes('front')) return 'INLET_TEMP';
+  if (n.includes('exhaust') || n.includes('outlet') || n.includes('rear')) return 'EXHAUST_TEMP';
+  if (n.includes('cpu') || n.includes('proc') || n.includes('core')) return 'CPU_TEMP';
+  return 'AMBIENT_TEMP';
+}
+
+function classifyVoltage(name: string): MetricType {
+  const n = name.toLowerCase().replace(/\s+/g, '');
+  if (n.includes('12v')) return 'VOLTAGE_12V';
+  if (n.includes('3.3v') || n.includes('3v3')) return 'VOLTAGE_3V3';
+  if (n.includes('5v')) return 'VOLTAGE_5V';
+  if (n.includes('bat') || n.includes('cmos')) return 'BATTERY_VOLTAGE';
+  return 'VOLTAGE_12V';
+}
+
+@Processor('monitoring')
+export class MonitoringProcessor {
+  private readonly logger = new Logger(MonitoringProcessor.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly credentialsService: CredentialsService,
+    private readonly ipmiService: IpmiService,
+    private readonly redfishService: RedfishService,
+    private readonly alertEngine: AlertEngineService,
+    private readonly events: EventsGateway,
+  ) {}
+
+  @Process({ name: 'collect', concurrency: 8 })
+  async collect(job: Job<CollectJobData>) {
+    const asset = await this.prisma.asset.findUnique({
+      where: { id: job.data.assetId },
+      include: { proxmoxNodeData: true },
+    });
+    if (!asset) return { skipped: 'asset not found' };
+
+    const creds = await this.credentialsService.findByAsset(asset.id);
+    const hasRedfish = creds.some((c) => c.type === 'REDFISH');
+    const hasIpmi = creds.some((c) => c.type === 'IPMI');
+    const host = asset.ipmiAddress || asset.ipAddress;
+
+    const readings: Reading[] = [];
+    const errors: string[] = [];
+    let protocolOk = false;
+    let powerState: string | undefined;
+
+    if (hasRedfish && host) {
+      try {
+        const sensors = (await this.redfishService.getSensors(asset.id, asset.organizationId)) as RedfishSensorPayload;
+        readings.push(...this.fromRedfish(sensors));
+        protocolOk = true;
+        try {
+          const system = (await this.redfishService.getSystem(asset.id, asset.organizationId)) as { PowerState?: string; BiosVersion?: string };
+          powerState = system?.PowerState;
+          if (system?.BiosVersion) await this.prisma.asset.update({ where: { id: asset.id }, data: { biosVersion: system.BiosVersion } });
+          await this.prisma.redfishAsset.upsert({
+            where: { assetId: asset.id },
+            create: { assetId: asset.id, powerState, lastPollAt: new Date() },
+            update: { powerState, lastPollAt: new Date() },
+          });
+        } catch {
+          // system summary is optional
+        }
+      } catch (err) {
+        errors.push(`redfish: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+
+    if (!protocolOk && hasIpmi && host) {
+      try {
+        const sensors = await this.ipmiService.getSensors(asset.id, asset.organizationId);
+        readings.push(...this.fromIpmi(sensors));
+        protocolOk = true;
+        try {
+          const power = await this.ipmiService.getPowerStatus(asset.id, asset.organizationId);
+          powerState = power.status;
+          await this.prisma.ipmiAsset.upsert({
+            where: { assetId: asset.id },
+            create: { assetId: asset.id, powerState, lastPollAt: new Date() },
+            update: { powerState, lastPollAt: new Date() },
+          });
+        } catch {
+          // power status is optional
+        }
+      } catch (err) {
+        errors.push(`ipmi: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+
+    if (asset.proxmoxNodeData) {
+      const n = asset.proxmoxNodeData;
+      if (n.cpuUsage != null) readings.push({ metricType: 'CPU_USAGE', name: 'Node CPU', value: Math.round(n.cpuUsage * 1000) / 10, unit: '%' });
+      if (n.totalMemory && n.usedMemory) {
+        readings.push({ metricType: 'MEMORY_USAGE', name: 'Node memory', value: Math.round((Number(n.usedMemory) / Number(n.totalMemory)) * 1000) / 10, unit: '%' });
+      }
+      if (n.totalDisk && n.usedDisk) {
+        readings.push({ metricType: 'DISK_USAGE', name: 'Node rootfs', value: Math.round((Number(n.usedDisk) / Number(n.totalDisk)) * 1000) / 10, unit: '%' });
+      }
+    }
+
+    const reachableHost = asset.ipAddress || host;
+    const rtt = reachableHost ? await ping(reachableHost, 2000) : null;
+    const reachable = protocolOk || rtt !== null;
+
+    if (readings.length > 0) {
+      const now = new Date();
+      await this.prisma.metricReading.createMany({
+        data: readings.map((r) => ({
+          assetId: asset.id,
+          metricType: r.metricType,
+          name: r.name,
+          value: r.value,
+          unit: r.unit,
+          status: r.status,
+          timestamp: now,
+          labels: {} as Prisma.InputJsonValue,
+        })),
+      });
+    }
+
+    const previous = asset.status;
+    let next: AssetStatus = previous;
+    if (previous !== 'MAINTENANCE') {
+      const critical = readings.some((r) => r.status && /crit|fail|nr|nc/i.test(r.status));
+      next = !reachable ? 'OFFLINE' : critical ? 'DEGRADED' : 'ONLINE';
+    }
+
+    const updated = await this.prisma.asset.update({
+      where: { id: asset.id },
+      data: {
+        status: next,
+        ...(reachable && { lastSeenAt: new Date() }),
+      },
+    });
+
+    if (next !== previous) {
+      await this.alertEngine.recordStatusChange(updated, previous);
+    }
+
+    this.events.emitToOrg(asset.organizationId, 'metrics:update', { assetId: asset.id, readings: readings.length, status: next });
+
+    try {
+      await this.alertEngine.evaluateAsset(asset.id);
+    } catch (err) {
+      this.logger.warn(`Alert evaluation failed for ${asset.id}: ${err instanceof Error ? err.message : err}`);
+    }
+
+    if (errors.length > 0) {
+      this.logger.debug(`Collect ${asset.hostname ?? asset.id}: ${errors.join(' | ')}`);
+    }
+
+    return { assetId: asset.id, readings: readings.length, reachable, status: next, powerState, errors };
+  }
+
+  private fromRedfish(s: RedfishSensorPayload): Reading[] {
+    const out: Reading[] = [];
+    for (const t of s.temperatures ?? []) {
+      if (typeof t.ReadingCelsius !== 'number') continue;
+      out.push({ metricType: classifyTemp(t.Name ?? ''), name: t.Name ?? 'Temperature', value: t.ReadingCelsius, unit: '°C', status: t.Status?.Health });
+    }
+    for (const f of s.fans ?? []) {
+      if (typeof f.Reading !== 'number') continue;
+      out.push({ metricType: 'FAN_SPEED', name: f.Name ?? 'Fan', value: f.Reading, unit: f.ReadingUnits ?? 'RPM', status: f.Status?.Health });
+    }
+    for (const v of s.voltages ?? []) {
+      if (typeof v.ReadingVolts !== 'number') continue;
+      out.push({ metricType: classifyVoltage(v.Name ?? ''), name: v.Name ?? 'Voltage', value: v.ReadingVolts, unit: 'V', status: v.Status?.Health });
+    }
+    for (const p of s.powerControl ?? []) {
+      if (typeof p.PowerConsumedWatts !== 'number') continue;
+      out.push({ metricType: 'POWER_USAGE', name: p.Name ?? 'Power', value: p.PowerConsumedWatts, unit: 'W' });
+    }
+    return out;
+  }
+
+  private fromIpmi(sensors: Array<{ name: string; value: string; unit: string; status: string }>): Reading[] {
+    const out: Reading[] = [];
+    for (const s of sensors) {
+      const num = parseFloat(s.value);
+      if (isNaN(num)) continue;
+      const n = s.name.toLowerCase();
+      const raw = s.value.toLowerCase();
+      let metricType: MetricType | null = null;
+      let unit = s.unit;
+      if (raw.includes('degrees') || n.includes('temp')) { metricType = classifyTemp(s.name); unit = '°C'; }
+      else if (raw.includes('rpm') || n.includes('fan')) { metricType = 'FAN_SPEED'; unit = 'RPM'; }
+      else if (raw.includes('volts') || n.includes('volt') || /\d+v\b/.test(n)) { metricType = classifyVoltage(s.name); unit = 'V'; }
+      else if (raw.includes('watts') || n.includes('power') || n.includes('pwr')) { metricType = 'POWER_USAGE'; unit = 'W'; }
+      if (!metricType) continue;
+      out.push({ metricType, name: s.name, value: num, unit, status: s.status });
+    }
+    return out;
+  }
+}

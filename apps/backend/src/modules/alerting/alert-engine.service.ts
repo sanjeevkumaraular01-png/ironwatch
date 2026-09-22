@@ -1,0 +1,224 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { AlertCondition, AlertRule, AlertSeverity, Asset, MetricType, Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { EventsGateway } from '../events/events.gateway';
+
+const NUMERIC_CONDITIONS: AlertCondition[] = [
+  'GREATER_THAN',
+  'LESS_THAN',
+  'EQUALS',
+  'NOT_EQUALS',
+  'GREATER_THAN_OR_EQUAL',
+  'LESS_THAN_OR_EQUAL',
+  'THRESHOLD_BREACH',
+];
+
+function compare(condition: AlertCondition, value: number, threshold: number, upper?: number | null): boolean {
+  switch (condition) {
+    case 'GREATER_THAN': return value > threshold;
+    case 'GREATER_THAN_OR_EQUAL': return value >= threshold;
+    case 'LESS_THAN': return value < threshold;
+    case 'LESS_THAN_OR_EQUAL': return value <= threshold;
+    case 'EQUALS': return value === threshold;
+    case 'NOT_EQUALS': return value !== threshold;
+    case 'THRESHOLD_BREACH': return value > threshold || (upper != null && value < upper);
+    default: return false;
+  }
+}
+
+function toNotificationSeverity(s: AlertSeverity): 'INFO' | 'WARNING' | 'CRITICAL' {
+  return s === 'CRITICAL' || s === 'ERROR' ? 'CRITICAL' : s === 'WARNING' ? 'WARNING' : 'INFO';
+}
+
+export interface EvaluationSummary {
+  evaluated: number;
+  raised: number;
+  resolved: number;
+}
+
+@Injectable()
+export class AlertEngineService {
+  private readonly logger = new Logger(AlertEngineService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+    private readonly events: EventsGateway,
+  ) {}
+
+  async evaluateOrg(orgId: string): Promise<EvaluationSummary> {
+    const assets = await this.prisma.asset.findMany({ where: { organizationId: orgId, isManaged: true } });
+    const rules = await this.activeRules(orgId);
+    const summary: EvaluationSummary = { evaluated: 0, raised: 0, resolved: 0 };
+    for (const asset of assets) {
+      const r = await this.evaluateAssetWithRules(asset, rules);
+      summary.evaluated += r.evaluated;
+      summary.raised += r.raised;
+      summary.resolved += r.resolved;
+    }
+    return summary;
+  }
+
+  async evaluateAsset(assetId: string): Promise<EvaluationSummary> {
+    const asset = await this.prisma.asset.findUnique({ where: { id: assetId } });
+    if (!asset) return { evaluated: 0, raised: 0, resolved: 0 };
+    const rules = await this.activeRules(asset.organizationId);
+    return this.evaluateAssetWithRules(asset, rules);
+  }
+
+  private activeRules(orgId: string) {
+    return this.prisma.alertRule.findMany({ where: { organizationId: orgId, isActive: true } });
+  }
+
+  private ruleAppliesTo(rule: AlertRule, asset: Asset): boolean {
+    const filters = (rule.assetFilters ?? {}) as { assetId?: string; assetType?: string };
+    if (filters.assetId && filters.assetId !== asset.id) return false;
+    if (filters.assetType && filters.assetType !== asset.assetType) return false;
+    return true;
+  }
+
+  private async evaluateAssetWithRules(asset: Asset, rules: AlertRule[]): Promise<EvaluationSummary> {
+    const summary: EvaluationSummary = { evaluated: 0, raised: 0, resolved: 0 };
+
+    for (const rule of rules) {
+      if (!this.ruleAppliesTo(rule, asset)) continue;
+      summary.evaluated++;
+
+      const verdict = await this.checkRule(rule, asset);
+      if (verdict === null) continue; // no data to judge
+
+      const open = await this.prisma.alertEvent.findFirst({
+        where: { ruleId: rule.id, assetId: asset.id, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      if (verdict.breached && !open) {
+        const last = await this.prisma.alertEvent.findFirst({
+          where: { ruleId: rule.id, assetId: asset.id },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (last && Date.now() - last.createdAt.getTime() < rule.cooldownMinutes * 60_000) continue;
+
+        const event = await this.prisma.alertEvent.create({
+          data: {
+            ruleId: rule.id,
+            assetId: asset.id,
+            severity: rule.severity,
+            message: verdict.message,
+            value: verdict.value,
+            threshold: rule.threshold,
+          },
+        });
+        summary.raised++;
+        this.events.emitToOrg(asset.organizationId, 'alert:new', { id: event.id, assetId: asset.id, ruleId: rule.id, severity: rule.severity });
+        await this.notify(rule, asset, event.id, `${rule.name}`, verdict.message);
+      } else if (!verdict.breached && open) {
+        await this.prisma.alertEvent.update({
+          where: { id: open.id },
+          data: { status: 'RESOLVED', resolvedAt: new Date() },
+        });
+        summary.resolved++;
+        this.events.emitToOrg(asset.organizationId, 'alert:acknowledged', { id: open.id, assetId: asset.id, status: 'RESOLVED' });
+        if (rule.notifyOnResolve) {
+          await this.notify(rule, asset, open.id, `Resolved: ${rule.name}`, `${verdict.message} (condition cleared)`, 'INFO');
+        }
+      }
+    }
+
+    await this.prisma.alertRule.updateMany({
+      where: { id: { in: rules.map((r) => r.id) } },
+      data: { lastEvaluatedAt: new Date() },
+    });
+
+    return summary;
+  }
+
+  private async checkRule(
+    rule: AlertRule,
+    asset: Asset,
+  ): Promise<{ breached: boolean; message: string; value?: number } | null> {
+    const label = asset.hostname ?? asset.ipAddress ?? asset.id;
+
+    if (rule.condition === 'OFFLINE') {
+      const offline = asset.status === 'OFFLINE';
+      return { breached: offline, message: offline ? `${label} is offline` : `${label} is reachable` };
+    }
+
+    if (rule.condition === 'STATUS_CHANGE') {
+      const degraded = asset.status === 'DEGRADED' || asset.status === 'CRITICAL';
+      return { breached: degraded, message: `${label} status is ${asset.status}` };
+    }
+
+    if (!NUMERIC_CONDITIONS.includes(rule.condition) || !rule.metricType || rule.threshold == null) return null;
+
+    const since = new Date(Date.now() - Math.max(1, rule.evaluationWindow) * 60_000);
+    const reading = await this.prisma.metricReading.findFirst({
+      where: { assetId: asset.id, metricType: rule.metricType as MetricType, timestamp: { gte: since } },
+      orderBy: { timestamp: 'desc' },
+    });
+    if (!reading) return null;
+
+    const breached = compare(rule.condition, reading.value, rule.threshold, rule.thresholdUpper);
+    const unit = reading.unit ? ` ${reading.unit}` : '';
+    return {
+      breached,
+      value: reading.value,
+      message: `${label}: ${rule.metricType.replace(/_/g, ' ').toLowerCase()} is ${reading.value}${unit} (threshold ${rule.threshold}${unit})`,
+    };
+  }
+
+  private async notify(
+    rule: AlertRule,
+    asset: Asset,
+    eventId: string,
+    title: string,
+    message: string,
+    severityOverride?: 'INFO',
+  ) {
+    if (rule.channelIds.length === 0) return;
+    const channels = await this.prisma.alertChannel.findMany({
+      where: { id: { in: rule.channelIds }, isActive: true },
+    });
+
+    let sent = false;
+    for (const channel of channels) {
+      try {
+        await this.notifications.sendAlert(
+          { type: channel.type, config: (channel.config ?? {}) as Record<string, unknown> },
+          {
+            title,
+            message,
+            severity: severityOverride ?? toNotificationSeverity(rule.severity),
+            assetId: asset.id,
+            assetHostname: asset.hostname ?? undefined,
+            ruleId: rule.id,
+            ruleName: rule.name,
+            timestamp: new Date(),
+          },
+        );
+        sent = true;
+      } catch (err) {
+        this.logger.warn(`Notification via ${channel.type} (${channel.name}) failed: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+
+    if (sent) {
+      await this.prisma.alertEvent.update({ where: { id: eventId }, data: { notificationSent: true } }).catch(() => undefined);
+    }
+  }
+
+  async recordStatusChange(asset: Asset, previous: string) {
+    const details: Prisma.InputJsonValue = { from: previous, to: asset.status };
+    await this.prisma.eventLog.create({
+      data: {
+        assetId: asset.id,
+        source: 'SYSTEM',
+        severity: asset.status === 'OFFLINE' ? 'WARNING' : 'INFO',
+        message: `Status changed from ${previous} to ${asset.status}`,
+        details,
+      },
+    });
+    this.events.emitToOrg(asset.organizationId, 'asset:status', { assetId: asset.id, status: asset.status });
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": ".",
+  "testEnvironment": "node",
+  "testRegex": ".e2e-spec.ts$",
+  "transform": {
+    "^.+\\.(t|j)s$": "ts-jest"
+  },
+  "moduleNameMapper": {
+    "^@/(.*)$": "<rootDir>/../src/$1",
+    "^@nexusbmc/shared(.*)$": "<rootDir>/../../packages/shared/src$1"
+  },
+  "globalSetup": "./global-setup.ts",
+  "globalTeardown": "./global-teardown.ts"
+}

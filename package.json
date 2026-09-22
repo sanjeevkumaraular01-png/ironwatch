@@ -1,0 +1,71 @@
+{
+  "name": "nexusbmc",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NexusBMC - Enterprise Out-of-Band Infrastructure Management Platform",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "test:ci": "turbo run test:ci",
+    "lint": "turbo run lint",
+    "lint:fix": "turbo run lint:fix",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,yml,yaml}\" --ignore-path .gitignore",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md,yml,yaml}\" --ignore-path .gitignore",
+    "typecheck": "turbo run typecheck",
+    "clean": "turbo run clean",
+    "clean:all": "turbo run clean && rimraf node_modules",
+    "db:generate": "npm run --workspace=apps/backend db:generate",
+    "db:migrate": "npm run --workspace=apps/backend db:migrate",
+    "db:migrate:prod": "npm run --workspace=apps/backend db:migrate:prod",
+    "db:seed": "npm run --workspace=apps/backend db:seed",
+    "db:reset": "npm run --workspace=apps/backend db:reset",
+    "db:studio": "npm run --workspace=apps/backend db:studio",
+    "docker:up": "docker-compose -f infrastructure/docker/docker-compose.yml up -d",
+    "docker:down": "docker-compose -f infrastructure/docker/docker-compose.yml down",
+    "docker:dev": "docker-compose -f infrastructure/docker/docker-compose.dev.yml up -d",
+    "docker:monitoring": "docker-compose -f infrastructure/docker/docker-compose.monitoring.yml up -d",
+    "docker:logs": "docker-compose -f infrastructure/docker/docker-compose.yml logs -f",
+    "docker:build": "docker-compose -f infrastructure/docker/docker-compose.yml build",
+    "setup": "node scripts/setup.js"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^8.18.0",
+    "@typescript-eslint/parser": "^8.18.0",
+    "autoprefixer": "^10.6.1",
+    "eslint": "^9.17.0",
+    "postcss": "^8.5.28",
+    "prettier": "^3.3.3",
+    "rimraf": "^6.0.1",
+    "tailwindcss": "^4.3.3",
+    "turbo": "^2.10.13",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "packageManager": "npm@10.9.2",
+  "allowScripts": {
+    "argon2@0.41.1": true,
+    "msgpackr-extract@3.0.4": true,
+    "prisma@6.19.3": true,
+    "sharp@0.33.5": true,
+    "unrs-resolver@1.12.2": true,
+    "@nestjs/core@10.4.22": true,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "@scarf/scarf@1.4.0": true
+  },
+  "dependencies": {
+    "@nestjs/common": "12.0.3",
+    "@nestjs/core": "^12.0.3",
+    "@nestjs/platform-express": "^12.0.3",
+    "@nestjs/platform-socket.io": "^12.0.3",
+    "@nestjs/websockets": "^12.0.3"
+  }
+}

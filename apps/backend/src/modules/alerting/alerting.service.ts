@@ -1,0 +1,355 @@
+import { Injectable, NotFoundException, Logger, BadRequestException } from '@nestjs/common';
+import {
+  AlertCondition,
+  AlertSeverity,
+  AlertStatus,
+  ChannelType,
+  MetricType,
+  Prisma,
+} from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
+import { NotificationsService } from '../notifications/notifications.service';
+
+export type RuleOperator = 'gt' | 'lt' | 'gte' | 'lte' | 'eq' | 'ne';
+
+export interface CreateAlertRuleDto {
+  name: string;
+  description?: string;
+  metric?: string;
+  operator?: RuleOperator;
+  condition?: AlertCondition;
+  threshold?: number;
+  severity?: AlertSeverity;
+  enabled?: boolean;
+  assetId?: string;
+  channels?: string[];
+  channelIds?: string[];
+  cooldownMinutes?: number;
+}
+
+export type UpdateAlertRuleDto = Partial<CreateAlertRuleDto>;
+
+export interface CreateChannelDto {
+  name: string;
+  type: ChannelType;
+  config: Record<string, unknown>;
+  enabled?: boolean;
+}
+
+const OPERATOR_TO_CONDITION: Record<RuleOperator, AlertCondition> = {
+  gt: 'GREATER_THAN',
+  gte: 'GREATER_THAN_OR_EQUAL',
+  lt: 'LESS_THAN',
+  lte: 'LESS_THAN_OR_EQUAL',
+  eq: 'EQUALS',
+  ne: 'NOT_EQUALS',
+};
+
+const CONDITION_TO_OPERATOR: Partial<Record<AlertCondition, RuleOperator>> = {
+  GREATER_THAN: 'gt',
+  GREATER_THAN_OR_EQUAL: 'gte',
+  LESS_THAN: 'lt',
+  LESS_THAN_OR_EQUAL: 'lte',
+  EQUALS: 'eq',
+  NOT_EQUALS: 'ne',
+};
+
+const METRIC_ALIASES: Record<string, MetricType> = {
+  CPU: 'CPU_USAGE',
+  MEMORY: 'MEMORY_USAGE',
+  MEM: 'MEMORY_USAGE',
+  DISK: 'DISK_USAGE',
+  TEMPERATURE: 'CPU_TEMP',
+  TEMP: 'CPU_TEMP',
+  POWER: 'POWER_USAGE',
+  WATTS: 'SYSTEM_WATTS',
+  FAN: 'FAN_SPEED',
+  NETWORK: 'NETWORK_IN',
+};
+
+function toMetricType(metric?: string): MetricType | null {
+  if (!metric) return null;
+  const key = metric.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if ((Object.values(MetricType) as string[]).includes(key)) return key as MetricType;
+  return METRIC_ALIASES[key] ?? null;
+}
+
+@Injectable()
+export class AlertingService {
+  private readonly logger = new Logger(AlertingService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationsService: NotificationsService,
+  ) {}
+
+  // ── Alert Rules ────────────────────────────────────────────────────────────
+
+  private serializeRule(rule: {
+    id: string;
+    name: string;
+    description: string | null;
+    metricType: MetricType | null;
+    condition: AlertCondition;
+    threshold: number | null;
+    severity: AlertSeverity;
+    isActive: boolean;
+    channelIds: string[];
+    assetFilters: Prisma.JsonValue;
+    cooldownMinutes: number;
+    createdAt: Date;
+    _count?: { events: number };
+  }) {
+    const filters = (rule.assetFilters ?? {}) as { metric?: string; assetId?: string };
+    return {
+      id: rule.id,
+      name: rule.name,
+      description: rule.description ?? undefined,
+      enabled: rule.isActive,
+      metric: rule.metricType ?? filters.metric ?? '',
+      operator: CONDITION_TO_OPERATOR[rule.condition] ?? 'gt',
+      condition: rule.condition,
+      threshold: rule.threshold ?? 0,
+      severity: rule.severity,
+      channels: rule.channelIds,
+      assetId: filters.assetId,
+      cooldownMinutes: rule.cooldownMinutes,
+      eventCount: rule._count?.events ?? 0,
+      createdAt: rule.createdAt.toISOString(),
+    };
+  }
+
+  private ruleDataFromDto(dto: UpdateAlertRuleDto): Prisma.AlertRuleUncheckedUpdateInput {
+    const data: Prisma.AlertRuleUncheckedUpdateInput = {};
+    if (dto.name !== undefined) data.name = dto.name;
+    if (dto.description !== undefined) data.description = dto.description;
+    if (dto.threshold !== undefined) data.threshold = dto.threshold;
+    if (dto.severity !== undefined) data.severity = dto.severity;
+    if (dto.enabled !== undefined) data.isActive = dto.enabled;
+    if (dto.cooldownMinutes !== undefined) data.cooldownMinutes = dto.cooldownMinutes;
+    const channels = dto.channels ?? dto.channelIds;
+    if (channels !== undefined) data.channelIds = channels;
+    if (dto.condition) data.condition = dto.condition;
+    else if (dto.operator) {
+      const cond = OPERATOR_TO_CONDITION[dto.operator];
+      if (!cond) throw new BadRequestException(`Unknown operator: ${dto.operator}`);
+      data.condition = cond;
+    }
+    if (dto.metric !== undefined || dto.assetId !== undefined) {
+      data.metricType = toMetricType(dto.metric);
+      data.assetFilters = {
+        ...(dto.metric !== undefined && { metric: dto.metric }),
+        ...(dto.assetId !== undefined && { assetId: dto.assetId }),
+      };
+    }
+    return data;
+  }
+
+  async createRule(orgId: string, dto: CreateAlertRuleDto, userId: string) {
+    const data = this.ruleDataFromDto(dto);
+    if (!data.condition) throw new BadRequestException('operator or condition is required');
+
+    const rule = await this.prisma.alertRule.create({
+      data: {
+        ...(data as Prisma.AlertRuleUncheckedCreateInput),
+        name: dto.name,
+        condition: data.condition as AlertCondition,
+        organizationId: orgId,
+        createdById: userId,
+        isActive: dto.enabled ?? true,
+        channelIds: dto.channels ?? dto.channelIds ?? [],
+      },
+      include: { _count: { select: { events: true } } },
+    });
+    return this.serializeRule(rule);
+  }
+
+  async getRules(orgId: string, pagination: PaginationDto) {
+    const where = { organizationId: orgId };
+    const [items, total] = await Promise.all([
+      this.prisma.alertRule.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: pagination.skip,
+        take: pagination.limit,
+        include: { _count: { select: { events: true } } },
+      }),
+      this.prisma.alertRule.count({ where }),
+    ]);
+    return paginate(items.map((r) => this.serializeRule(r)), total, pagination);
+  }
+
+  async getRule(id: string, orgId: string) {
+    const rule = await this.prisma.alertRule.findFirst({
+      where: { id, organizationId: orgId },
+      include: {
+        _count: { select: { events: true } },
+        events: { orderBy: { createdAt: 'desc' }, take: 10 },
+      },
+    });
+    if (!rule) throw new NotFoundException('Alert rule not found');
+    return { ...this.serializeRule(rule), events: rule.events };
+  }
+
+  async updateRule(id: string, orgId: string, dto: UpdateAlertRuleDto) {
+    await this.getRule(id, orgId);
+    const rule = await this.prisma.alertRule.update({
+      where: { id },
+      data: this.ruleDataFromDto(dto),
+      include: { _count: { select: { events: true } } },
+    });
+    return this.serializeRule(rule);
+  }
+
+  async deleteRule(id: string, orgId: string) {
+    await this.getRule(id, orgId);
+    await this.prisma.alertRule.delete({ where: { id } });
+    return { message: 'Alert rule deleted' };
+  }
+
+  // ── Alert Events ───────────────────────────────────────────────────────────
+
+  async getEvents(orgId: string, pagination: PaginationDto, filters?: { status?: string; severity?: string }) {
+    const status = filters?.status?.toUpperCase();
+    const severity = filters?.severity?.toUpperCase();
+    const where: Prisma.AlertEventWhereInput = {
+      rule: { organizationId: orgId },
+      ...(status && (Object.values(AlertStatus) as string[]).includes(status) && { status: status as AlertStatus }),
+      ...(severity && (Object.values(AlertSeverity) as string[]).includes(severity) && { severity: severity as AlertSeverity }),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.alertEvent.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: pagination.skip,
+        take: pagination.limit,
+        include: {
+          rule: { select: { id: true, name: true, severity: true } },
+          asset: { select: { id: true, hostname: true, ipAddress: true } },
+        },
+      }),
+      this.prisma.alertEvent.count({ where }),
+    ]);
+
+    return paginate(
+      items.map((e) => ({
+        ...e,
+        ruleName: e.rule?.name ?? '',
+        assetHostname: e.asset?.hostname ?? e.asset?.ipAddress ?? '',
+        acknowledgedBy: e.acknowledgedById ?? undefined,
+      })),
+      total,
+      pagination,
+    );
+  }
+
+  async acknowledgeEvent(id: string, userId: string) {
+    const event = await this.prisma.alertEvent.findUnique({ where: { id } });
+    if (!event) throw new NotFoundException('Alert event not found');
+
+    return this.prisma.alertEvent.update({
+      where: { id },
+      data: { status: 'ACKNOWLEDGED', acknowledgedById: userId, acknowledgedAt: new Date() },
+    });
+  }
+
+  async resolveEvent(id: string, _userId: string) {
+    const event = await this.prisma.alertEvent.findUnique({ where: { id } });
+    if (!event) throw new NotFoundException('Alert event not found');
+
+    return this.prisma.alertEvent.update({
+      where: { id },
+      data: { status: 'RESOLVED', resolvedAt: new Date() },
+    });
+  }
+
+  // ── Notification Channels ──────────────────────────────────────────────────
+
+  private serializeChannel(c: {
+    id: string;
+    name: string;
+    type: ChannelType;
+    config: Prisma.JsonValue;
+    isActive: boolean;
+    createdAt: Date;
+  }) {
+    return {
+      id: c.id,
+      name: c.name,
+      type: c.type,
+      config: (c.config ?? {}) as Record<string, unknown>,
+      enabled: c.isActive,
+      createdAt: c.createdAt.toISOString(),
+    };
+  }
+
+  async createChannel(orgId: string, dto: CreateChannelDto, userId: string) {
+    if (!(Object.values(ChannelType) as string[]).includes(dto.type)) {
+      throw new BadRequestException(`Unknown channel type: ${dto.type}`);
+    }
+    const channel = await this.prisma.alertChannel.create({
+      data: {
+        name: dto.name,
+        type: dto.type,
+        config: (dto.config ?? {}) as Prisma.InputJsonValue,
+        organizationId: orgId,
+        createdById: userId,
+        isActive: dto.enabled ?? true,
+      },
+    });
+    return this.serializeChannel(channel);
+  }
+
+  async getChannels(orgId: string) {
+    const channels = await this.prisma.alertChannel.findMany({
+      where: { organizationId: orgId },
+      orderBy: { name: 'asc' },
+    });
+    return { items: channels.map((c) => this.serializeChannel(c)), total: channels.length };
+  }
+
+  async deleteChannel(id: string, orgId: string) {
+    const channel = await this.prisma.alertChannel.findFirst({ where: { id, organizationId: orgId } });
+    if (!channel) throw new NotFoundException('Channel not found');
+    await this.prisma.alertChannel.delete({ where: { id } });
+    return { message: 'Channel deleted' };
+  }
+
+  async testChannel(id: string, orgId: string) {
+    const channel = await this.prisma.alertChannel.findFirst({
+      where: { id, organizationId: orgId },
+    });
+    if (!channel) throw new NotFoundException('Channel not found');
+
+    const config = (channel.config ?? {}) as Record<string, unknown>;
+    try {
+      if (channel.type === 'EMAIL') {
+        await this.notificationsService.sendEmail(
+          (config.to ?? config.email) as string,
+          'NexusBMC Test Notification',
+          'This is a test notification from NexusBMC.',
+        );
+      } else if (channel.type === 'SLACK') {
+        await this.notificationsService.sendSlack(
+          config.webhookUrl as string,
+          { text: 'NexusBMC test notification' },
+        );
+      } else if (channel.type === 'WEBHOOK') {
+        await this.notificationsService.sendWebhook(
+          config.url as string,
+          { event: 'test', message: 'NexusBMC test notification', timestamp: new Date() },
+        );
+      } else {
+        return { success: false, message: `Test not supported for ${channel.type} yet` };
+      }
+      await this.prisma.alertChannel.update({ where: { id }, data: { testSentAt: new Date() } });
+      return { success: true, message: `Test notification sent via ${channel.type}` };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Channel test failed for ${id}: ${msg}`);
+      return { success: false, message: msg };
+    }
+  }
+}

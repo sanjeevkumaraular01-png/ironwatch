@@ -1,0 +1,115 @@
+import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { PrismaService } from '../../prisma/prisma.service';
+import { AssetsService } from '../assets/assets.service';
+import { CredentialsService } from '../assets/credentials.service';
+
+export interface KvmSession {
+  id: string;
+  assetId: string;
+  orgId: string;
+  userId: string;
+  host: string;
+  port: number;
+  protocol: string;
+  token: string;
+  status: 'ACTIVE' | 'TERMINATED' | 'EXPIRED';
+  createdAt: Date;
+  expiresAt: Date;
+}
+
+const SESSION_TTL_MINUTES = 60;
+
+@Injectable()
+export class KvmService {
+  private readonly logger = new Logger(KvmService.name);
+  // In-memory session store (use Redis in production)
+  private readonly sessions = new Map<string, KvmSession>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly assetsService: AssetsService,
+    private readonly credentialsService: CredentialsService,
+  ) {}
+
+  async createSession(assetId: string, orgId: string, userId: string, options: { port?: number } = {}): Promise<KvmSession> {
+    const asset = await this.assetsService.findOne(assetId, orgId);
+
+    const host = asset.ipmiAddress || asset.ipAddress;
+    if (!host) throw new NotFoundException('Asset has no BMC or IP address configured for KVM');
+
+    const port = options.port && options.port > 0 && options.port < 65536 ? Math.floor(options.port) : 5900;
+
+    const sessionId = randomUUID();
+    const token = randomUUID();
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + SESSION_TTL_MINUTES * 60 * 1000);
+
+    const session: KvmSession = {
+      id: sessionId,
+      assetId,
+      orgId,
+      userId,
+      host,
+      port,
+      protocol: 'vnc',
+      token,
+      status: 'ACTIVE',
+      createdAt: now,
+      expiresAt,
+    };
+
+    this.sessions.set(sessionId, session);
+
+    this.logger.log(`KVM session created: ${sessionId} for asset ${assetId} by user ${userId}`);
+
+    void this.prisma.eventLog.create({
+      data: { assetId, source: 'SYSTEM', severity: 'INFO', message: `KVM session opened by user ${userId}`, details: { sessionId } },
+    }).catch((err: unknown) => this.logger.warn(`Failed to log KVM session: ${err instanceof Error ? err.message : err}`));
+
+    return session;
+  }
+
+  getSession(sessionId: string): KvmSession {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new NotFoundException('KVM session not found');
+
+    if (session.status !== 'ACTIVE' || session.expiresAt < new Date()) {
+      this.sessions.delete(sessionId);
+      throw new NotFoundException('KVM session expired or terminated');
+    }
+
+    return session;
+  }
+
+  async terminateSession(sessionId: string): Promise<{ success: boolean }> {
+    const session = this.sessions.get(sessionId);
+
+    if (session) {
+      session.status = 'TERMINATED';
+      this.sessions.delete(sessionId);
+    }
+
+    this.logger.log(`KVM session terminated: ${sessionId}`);
+    return { success: true };
+  }
+
+  async getSessions(orgId: string): Promise<KvmSession[]> {
+    const activeSessions: KvmSession[] = [];
+    const now = new Date();
+
+    for (const session of this.sessions.values()) {
+      if (session.orgId === orgId && session.status === 'ACTIVE' && session.expiresAt > now) {
+        activeSessions.push(session);
+      }
+    }
+
+    return activeSessions;
+  }
+
+  validateToken(sessionId: string, token: string): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    return session.token === token && session.status === 'ACTIVE' && session.expiresAt > new Date();
+  }
+}
