@@ -12,12 +12,6 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "apps/frontend", "run", "dev"],
       "port": 3000
-    },
-    {
-      "name": "frontend-turbo-3100",
-      "runtimeExecutable": "node",
-      "runtimeArgs": ["node_modules/next/dist/bin/next", "dev", "apps/frontend", "--turbopack", "--port", "3100"],
-      "port": 3100
     }
   ]
 }
