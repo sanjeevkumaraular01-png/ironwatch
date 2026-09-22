@@ -1,21 +1,23 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { CredentialType } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 
 export class CreateCredentialDto {
-  type: CredentialType;
-  username?: string;
-  password?: string;
-  privateKey?: string;
-  port?: number;
-  communityString?: string;
-  authProtocol?: string;
-  privProtocol?: string;
-  authPassword?: string;
-  privPassword?: string;
-  isDefault?: boolean;
+  @ApiProperty({ enum: CredentialType }) @IsEnum(CredentialType) type: CredentialType;
+  @ApiPropertyOptional() @IsOptional() @IsString() username?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() password?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() privateKey?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(65535) port?: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() communityString?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() authProtocol?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() privProtocol?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() authPassword?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() privPassword?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isDefault?: boolean;
 }
 
 @Injectable()

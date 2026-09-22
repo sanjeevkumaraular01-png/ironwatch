@@ -1,0 +1,95 @@
+# NexusBMC — Go-Live Checklist (adding real servers)
+
+This is the practical order of operations for putting NexusBMC in front of real hardware.
+Everything below was exercised end-to-end against a mock BMC before this document was written;
+the only thing that changes with real hardware is vendor behaviour.
+
+## 0. Where NexusBMC runs matters
+
+| Feature | What it needs on the NexusBMC host |
+|---|---|
+| Redfish (recommended) | HTTPS reachability to the BMC (default port 443). Nothing to install. |
+| IPMI power / sensors | `ipmitool` binary on the host **and** UDP 623 open to the BMC. The Docker backend image installs it; plain Windows does **not** have it — on Windows, add Redfish credentials and NexusBMC transparently falls back to Redfish for the IPMI page. |
+| HTML5 KVM | TCP reachability to the BMC's VNC port (5900 on Supermicro/ASRock Rack/OpenBMC). Dell iDRAC and HPE iLO do not expose VNC — use the **Open BMC Web UI** button for those. |
+| Firmware update | BMC must be able to download from NexusBMC: set `BACKEND_PUBLIC_URL` (see §1) to a URL the BMC can reach. |
+| Virtual media | Same as firmware: the ISO is served from `BACKEND_PUBLIC_URL/uploads/virtual-media/…`. |
+| Proxmox | HTTPS to `https://<pve-host>:8006`. |
+| Discovery | ICMP + TCP from the host to the target subnet (UDP 623 for the IPMI probe). |
+
+**Recommendation:** run the backend in Docker (`infrastructure/docker/docker-compose.yml`) or on a Linux box in the management VLAN. Windows is fine for the UI/dev, and works for everything except native IPMI.
+
+## 1. Environment (`apps/backend/.env`) — change before exposing to a network
+
+```
+NODE_ENV=production
+JWT_SECRET=<64 random hex>            # openssl rand -hex 32
+JWT_REFRESH_SECRET=<64 random hex>
+ENCRYPTION_KEY=<64 hex chars = 32 bytes> # encrypts every BMC password at rest — back this up; losing it means re-entering all credentials
+CORS_ORIGIN=https://nexusbmc.example.com
+BACKEND_PUBLIC_URL=https://nexusbmc.example.com   # BMCs pull firmware/ISO images from here
+MONITORING_INTERVAL_SECONDS=300       # collection cadence (default 5 min)
+METRICS_RETENTION_DAYS=90
+SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASSWORD / SMTP_FROM   # for email alert channels
+```
+Frontend: `NEXT_PUBLIC_API_URL=https://nexusbmc.example.com/api/v1`.
+
+Change the seeded admin password on first login (Users → admin → …) or reseed with your own `ADMIN_PASSWORD`.
+
+## 2. Clean out the demo data (optional)
+
+The seed creates `server-001..003`, `esxi-001`, `proxmox-001` with fake IPs; the collector will keep them OFFLINE.
+Assets → select all → **Delete**. (Alert rules "Fan Speed Critical" / "High CPU Temperature" are useful — keep them.)
+
+## 3. Add a server (per machine, ~1 minute)
+
+1. **Assets → Add Asset** — hostname, host IP, **BMC/IPMI IP**, type (Server / BMC / iDRAC / iLO …), vendor/model.
+   Or run **Discovery** on the management subnet and press **Import** on each row.
+2. Open the asset → **Credentials** tab → *Add Credential*:
+   - **Redfish** — username/password of the BMC, port 443. Press **Test** → you should see `Redfish OK — <vendor> <model>, power On`.
+   - **IPMI** (only if Redfish isn't available on that BMC, and only on a host with `ipmitool`).
+3. **Monitoring** tab → **Collect now**. Within ~10 s the asset flips to **ONLINE**, BIOS version is filled in, and temperature / fan / power charts start.
+   From then on collection runs automatically every 5 minutes; **Alerts** are evaluated after every collection.
+4. **IPMI** page → select the server → power state, inlet temperature, fan RPM, watts, and the Power On/Off/Cycle/Reset buttons now act on the real BMC.
+5. **KVM** page → select → *Connect* (port 5900, BMC VNC password if set).
+
+### Vendor notes
+| Vendor | Redfish user | Notes |
+|---|---|---|
+| Dell iDRAC 8/9 | `root` (default `calvin`) | Enable Redfish in iDRAC settings (on by default on iDRAC 9). |
+| HPE iLO 4/5/6 | `Administrator` | Redfish on by default. |
+| Lenovo XClarity | `USERID` | |
+| Supermicro X11/X12/H12 | `ADMIN` | Redfish licence may be needed for firmware/virtual media; VNC on 5900 works for KVM. |
+| OpenBMC | `root` | Redfish + VNC (obmc-ikvm) on 5900. |
+| Older boards (IPMI 2.0 only) | | Use IPMI credentials; needs `ipmitool` on the host. |
+
+## 4. Alerts & notifications
+
+Alerts → **Channels** → add Email / Slack / Webhook / PagerDuty. Alerts → **Rules** → attach channels.
+Rule metrics: `cpu_temp`, `inlet_temp`, `fan_speed`, `power_usage`, `voltage_12v`, … or condition **OFFLINE**.
+Notifications are sent when a rule first breaches and again when it clears.
+
+## 5. Proxmox / VMware
+
+- **Proxmox → Add Cluster** — host, user (`root`), realm (`pam`), password. NexusBMC syncs nodes and VMs immediately and every 5 minutes; VM start/shutdown/reboot act on the cluster.
+- **VMware** — add the ESXi/vCenter host as an asset of type *VMware Host* and give it a **VMware** credential; VMs are listed live from vSphere.
+
+## 6. Firmware
+
+Firmware → **Upload Firmware** (select asset, component BMC/BIOS, file). The job runs through the BMC's Redfish `UpdateService.SimpleUpdate`, pulling the image from `BACKEND_PUBLIC_URL/uploads/firmware/…`, and tracks the BMC task until it completes. Requires a Redfish credential on the asset.
+
+## 7. Backups
+
+- PostgreSQL (all inventory, credentials, readings)
+- `ENCRYPTION_KEY` from `.env` (without it stored credentials cannot be decrypted)
+- `apps/backend/uploads/` (firmware + ISO library)
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| Asset stays OFFLINE | Host cannot ping the asset IP and no credential answered. Check VLAN/firewall; press *Collect now* after fixing. |
+| Credentials **Test** says `Redfish error: ... 401` | Wrong user/password or account lacks Redfish role. |
+| `Redfish error: ... ECONNREFUSED / EHOSTUNREACH` | BMC IP/port wrong or not routable from the NexusBMC host. |
+| `IPMI command failed: ipmitool is not installed` | Host has no ipmitool — add a Redfish credential instead (automatic fallback), or run the backend in Docker/Linux. |
+| KVM "Connection ... failed" | BMC has no VNC service on that port (iDRAC/iLO) or VNC disabled in BMC settings. |
+| Firmware/virtual media fails with "download" errors on the BMC | `BACKEND_PUBLIC_URL` is not reachable from the BMC network. |

@@ -1,6 +1,6 @@
 'use client';
 
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, keepPreviousData } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AxiosError } from 'axios';
 
@@ -10,8 +10,10 @@ function makeQueryClient() {
       queries: {
         // API lives on localhost/LAN; never pause on navigator.onLine === false
         networkMode: 'always',
+        // Keep showing the last result while filters/pages change instead of flashing a loader
+        placeholderData: keepPreviousData,
         staleTime: 30 * 1000, // 30 seconds
-        gcTime: 5 * 60 * 1000, // 5 minutes
+        gcTime: 10 * 60 * 1000, // 10 minutes — revisiting a page renders cached data instantly
         retry: (failureCount, error) => {
           if (error instanceof AxiosError) {
             const status = error.response?.status;

@@ -22,6 +22,9 @@ export interface Asset {
   rackUnit?: number;
   tags: string[];
   lastSeen?: string;
+  lastSeenAt?: string;
+  biosVersion?: string;
+  firmwareVersion?: string;
   createdAt: string;
   updatedAt: string;
   orgId: string;

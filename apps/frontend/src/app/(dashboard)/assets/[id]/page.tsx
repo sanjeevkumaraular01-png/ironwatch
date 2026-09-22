@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import * as Tabs from '@radix-ui/react-tabs';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiGet, apiPost, apiDelete } from '@/lib/api';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetFirmware, useAssetMetrics, useAssetPowerAction } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
@@ -37,6 +39,10 @@ import {
   ArrowUpCircle,
   AlertCircle,
   CheckCircle2,
+  Plus,
+  Trash2,
+  Loader2,
+  PlugZap,
 } from 'lucide-react';
 
 const TABS = [
@@ -198,7 +204,7 @@ function OverviewTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] }) 
     { label: 'Datacenter', value: asset.datacenter || '—' },
     { label: 'Rack', value: asset.rack ? `${asset.rack}${asset.rackUnit ? ` U${asset.rackUnit}` : ''}` : '—' },
     { label: 'Tags', value: asset.tags?.length ? asset.tags.join(', ') : '—' },
-    { label: 'Last Seen', value: asset.lastSeen ? formatDistanceToNow(new Date(asset.lastSeen), { addSuffix: true }) : '—' },
+    { label: 'Last Seen', value: (asset.lastSeenAt ?? asset.lastSeen) ? formatDistanceToNow(new Date((asset.lastSeenAt ?? asset.lastSeen) as string), { addSuffix: true }) : '—' },
     { label: 'Created', value: format(new Date(asset.createdAt), 'PPpp') },
     { label: 'Updated', value: format(new Date(asset.updatedAt), 'PPpp') },
   ];
@@ -294,14 +300,43 @@ function IpmiTab({ assetId }: { assetId: string }) {
 }
 
 function MonitoringTab({ assetId }: { assetId: string }) {
+  const qc = useQueryClient();
   const { data: tempData } = useAssetMetrics(assetId, 'temperature', 24);
   const { data: fanData } = useAssetMetrics(assetId, 'fan_speed', 24);
   const { data: voltData } = useAssetMetrics(assetId, 'voltage', 24);
 
+  const collect = useMutation({
+    mutationFn: () => apiPost(`/monitoring/assets/${assetId}/collect`, {}),
+    onSuccess: () => {
+      toast.success('Collection queued — readings appear in a few seconds');
+      setTimeout(() => {
+        qc.invalidateQueries({ queryKey: ['asset-metrics', assetId] });
+        qc.invalidateQueries({ queryKey: ['asset', assetId] });
+      }, 8000);
+    },
+    onError: () => toast.error('Could not queue collection'),
+  });
+
   const formatTime = (ts: string) => format(new Date(ts), 'HH:mm');
+  const hasAny = (tempData?.length ?? 0) + (fanData?.length ?? 0) + (voltData?.length ?? 0) > 0;
 
   return (
     <div className="space-y-5">
+      <div className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3">
+        <p className="text-xs text-muted-foreground">
+          {hasAny
+            ? 'Readings are collected automatically every 5 minutes via Redfish or IPMI.'
+            : 'No readings yet — add Redfish or IPMI credentials, then collect. Automatic collection runs every 5 minutes.'}
+        </p>
+        <button
+          onClick={() => collect.mutate()}
+          disabled={collect.isPending}
+          className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent disabled:opacity-50"
+        >
+          {collect.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+          Collect now
+        </button>
+      </div>
       <MetricChart
         title="CPU Temperature (°C)"
         icon={<Thermometer className="h-4 w-4 text-orange-500" />}
@@ -491,32 +526,194 @@ function FirmwareTab({ assetId }: { assetId: string }) {
   );
 }
 
+interface StoredCredential {
+  id: string;
+  type: 'IPMI' | 'REDFISH' | 'SSH' | 'SNMP_V2C' | 'SNMP_V3' | 'VMWARE' | 'PROXMOX' | 'API_KEY';
+  username?: string | null;
+  port?: number | null;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+const CREDENTIAL_TYPES: Array<{ value: StoredCredential['type']; label: string; defaultPort: number; hint: string }> = [
+  { value: 'REDFISH', label: 'Redfish (recommended)', defaultPort: 443, hint: 'BMC HTTPS API — iDRAC, iLO, XClarity, OpenBMC, Supermicro X11+' },
+  { value: 'IPMI', label: 'IPMI', defaultPort: 623, hint: 'ipmitool over LAN — needs ipmitool on the NexusBMC host (Linux/Docker)' },
+  { value: 'SSH', label: 'SSH', defaultPort: 22, hint: 'Host OS access' },
+  { value: 'SNMP_V2C', label: 'SNMP v2c', defaultPort: 161, hint: 'Community string goes in the password field' },
+  { value: 'VMWARE', label: 'VMware / vCenter', defaultPort: 443, hint: 'Used by the VMware page for this host' },
+];
+
 function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] }) {
+  const assetId = asset?.id ?? '';
+  const qc = useQueryClient();
+  const [type, setType] = useState<StoredCredential['type']>('REDFISH');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [port, setPort] = useState<number>(443);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const { data: creds, isLoading } = useQuery({
+    queryKey: ['asset-credentials', assetId],
+    queryFn: () => apiGet<StoredCredential[]>(`/assets/${assetId}/credentials`),
+    enabled: !!assetId,
+  });
+
+  const add = useMutation({
+    mutationFn: () =>
+      apiPost(`/assets/${assetId}/credentials`, {
+        type,
+        username: username || undefined,
+        password: password || undefined,
+        port,
+        isDefault: true,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['asset-credentials', assetId] });
+      setUsername('');
+      setPassword('');
+      toast.success('Credential saved (encrypted)');
+    },
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      toast.error(msg || 'Failed to save credential');
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: (credId: string) => apiDelete(`/assets/${assetId}/credentials/${credId}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['asset-credentials', assetId] });
+      toast.success('Credential removed');
+    },
+    onError: () => toast.error('Failed to remove credential'),
+  });
+
+  const test = useMutation({
+    mutationFn: async (credType: StoredCredential['type']) => {
+      if (credType === 'REDFISH') {
+        const sys = await apiGet<{ Model?: string; Manufacturer?: string; PowerState?: string; SerialNumber?: string }>(`/redfish/${assetId}/system`);
+        return `Redfish OK — ${[sys.Manufacturer, sys.Model].filter(Boolean).join(' ') || 'system reachable'}, power ${sys.PowerState ?? 'unknown'}`;
+      }
+      const st = await apiGet<{ powerState: string; source?: string; error?: string }>(`/ipmi/${assetId}/status`);
+      if (st.powerState === 'unknown') throw new Error(st.error || 'BMC did not answer');
+      return `${(st.source ?? 'ipmi').toUpperCase()} OK — power ${st.powerState}`;
+    },
+    onSuccess: (text) => setTestResult({ ok: true, text }),
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? (err as Error)?.message;
+      setTestResult({ ok: false, text: msg || 'Connection test failed' });
+    },
+  });
+
+  const selected = CREDENTIAL_TYPES.find((t) => t.value === type)!;
+  const inputCls = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary';
+
   return (
-    <div className="rounded-xl border border-border bg-card p-5">
-      <h3 className="mb-3 text-sm font-semibold text-foreground">Stored Credentials</h3>
-      <div className="space-y-3">
-        {[
-          { label: 'IPMI Username', value: asset?.credentials?.ipmiUsername },
-          { label: 'SSH Username', value: asset?.credentials?.sshUsername },
-          { label: 'Redfish Username', value: asset?.credentials?.redfishUsername },
-        ].map(({ label, value }) => (
-          <div key={label} className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
-            <div>
-              <p className="text-sm font-medium text-foreground">{label}</p>
-              <p className="text-xs text-muted-foreground">{value || 'Not configured'}</p>
-            </div>
-            {value ? (
-              <CheckCircle2 className="h-4 w-4 text-green-500" />
-            ) : (
-              <AlertCircle className="h-4 w-4 text-muted-foreground" />
-            )}
+    <div className="space-y-5">
+      <div className="rounded-xl border border-border bg-card p-5">
+        <h3 className="mb-1 text-sm font-semibold text-foreground">Stored Credentials</h3>
+        <p className="mb-4 text-xs text-muted-foreground">
+          Used for monitoring, power control, sensors, firmware and virtual media. Passwords are encrypted at rest and never shown again.
+        </p>
+        {isLoading ? (
+          <PageLoader />
+        ) : !creds || creds.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
+            No credentials yet — this asset can only be pinged. Add Redfish (preferred) or IPMI below.
           </div>
-        ))}
+        ) : (
+          <div className="space-y-2">
+            {creds.map((c) => (
+              <div key={c.id} className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <CheckCircle2 className="h-4 w-4 text-green-500" />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      {CREDENTIAL_TYPES.find((t) => t.value === c.type)?.label ?? c.type}
+                      {c.isDefault && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">default</span>}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {c.username || '—'} · port {c.port ?? CREDENTIAL_TYPES.find((t) => t.value === c.type)?.defaultPort ?? '—'} · added {format(new Date(c.createdAt), 'MMM d, yyyy')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  {(c.type === 'REDFISH' || c.type === 'IPMI') && (
+                    <button
+                      onClick={() => { setTestResult(null); test.mutate(c.type); }}
+                      disabled={test.isPending}
+                      className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-foreground hover:bg-accent disabled:opacity-50"
+                    >
+                      {test.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlugZap className="h-3 w-3" />}
+                      Test
+                    </button>
+                  )}
+                  <button
+                    onClick={() => { if (confirm('Remove this credential?')) remove.mutate(c.id); }}
+                    className="rounded-md p-1.5 text-muted-foreground hover:bg-red-500/10 hover:text-red-500"
+                    title="Remove"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {testResult && (
+          <p className={`mt-3 rounded-lg px-3 py-2 text-xs ${testResult.ok ? 'bg-green-500/10 text-green-600 dark:text-green-400' : 'bg-red-500/10 text-red-500'}`}>
+            {testResult.text}
+          </p>
+        )}
       </div>
-      <p className="mt-3 text-xs text-muted-foreground">
-        Passwords are stored encrypted and never shown in plain text.
-      </p>
+
+      <div className="rounded-xl border border-border bg-card p-5">
+        <h3 className="mb-4 text-sm font-semibold text-foreground">Add Credential</h3>
+        <form
+          onSubmit={(e) => { e.preventDefault(); add.mutate(); }}
+          className="grid gap-4 sm:grid-cols-2"
+        >
+          <label className="space-y-1.5 sm:col-span-2">
+            <span className="text-sm font-medium text-foreground">Type</span>
+            <select
+              value={type}
+              onChange={(e) => {
+                const next = e.target.value as StoredCredential['type'];
+                setType(next);
+                setPort(CREDENTIAL_TYPES.find((t) => t.value === next)?.defaultPort ?? 443);
+              }}
+              className={inputCls}
+            >
+              {CREDENTIAL_TYPES.map((t) => (
+                <option key={t.value} value={t.value}>{t.label}</option>
+              ))}
+            </select>
+            <span className="block text-xs text-muted-foreground">{selected.hint}</span>
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-foreground">{type === 'SNMP_V2C' ? 'Community (optional label)' : 'Username'}</span>
+            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder={type === 'REDFISH' ? 'root / Administrator / ADMIN' : 'admin'} className={inputCls} autoComplete="off" />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-foreground">{type === 'SNMP_V2C' ? 'Community string' : 'Password'}</span>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} autoComplete="new-password" />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-foreground">Port</span>
+            <input type="number" value={port} onChange={(e) => setPort(Number(e.target.value) || selected.defaultPort)} className={inputCls} />
+          </label>
+          <div className="flex items-end">
+            <button
+              type="submit"
+              disabled={add.isPending || (!password && type !== 'SSH')}
+              className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
+            >
+              {add.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+              Save credential
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

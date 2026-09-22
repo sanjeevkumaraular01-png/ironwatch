@@ -21,7 +21,12 @@ export class AssetsService {
       ...(filters?.status && { status: filters.status }),
       ...(filters?.datacenter && { datacenter: filters.datacenter }),
       ...(filters?.vendor && { vendor: { contains: filters.vendor, mode: 'insensitive' as const } }),
-      ...(filters?.hasIpmi && { AND: [{ ipmiAddress: { not: null } }, { ipmiAddress: { not: '' } }] }),
+      ...(filters?.hasIpmi && {
+        OR: [
+          { AND: [{ ipmiAddress: { not: null } }, { ipmiAddress: { not: '' } }] },
+          { credentials: { some: { type: { in: ['IPMI', 'REDFISH'] } } } },
+        ],
+      }),
       ...(search && {
         OR: [
           { hostname: { contains: search, mode: 'insensitive' as const } },

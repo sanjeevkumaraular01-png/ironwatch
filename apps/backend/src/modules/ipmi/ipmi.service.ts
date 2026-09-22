@@ -3,8 +3,16 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
+import { RedfishService, RedfishPowerAction } from '../redfish/redfish.service';
 
 const execFileAsync = promisify(execFile);
+
+const IPMI_TO_REDFISH: Record<string, RedfishPowerAction> = {
+  power_on: 'On',
+  power_off: 'ForceOff',
+  power_cycle: 'ForceRestart',
+  reset: 'ForceRestart',
+};
 
 export interface IpmiSensor {
   name: string;
@@ -42,12 +50,20 @@ export class IpmiService {
   constructor(
     private readonly assetsService: AssetsService,
     private readonly credentialsService: CredentialsService,
+    private readonly redfishService: RedfishService,
   ) {}
+
+  /** Redfish is used transparently when the asset has Redfish credentials and IPMI is unavailable
+   *  (no IPMI credentials, or no ipmitool binary on this host — e.g. Windows). */
+  private async hasRedfish(assetId: string): Promise<boolean> {
+    const creds = await this.credentialsService.findByAsset(assetId);
+    return creds.some((c) => c.type === 'REDFISH');
+  }
 
   private async getIpmiCredentials(assetId: string, orgId: string): Promise<IpmiTarget> {
     const asset = await this.assetsService.findOne(assetId, orgId);
     const credentials = await this.credentialsService.findByAsset(assetId);
-    const ipmiCred = credentials.find((c) => c.type === 'IPMI') || credentials[0];
+    const ipmiCred = credentials.find((c) => c.type === 'IPMI');
 
     if (!ipmiCred) throw new NotFoundException('No IPMI credentials found for asset');
 
@@ -77,6 +93,7 @@ export class IpmiService {
   }
 
   async getStatus(assetId: string, orgId: string) {
+    const now = new Date().toISOString();
     try {
       const [power, sensors] = await Promise.all([
         this.getPowerStatus(assetId, orgId),
@@ -86,24 +103,60 @@ export class IpmiService {
         (s) => s.name.toLowerCase().includes('inlet') || s.name.toLowerCase().includes('temp'),
       );
       const fanSensors = sensors.filter((s) => s.name.toLowerCase().includes('fan'));
+      const powerSensor = sensors.find((s) => /watt|power/i.test(s.name) || /watts/i.test(s.value));
       return {
+        source: 'ipmi' as const,
         powerState: power.status === 'ON' ? 'on' : 'off',
         temperature: tempSensor ? (parseFloat(tempSensor.value) || undefined) : undefined,
         fanSpeeds: fanSensors.map((s) => parseFloat(s.value)).filter((v) => !isNaN(v)),
-        lastUpdated: new Date().toISOString(),
+        powerConsumption: powerSensor ? (parseFloat(powerSensor.value) || undefined) : undefined,
+        lastUpdated: now,
       };
-    } catch {
-      return { powerState: 'unknown' as const, lastUpdated: new Date().toISOString() };
+    } catch (ipmiErr) {
+      if (!(await this.hasRedfish(assetId))) {
+        return { powerState: 'unknown' as const, lastUpdated: now, error: ipmiErr instanceof Error ? ipmiErr.message : undefined };
+      }
+      try {
+        const [system, sensors] = await Promise.all([
+          this.redfishService.getSystem(assetId, orgId) as Promise<{ PowerState?: string }>,
+          this.redfishService.getSensors(assetId, orgId) as Promise<{
+            temperatures?: Array<{ Name?: string; ReadingCelsius?: number }>;
+            fans?: Array<{ Reading?: number }>;
+            powerControl?: Array<{ PowerConsumedWatts?: number }>;
+          }>,
+        ]);
+        const temps = sensors.temperatures ?? [];
+        const inlet = temps.find((t) => /inlet|ambient|intake/i.test(t.Name ?? '')) ?? temps[0];
+        return {
+          source: 'redfish' as const,
+          powerState: system?.PowerState === 'On' ? 'on' : system?.PowerState === 'Off' ? 'off' : 'unknown',
+          temperature: inlet?.ReadingCelsius,
+          fanSpeeds: (sensors.fans ?? []).map((f) => f.Reading).filter((v): v is number => typeof v === 'number'),
+          powerConsumption: sensors.powerControl?.[0]?.PowerConsumedWatts,
+          lastUpdated: now,
+        };
+      } catch (redfishErr) {
+        return { powerState: 'unknown' as const, lastUpdated: now, error: redfishErr instanceof Error ? redfishErr.message : undefined };
+      }
     }
   }
 
   async powerAction(assetId: string, orgId: string, action: string) {
-    switch (action) {
-      case 'power_on': return this.powerOn(assetId, orgId);
-      case 'power_off': return this.powerOff(assetId, orgId);
-      case 'power_cycle': return this.powerCycle(assetId, orgId);
-      case 'reset': return this.powerReset(assetId, orgId);
-      default: throw new BadRequestException(`Unknown IPMI action: ${action}`);
+    const redfishAction = IPMI_TO_REDFISH[action];
+    if (!redfishAction) throw new BadRequestException(`Unknown IPMI action: ${action}`);
+
+    try {
+      switch (action) {
+        case 'power_on': return await this.powerOn(assetId, orgId);
+        case 'power_off': return await this.powerOff(assetId, orgId);
+        case 'power_cycle': return await this.powerCycle(assetId, orgId);
+        default: return await this.powerReset(assetId, orgId);
+      }
+    } catch (ipmiErr) {
+      if (!(await this.hasRedfish(assetId))) throw ipmiErr;
+      this.logger.log(`IPMI ${action} unavailable for ${assetId}, using Redfish ${redfishAction}`);
+      const result = await this.redfishService.powerAction(assetId, orgId, redfishAction);
+      return { success: result.success, message: `Sent ${redfishAction} via Redfish`, source: 'redfish' };
     }
   }
 
@@ -139,8 +192,15 @@ export class IpmiService {
   }
 
   async getSensors(assetId: string, orgId: string): Promise<IpmiSensor[]> {
-    const target = await this.getIpmiCredentials(assetId, orgId);
-    const output = await this.runIpmitool(target, ['sdr', 'list', 'full']);
+    let target: IpmiTarget;
+    let output: string;
+    try {
+      target = await this.getIpmiCredentials(assetId, orgId);
+      output = await this.runIpmitool(target, ['sdr', 'list', 'full']);
+    } catch (err) {
+      if (!(await this.hasRedfish(assetId))) throw err;
+      return this.sensorsViaRedfish(assetId, orgId);
+    }
 
     return output
       .split('\n')
@@ -154,6 +214,21 @@ export class IpmiService {
           status: parts[2] || 'Unknown',
         };
       });
+  }
+
+  private async sensorsViaRedfish(assetId: string, orgId: string): Promise<IpmiSensor[]> {
+    const s = (await this.redfishService.getSensors(assetId, orgId)) as {
+      temperatures?: Array<{ Name?: string; ReadingCelsius?: number; Status?: { Health?: string } }>;
+      fans?: Array<{ Name?: string; Reading?: number; ReadingUnits?: string; Status?: { Health?: string } }>;
+      voltages?: Array<{ Name?: string; ReadingVolts?: number; Status?: { Health?: string } }>;
+      powerControl?: Array<{ Name?: string; PowerConsumedWatts?: number }>;
+    };
+    const out: IpmiSensor[] = [];
+    for (const t of s.temperatures ?? []) if (typeof t.ReadingCelsius === 'number') out.push({ name: t.Name ?? 'Temp', value: `${t.ReadingCelsius} degrees C`, unit: 'degrees C', status: t.Status?.Health ?? 'ok' });
+    for (const f of s.fans ?? []) if (typeof f.Reading === 'number') out.push({ name: f.Name ?? 'Fan', value: `${f.Reading} ${f.ReadingUnits ?? 'RPM'}`, unit: f.ReadingUnits ?? 'RPM', status: f.Status?.Health ?? 'ok' });
+    for (const v of s.voltages ?? []) if (typeof v.ReadingVolts === 'number') out.push({ name: v.Name ?? 'Voltage', value: `${v.ReadingVolts} Volts`, unit: 'Volts', status: v.Status?.Health ?? 'ok' });
+    for (const p of s.powerControl ?? []) if (typeof p.PowerConsumedWatts === 'number') out.push({ name: p.Name ?? 'Power', value: `${p.PowerConsumedWatts} Watts`, unit: 'Watts', status: 'ok' });
+    return out;
   }
 
   async getSelLog(assetId: string, orgId: string): Promise<IpmiSelEntry[]> {
