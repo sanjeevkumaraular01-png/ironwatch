@@ -37,8 +37,8 @@ export class UsersController {
   @Patch(':id')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Update user' })
-  update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
-    return this.usersService.update(id, updateUserDto);
+  update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto, @CurrentUser() user: JwtPayload) {
+    return this.usersService.update(id, updateUserDto, user.sub);
   }
 
   @Delete(':id')

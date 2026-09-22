@@ -6,7 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost, apiPatch } from '@/lib/api';
-import { useCurrentOrg } from '@/stores/auth.store';
+import { useCurrentOrg, useCurrentUser } from '@/stores/auth.store';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageLoader } from '@/components/ui/loading-spinner';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -63,6 +63,7 @@ export default function UsersPage() {
   const [search, setSearch] = useState('');
   const qc = useQueryClient();
   const currentOrg = useCurrentOrg();
+  const currentUser = useCurrentUser();
 
   const { data: usersData, isLoading } = useQuery({
     queryKey: ['org-users', currentOrg?.id, search],
@@ -269,10 +270,12 @@ export default function UsersPage() {
                     <div className="flex items-center gap-2">
                       <Switch.Root
                         checked={user.status === 'ACTIVE'}
+                        disabled={user.userId === currentUser?.id}
+                        title={user.userId === currentUser?.id ? 'You cannot deactivate your own account' : undefined}
                         onCheckedChange={(checked) =>
                           toggleStatus.mutate({ userId: user.userId, status: checked ? 'ACTIVE' : 'SUSPENDED' })
                         }
-                        className="relative h-5 w-9 rounded-full bg-muted data-[state=checked]:bg-green-500 transition-colors outline-none cursor-pointer"
+                        className="relative h-5 w-9 rounded-full bg-muted data-[state=checked]:bg-green-500 transition-colors outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Switch.Thumb className="block h-4 w-4 rounded-full bg-white shadow transition-transform translate-x-0.5 data-[state=checked]:translate-x-4.5" />
                       </Switch.Root>

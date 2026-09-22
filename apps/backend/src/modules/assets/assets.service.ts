@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { AssetStatus, AssetType } from '@prisma/client';
+import { AssetStatus, AssetType, CredentialType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { CreateAssetDto, UpdateAssetDto, AssetFilterDto } from './dto/asset.dto';
@@ -15,18 +15,21 @@ export class AssetsService {
   async findAll(orgId: string, pagination: PaginationDto, filters?: AssetFilterDto) {
     const search = pagination.search;
 
-    const where = {
+    // hasIpmi and search both need OR groups, so each goes in its own AND clause
+    const bmcCapable: Prisma.AssetWhereInput = {
+      OR: [
+        { AND: [{ ipmiAddress: { not: null } }, { ipmiAddress: { not: '' } }] },
+        { credentials: { some: { type: { in: [CredentialType.IPMI, CredentialType.REDFISH] } } } },
+      ],
+    };
+
+    const where: Prisma.AssetWhereInput = {
       organizationId: orgId,
       ...(filters?.type && { assetType: filters.type }),
       ...(filters?.status && { status: filters.status }),
       ...(filters?.datacenter && { datacenter: filters.datacenter }),
       ...(filters?.vendor && { vendor: { contains: filters.vendor, mode: 'insensitive' as const } }),
-      ...(filters?.hasIpmi && {
-        OR: [
-          { AND: [{ ipmiAddress: { not: null } }, { ipmiAddress: { not: '' } }] },
-          { credentials: { some: { type: { in: ['IPMI', 'REDFISH'] } } } },
-        ],
-      }),
+      ...(filters?.hasIpmi && { AND: [bmcCapable] }),
       ...(search && {
         OR: [
           { hostname: { contains: search, mode: 'insensitive' as const } },

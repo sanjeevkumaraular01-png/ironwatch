@@ -121,8 +121,20 @@ export class UsersService {
     });
   }
 
-  async update(id: string, dto: UpdateUserDto) {
-    await this.findOne(id);
+  async update(id: string, dto: UpdateUserDto, requesterId?: string) {
+    const target = await this.findOne(id);
+
+    if (dto.isActive === false) {
+      if (requesterId && id === requesterId) {
+        throw new BadRequestException('You cannot deactivate your own account');
+      }
+      if (target.isSuperAdmin) {
+        const activeSuperAdmins = await this.prisma.user.count({ where: { isSuperAdmin: true, isActive: true } });
+        if (activeSuperAdmins <= 1) {
+          throw new BadRequestException('Cannot deactivate the last active super admin');
+        }
+      }
+    }
 
     const data: Record<string, unknown> = {};
     if (dto.firstName !== undefined) data.firstName = dto.firstName;
