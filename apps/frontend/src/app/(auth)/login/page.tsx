@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
 import type { User, Organization } from '@/stores/auth.store';
-import { Zap, Eye, EyeOff, Loader2, Server, Shield } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Server, Shield } from 'lucide-react';
 
 const loginSchema = z.object({
   login: z.string().min(1, 'Email or username is required'),
@@ -112,23 +112,10 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <div className="w-full max-w-sm">
-        {/* Branding */}
-        <div className="mb-8 flex flex-col items-center gap-3">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary shadow-lg shadow-primary/20">
-            <Zap className="h-7 w-7 text-primary-foreground" />
-          </div>
-          <div className="text-center">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">NexusBMC</h1>
-            <p className="mt-0.5 text-sm text-muted-foreground">
-              Out-of-Band Infrastructure Management
-            </p>
-          </div>
-        </div>
-
-        {/* Card */}
-        <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
+    <div className="w-full">
+      <div className="w-full">
+        {/* Card (branding + backdrop live in the auth layout) */}
+        <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-6 shadow-2xl shadow-black/50 backdrop-blur-md">
           {/* LDAP toggle */}
           <div className="mb-5 flex rounded-lg bg-muted p-1">
             <button
@@ -278,10 +265,6 @@ export default function LoginPage() {
             </form>
           )}
         </div>
-
-        <p className="mt-4 text-center text-xs text-muted-foreground">
-          NexusBMC &copy; {new Date().getFullYear()} &mdash; Enterprise Infrastructure Management
-        </p>
       </div>
     </div>
   );
