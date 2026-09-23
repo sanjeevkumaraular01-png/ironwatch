@@ -46,13 +46,13 @@ export class AuthController {
     if (!result.requiresMfa && result.tokens) {
       res.cookie('access_token', result.tokens.accessToken, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
+        secure: req.secure, // true behind HTTPS (trust proxy reads X-Forwarded-Proto)
         sameSite: 'strict',
         maxAge: result.tokens.expiresIn * 1000,
       });
       res.cookie('refresh_token', result.tokens.refreshToken, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
+        secure: req.secure, // true behind HTTPS (trust proxy reads X-Forwarded-Proto)
         sameSite: 'strict',
         path: '/api/v1/auth/refresh',
         maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -77,7 +77,7 @@ export class AuthController {
     if (result.tokens) {
       res.cookie('access_token', result.tokens.accessToken, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
+        secure: req.secure, // true behind HTTPS (trust proxy reads X-Forwarded-Proto)
         sameSite: 'strict',
         maxAge: result.tokens.expiresIn * 1000,
       });
@@ -104,7 +104,7 @@ export class AuthController {
 
     res.cookie('access_token', tokens.accessToken, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: req.secure, // true behind HTTPS (trust proxy reads X-Forwarded-Proto)
       sameSite: 'strict',
       maxAge: tokens.expiresIn * 1000,
     });

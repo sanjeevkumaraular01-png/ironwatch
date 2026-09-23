@@ -39,17 +39,50 @@ import {
 
 const SEVERITIES: AlertSeverity[] = ['INFO', 'WARNING', 'ERROR', 'CRITICAL'];
 
-const ruleSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  metric: z.string().min(1, 'Metric is required'),
-  operator: z.enum(['gt', 'lt', 'gte', 'lte', 'eq', 'ne']),
-  threshold: z.coerce.number(),
-  severity: z.enum(['INFO', 'WARNING', 'ERROR', 'CRITICAL']),
-  enabled: z.boolean().default(true),
-  description: z.string().optional(),
-  channels: z.array(z.string()).default([]),
-});
+// Sensor readings the collector stores (Redfish and IPMI), with the unit a threshold is in
+const METRICS: { value: string; label: string }[] = [
+  { value: 'CPU_TEMP', label: 'CPU temperature (°C)' },
+  { value: 'INLET_TEMP', label: 'Inlet temperature (°C)' },
+  { value: 'EXHAUST_TEMP', label: 'Exhaust temperature (°C)' },
+  { value: 'AMBIENT_TEMP', label: 'Ambient temperature (°C)' },
+  { value: 'FAN_SPEED', label: 'Fan speed (RPM)' },
+  { value: 'POWER_USAGE', label: 'Power draw (W)' },
+  { value: 'VOLTAGE_12V', label: '12 V rail (V)' },
+  { value: 'VOLTAGE_5V', label: '5 V rail (V)' },
+  { value: 'VOLTAGE_3V3', label: '3.3 V rail (V)' },
+  { value: 'BATTERY_VOLTAGE', label: 'CMOS battery (V)' },
+  { value: 'CPU_USAGE', label: 'CPU usage (%)' },
+  { value: 'MEMORY_USAGE', label: 'Memory usage (%)' },
+  { value: 'DISK_USAGE', label: 'Disk usage (%)' },
+];
+const METRIC_LABEL = Object.fromEntries(METRICS.map((m) => [m.value, m.label]));
+const OPERATOR_SYMBOL: Record<string, string> = { gt: '>', gte: '≥', lt: '<', lte: '≤', eq: '=', ne: '≠' };
+
+const ruleSchema = z
+  .object({
+    kind: z.enum(['metric', 'offline', 'degraded']),
+    name: z.string().min(1, 'Name is required'),
+    metric: z.string().optional(),
+    operator: z.enum(['gt', 'lt', 'gte', 'lte', 'eq', 'ne']),
+    threshold: z.coerce.number().optional(),
+    severity: z.enum(['INFO', 'WARNING', 'ERROR', 'CRITICAL']),
+    enabled: z.boolean().default(true),
+    description: z.string().optional(),
+    channels: z.array(z.string()).default([]),
+  })
+  .refine((d) => d.kind !== 'metric' || !!d.metric, { message: 'Choose a sensor', path: ['metric'] })
+  .refine((d) => d.kind !== 'metric' || (d.threshold !== undefined && !Number.isNaN(d.threshold)), {
+    message: 'Threshold is required',
+    path: ['threshold'],
+  });
 type RuleFormData = z.infer<typeof ruleSchema>;
+
+function describeRule(rule: { condition?: string; metric: string; operator: string; threshold: number }) {
+  if (rule.condition === 'OFFLINE') return 'Server stops responding (unreachable BMC)';
+  if (rule.condition === 'STATUS_CHANGE') return 'Server health turns degraded or critical';
+  const metric = METRIC_LABEL[rule.metric] ?? rule.metric;
+  return `${metric} ${OPERATOR_SYMBOL[rule.operator] ?? rule.operator} ${rule.threshold}`;
+}
 
 const channelSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -89,8 +122,10 @@ export default function AlertsPage() {
 
   const ruleForm = useForm<RuleFormData>({
     resolver: zodResolver(ruleSchema),
-    defaultValues: { operator: 'gt', severity: 'WARNING', enabled: true, channels: [] },
+    defaultValues: { kind: 'metric', operator: 'gt', severity: 'WARNING', enabled: true, channels: [] },
   });
+  const ruleKind = ruleForm.watch('kind');
+  const selectedChannels = ruleForm.watch('channels') ?? [];
 
   const channelForm = useForm<ChannelFormData>({
     resolver: zodResolver(channelSchema),
@@ -113,8 +148,19 @@ export default function AlertsPage() {
   const channelTargetLabel = channelType === 'EMAIL' ? 'Email address(es)' : channelType === 'SLACK' ? 'Slack webhook URL' : channelType === 'PAGERDUTY' ? 'Integration key' : 'Webhook URL';
 
   const handleCreateRule = async (data: RuleFormData) => {
+    const common = {
+      name: data.name,
+      description: data.description || undefined,
+      severity: data.severity,
+      enabled: data.enabled,
+      channels: data.channels,
+    };
+    const payload =
+      data.kind === 'metric'
+        ? { ...common, metric: data.metric, operator: data.operator, threshold: data.threshold }
+        : { ...common, condition: data.kind === 'offline' ? ('OFFLINE' as const) : ('STATUS_CHANGE' as const) };
     try {
-      await createRule.mutateAsync(data);
+      await createRule.mutateAsync(payload);
       toast.success('Alert rule created');
       setRuleDialogOpen(false);
       ruleForm.reset();
@@ -281,41 +327,90 @@ export default function AlertsPage() {
                   <form onSubmit={ruleForm.handleSubmit(handleCreateRule)} className="space-y-4">
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1.5">
-                        <label className="text-sm font-medium text-foreground">Rule Name</label>
-                        <input {...ruleForm.register('name')} placeholder="High CPU Temperature" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
+                        <label htmlFor="rule-name" className="text-sm font-medium text-foreground">Rule Name</label>
+                        <input id="rule-name" {...ruleForm.register('name')} placeholder={ruleKind === 'offline' ? 'Server Offline' : 'High CPU Temperature'} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
                         {ruleForm.formState.errors.name && <p className="text-xs text-red-500">{ruleForm.formState.errors.name.message}</p>}
                       </div>
                       <div className="space-y-1.5">
-                        <label className="text-sm font-medium text-foreground">Metric</label>
-                        <input {...ruleForm.register('metric')} placeholder="cpu_temp, fan_speed, etc." className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-3 gap-4">
-                      <div className="space-y-1.5">
-                        <label className="text-sm font-medium text-foreground">Operator</label>
-                        <select {...ruleForm.register('operator')} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none">
-                          <option value="gt">{'>'} Greater than</option>
-                          <option value="gte">{'>='} Greater or equal</option>
-                          <option value="lt">{'<'} Less than</option>
-                          <option value="lte">{'<='} Less or equal</option>
-                          <option value="eq">{'='} Equals</option>
-                          <option value="ne">{'!='} Not equal</option>
-                        </select>
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-sm font-medium text-foreground">Threshold</label>
-                        <input {...ruleForm.register('threshold')} type="number" placeholder="85" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-sm font-medium text-foreground">Severity</label>
-                        <select {...ruleForm.register('severity')} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none">
-                          {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
+                        <label htmlFor="rule-kind" className="text-sm font-medium text-foreground">Alert when</label>
+                        <select id="rule-kind" {...ruleForm.register('kind')} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none">
+                          <option value="metric">A sensor crosses a threshold</option>
+                          <option value="offline">A server goes offline</option>
+                          <option value="degraded">Server health is degraded or critical</option>
                         </select>
                       </div>
                     </div>
+                    {ruleKind === 'metric' && (
+                      <div className="grid grid-cols-3 gap-4">
+                        <div className="space-y-1.5">
+                          <label htmlFor="rule-metric" className="text-sm font-medium text-foreground">Sensor</label>
+                          <select id="rule-metric" {...ruleForm.register('metric')} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none">
+                            <option value="">Choose…</option>
+                            {METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                          </select>
+                          {ruleForm.formState.errors.metric && <p className="text-xs text-red-500">{ruleForm.formState.errors.metric.message}</p>}
+                        </div>
+                        <div className="space-y-1.5">
+                          <label htmlFor="rule-operator" className="text-sm font-medium text-foreground">Condition</label>
+                          <select id="rule-operator" {...ruleForm.register('operator')} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none">
+                            <option value="gt">{'>'} Greater than</option>
+                            <option value="gte">{'>='} Greater or equal</option>
+                            <option value="lt">{'<'} Less than</option>
+                            <option value="lte">{'<='} Less or equal</option>
+                            <option value="eq">{'='} Equals</option>
+                            <option value="ne">{'!='} Not equal</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1.5">
+                          <label htmlFor="rule-threshold" className="text-sm font-medium text-foreground">Threshold</label>
+                          <input id="rule-threshold" {...ruleForm.register('threshold')} type="number" step="any" placeholder="85" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
+                          {ruleForm.formState.errors.threshold && <p className="text-xs text-red-500">{ruleForm.formState.errors.threshold.message}</p>}
+                        </div>
+                      </div>
+                    )}
+                    {ruleKind === 'offline' && (
+                      <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                        Fires when a collection cycle cannot reach the server&apos;s BMC, and resolves when it answers again.
+                      </p>
+                    )}
+                    <div className="space-y-1.5">
+                      <label htmlFor="rule-severity" className="text-sm font-medium text-foreground">Severity</label>
+                      <select id="rule-severity" {...ruleForm.register('severity')} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none">
+                        {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
+                      </select>
+                    </div>
+                    <fieldset className="space-y-1.5">
+                      <legend className="text-sm font-medium text-foreground">Notify</legend>
+                      {channels.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">No channels yet. Add one on the Channels tab; alerts still appear in this page.</p>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {channels.map((ch) => {
+                            const checked = selectedChannels.includes(ch.id);
+                            return (
+                              <label key={ch.id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm ${checked ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground'}`}>
+                                <input
+                                  type="checkbox"
+                                  className="accent-primary"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    ruleForm.setValue(
+                                      'channels',
+                                      e.target.checked ? [...selectedChannels, ch.id] : selectedChannels.filter((id) => id !== ch.id),
+                                    )
+                                  }
+                                />
+                                {ch.name}
+                                <span className="text-xs text-muted-foreground">{ch.type}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </fieldset>
                     <div className="space-y-1.5">
                       <label className="text-sm font-medium text-foreground">Description (optional)</label>
-                      <input {...ruleForm.register('description')} placeholder="Alert when CPU temp exceeds threshold" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
+                      <input {...ruleForm.register('description')} placeholder="Note for whoever receives this alert" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
                       <Dialog.Close asChild>
@@ -343,8 +438,11 @@ export default function AlertsPage() {
                     <div>
                       <p className="font-medium text-foreground">{rule.name}</p>
                       <p className="text-xs text-muted-foreground">
-                        {rule.metric} {rule.operator} {rule.threshold}
-                        {rule.description && ` — ${rule.description}`}
+                        {describeRule(rule)}
+                        {' · '}
+                        {rule.channels.length === 0
+                          ? 'no notifications'
+                          : rule.channels.map((id) => channels.find((c) => c.id === id)?.name ?? 'removed channel').join(', ')}
                       </p>
                     </div>
                   </div>

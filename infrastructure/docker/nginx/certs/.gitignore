@@ -1,0 +1,3 @@
+# Real or self-signed TLS certificate for nginx. Never commit private keys.
+*
+!.gitignore

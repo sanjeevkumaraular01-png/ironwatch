@@ -30,7 +30,9 @@ docker compose up -d --build
 docker compose logs -f backend
 ```
 
-- Open `http://<server-ip>/`. nginx serves the UI and forwards `/api`, `/socket.io` and `/kvm/ws` to the backend.
+- Open `https://<server-ip>/` (or `http://`). nginx serves the UI and forwards `/api`, `/socket.io` and `/kvm/ws` to the backend.
+- **HTTPS:** on first start the `certs` service creates a self-signed certificate in `nginx/certs/` for the names in `TLS_SAN`. Browsers warn once about it. To use a real certificate, put `server.crt` (full chain) and `server.key` in `nginx/certs/` and run `docker compose restart nginx`. When the real certificate is in, uncomment the `return 301` line in `nginx/conf.d/nexusbmc.conf` to force HTTPS.
+- **Backups:** the `db-backup` service writes `backups/nexusbmc-<date>.dump` every 24 h and keeps 14 days (see section 7).
 - On first start the backend syncs the schema. If the database is empty, it also creates the admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. No demo user or sample servers are created unless `SEED_DEMO_DATA=true`.
 - Compose refuses to start while any required secret is missing.
 - Postgres and Redis are published on `127.0.0.1` only. Port 4000 stays open so BMCs can download ISO and firmware images from `BACKEND_PUBLIC_URL`.
@@ -82,9 +84,15 @@ Assets → select all → **Delete**. (Alert rules "Fan Speed Critical" / "High 
 
 ## 4. Alerts & notifications
 
-Alerts → **Channels** → add Email / Slack / Webhook / PagerDuty. Alerts → **Rules** → attach channels.
-Rule metrics: `cpu_temp`, `inlet_temp`, `fan_speed`, `power_usage`, `voltage_12v`, … or condition **OFFLINE**.
-Notifications are sent when a rule first breaches and again when it clears.
+1. Alerts → **Channels** → add Email / Slack / Webhook / PagerDuty. Email needs real `SMTP_*` values in `.env` (for Gmail: your address plus a Google App Password).
+2. Alerts → **Rules** → **New Rule** → choose *Alert when*:
+   - **A server goes offline**: fires when a collection cycle cannot reach the BMC, resolves when it answers again.
+   - **A sensor crosses a threshold**: CPU/inlet/exhaust temperature, fan RPM, power, voltage rails, usage.
+   - **Server health is degraded or critical**.
+   Tick the channels under **Notify**. A rule with no channel only shows alerts on the Alerts page.
+3. Default rules: Server Offline (critical), High CPU Temperature > 80 °C, Fan Speed < 500 RPM (checks every fan), High Inlet Temperature > 32 °C.
+
+Notifications are sent when a rule first fires and again when it clears. A cooldown stops repeat alerts for a flapping server.
 
 ## 5. Proxmox / VMware
 
@@ -97,9 +105,30 @@ Firmware → **Upload Firmware** (select asset, component BMC/BIOS, file). The j
 
 ## 7. Backups
 
+What must be backed up:
 - PostgreSQL (all inventory, credentials, readings)
 - `ENCRYPTION_KEY` from `.env` (without it stored credentials cannot be decrypted)
-- `apps/backend/uploads/` (firmware + ISO library)
+- `apps/backend/uploads/` or the `uploads_data` volume (firmware + ISO library)
+
+**Docker:** the `db-backup` service does the database automatically (`BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP_DAYS`). For an extra backup right now:
+
+```bash
+docker compose run --rm -e BACKUP_ONCE=1 db-backup
+```
+
+**Windows without Docker:** run the script by hand or from Task Scheduler (daily, "Start in" = the repo folder). It writes to `backups\` and keeps 14 days.
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/backup-db.ps1
+```
+
+**Restore** into an empty database (stop the backend first):
+
+```bash
+pg_restore --no-owner --clean --if-exists -d "postgresql://USER:PASSWORD@HOST:PORT/nexusbmc" backups/nexusbmc-YYYYMMDD-HHMMSS.dump
+```
+
+Copy the backup folder to another machine or disk regularly. A backup on the same disk does not survive a disk failure.
 
 ## Troubleshooting
 

@@ -32,11 +32,29 @@ export interface AlertRule {
   assetType?: string;
   metric: string;
   operator: 'gt' | 'lt' | 'gte' | 'lte' | 'eq' | 'ne';
+  /** Backend condition: a numeric comparison, OFFLINE, or STATUS_CHANGE */
+  condition?: string;
   threshold: number;
   severity: AlertSeverity;
   durationSeconds?: number;
+  cooldownMinutes?: number;
   channels: string[];
   createdAt: string;
+}
+
+export interface CreateAlertRuleInput {
+  name: string;
+  description?: string;
+  enabled?: boolean;
+  severity: AlertSeverity;
+  channels: string[];
+  /** Metric rules */
+  metric?: string;
+  operator?: AlertRule['operator'];
+  threshold?: number;
+  /** Status rules: OFFLINE or STATUS_CHANGE */
+  condition?: 'OFFLINE' | 'STATUS_CHANGE';
+  cooldownMinutes?: number;
 }
 
 export interface AlertChannel {
@@ -113,7 +131,7 @@ export function useResolveAlert() {
 export function useCreateAlertRule() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Omit<AlertRule, 'id' | 'createdAt'>) => apiPost<AlertRule>('/alerting/rules', data),
+    mutationFn: (data: CreateAlertRuleInput) => apiPost<AlertRule>('/alerting/rules', data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['alert-rules'] });
     },

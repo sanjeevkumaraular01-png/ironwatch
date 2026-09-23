@@ -17,6 +17,10 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
+  // nginx (Docker network / localhost) terminates HTTPS: trust its X-Forwarded-* headers so
+  // req.secure and req.ip reflect the browser's connection (secure cookies, rate limits, audit IPs).
+  app.set('trust proxy', 'loopback, uniquelocal');
+
   const configService = app.get(ConfigService);
   const logger = new (await import('@nestjs/common')).Logger('Bootstrap');
 

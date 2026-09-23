@@ -153,18 +153,32 @@ export class AlertEngineService {
     if (!NUMERIC_CONDITIONS.includes(rule.condition) || !rule.metricType || rule.threshold == null) return null;
 
     const since = new Date(Date.now() - Math.max(1, rule.evaluationWindow) * 60_000);
-    const reading = await this.prisma.metricReading.findFirst({
-      where: { assetId: asset.id, metricType: rule.metricType as MetricType, timestamp: { gte: since } },
+    const metricType = rule.metricType as MetricType;
+    const latest = await this.prisma.metricReading.findFirst({
+      where: { assetId: asset.id, metricType, timestamp: { gte: since } },
       orderBy: { timestamp: 'desc' },
+      select: { timestamp: true },
     });
-    if (!reading) return null;
+    if (!latest) return null;
 
-    const breached = compare(rule.condition, reading.value, rule.threshold, rule.thresholdUpper);
-    const unit = reading.unit ? ` ${reading.unit}` : '';
+    // One collection stores every sensor of a type (e.g. FAN1..FAN8) with the same
+    // timestamp. Judge all of them: a single failed fan must still fire the rule.
+    const readings = await this.prisma.metricReading.findMany({
+      where: { assetId: asset.id, metricType, timestamp: latest.timestamp },
+    });
+    const threshold = rule.threshold;
+    const offending = readings.filter((r) => compare(rule.condition, r.value, threshold, rule.thresholdUpper));
+    const lowIsBad = rule.condition === 'LESS_THAN' || rule.condition === 'LESS_THAN_OR_EQUAL';
+    const pool = offending.length > 0 ? offending : readings;
+    const worst = pool.reduce((a, b) => (lowIsBad ? (b.value < a.value ? b : a) : b.value > a.value ? b : a));
+
+    const unit = worst.unit ? ` ${worst.unit}` : '';
+    const sensor = readings.length > 1 && worst.name ? ` (${worst.name})` : '';
+    const extra = offending.length > 1 ? `, ${offending.length} sensors affected` : '';
     return {
-      breached,
-      value: reading.value,
-      message: `${label}: ${rule.metricType.replace(/_/g, ' ').toLowerCase()} is ${reading.value}${unit} (threshold ${rule.threshold}${unit})`,
+      breached: offending.length > 0,
+      value: worst.value,
+      message: `${label}: ${metricType.replace(/_/g, ' ').toLowerCase()}${sensor} is ${worst.value}${unit} (threshold ${threshold}${unit}${extra})`,
     };
   }
 

@@ -277,7 +277,46 @@ async function main() {
     },
   });
 
-  console.info(`✅ Alert rules: ${tempAlertRule.name}, ${fanAlertRule.name}`);
+  const inletAlertRule = await prisma.alertRule.upsert({
+    where: { id: 'seed-rule-inlet-temp' },
+    update: {},
+    create: {
+      id: 'seed-rule-inlet-temp',
+      organizationId: defaultOrg.id,
+      createdById: adminUser.id,
+      name: 'High Inlet Temperature',
+      description: 'Cold-aisle air entering the server is above 32 °C (ASHRAE A1 allowable maximum)',
+      metricType: 'INLET_TEMP',
+      condition: 'GREATER_THAN',
+      threshold: 32,
+      severity: 'WARNING',
+      isActive: true,
+      channelIds: [emailChannel.id],
+      cooldownMinutes: 30,
+    },
+  });
+
+  const offlineAlertRule = await prisma.alertRule.upsert({
+    where: { id: 'seed-rule-server-offline' },
+    update: {},
+    create: {
+      id: 'seed-rule-server-offline',
+      organizationId: defaultOrg.id,
+      createdById: adminUser.id,
+      name: 'Server Offline',
+      description: 'The BMC stopped answering during a collection cycle',
+      condition: 'OFFLINE',
+      severity: 'CRITICAL',
+      isActive: true,
+      channelIds: [emailChannel.id],
+      cooldownMinutes: 15,
+      notifyOnResolve: true,
+    },
+  });
+
+  console.info(
+    `✅ Alert rules: ${tempAlertRule.name}, ${fanAlertRule.name}, ${inletAlertRule.name}, ${offlineAlertRule.name}`,
+  );
 
   console.info('\n🎉 Database seeded successfully!');
   console.info('\n📋 Default Credentials:');

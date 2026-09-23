@@ -97,3 +97,6 @@ playwright-report/
 .cache/
 .eslintcache
 .stylelintcache
+
+# Database dumps from scripts/backup-db.ps1
+/backups/
