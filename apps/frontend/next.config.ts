@@ -1,6 +1,10 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
+  // Lets `next build` run while `next dev` is up (they must not share one .next directory)
+  distDir: process.env.NEXT_DIST_DIR || '.next',
+  // The Docker image copies .next/standalone (self-contained server.js)
+  output: 'standalone',
   reactStrictMode: true,
   poweredByHeader: false,
   compress: true,
@@ -31,6 +35,8 @@ const nextConfig: NextConfig = {
 
   async rewrites() {
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+    // A relative API URL means nginx already routes /api to the backend; no proxy needed.
+    if (!/^https?:\/\//.test(apiUrl)) return [];
     return [
       {
         source: '/api/proxy/:path*',

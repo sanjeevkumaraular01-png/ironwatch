@@ -6,8 +6,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost } from '@/lib/api';
-import { StatusBadge } from '@/components/ui/status-badge';
-import { AssetTypeIcon } from '@/components/assets/asset-type-icon';
 import { EmptyState } from '@/components/ui/empty-state';
 import { toast } from 'sonner';
 import { formatDistanceToNow, format } from 'date-fns';

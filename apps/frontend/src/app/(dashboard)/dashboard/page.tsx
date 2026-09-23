@@ -1,11 +1,10 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useAssetStats, useAssetPowerAction } from '@/hooks/use-assets';
+import { useAssetStats } from '@/hooks/use-assets';
 import { useRecentAlerts } from '@/hooks/use-alerts';
 import { useQuery } from '@tanstack/react-query';
 import { apiGet } from '@/lib/api';
-import { StatusBadge } from '@/components/ui/status-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { formatDistanceToNow } from 'date-fns';
@@ -28,7 +27,6 @@ import {
   Power,
   RefreshCw,
 } from 'lucide-react';
-import { toast } from 'sonner';
 
 const STATUS_COLORS: Record<string, string> = {
   ONLINE: '#22c55e',
@@ -52,7 +50,6 @@ export default function DashboardPage() {
   const router = useRouter();
   const { data: stats, isLoading: statsLoading } = useAssetStats();
   const { data: alertsData, isLoading: alertsLoading } = useRecentAlerts(8);
-  const powerAction = useAssetPowerAction();
 
   const { data: activityData } = useQuery({
     queryKey: ['recent-activity'],
@@ -73,15 +70,6 @@ export default function DashboardPage() {
         { name: 'Maintenance', value: stats.maintenance, key: 'MAINTENANCE' },
       ].filter((d) => d.value > 0)
     : [];
-
-  const handlePowerAction = async (assetId: string, action: 'on' | 'off' | 'cycle') => {
-    try {
-      await powerAction.mutateAsync({ assetId, action });
-      toast.success(`Power ${action} command sent`);
-    } catch {
-      toast.error('Power action failed');
-    }
-  };
 
   return (
     <div className="space-y-6">

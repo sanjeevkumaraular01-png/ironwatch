@@ -60,40 +60,45 @@ async function main() {
     },
   });
 
-  // Create demo user
-  const demoPasswordHash = await argon2.hash('Demo@NexusBMC2024!');
-  const demoUser = await prisma.user.upsert({
-    where: { email: 'demo@nexusbmc.local' },
-    update: {},
-    create: {
-      email: 'demo@nexusbmc.local',
-      username: 'demo',
-      passwordHash: demoPasswordHash,
-      firstName: 'Demo',
-      lastName: 'User',
-      isActive: true,
-      isSuperAdmin: false,
-      emailVerified: true,
-      authProvider: AuthProvider.LOCAL,
-    },
-  });
+  // Demo user + sample assets are opt-in. A production database must not get a
+  // login with a publicly known password or fake servers.
+  const seedDemo = process.env.SEED_DEMO_DATA === 'true';
 
-  await prisma.organizationMember.upsert({
-    where: {
-      organizationId_userId: {
+  if (seedDemo) {
+    const demoPasswordHash = await argon2.hash('Demo@NexusBMC2024!');
+    const demoUser = await prisma.user.upsert({
+      where: { email: 'demo@nexusbmc.local' },
+      update: {},
+      create: {
+        email: 'demo@nexusbmc.local',
+        username: 'demo',
+        passwordHash: demoPasswordHash,
+        firstName: 'Demo',
+        lastName: 'User',
+        isActive: true,
+        isSuperAdmin: false,
+        emailVerified: true,
+        authProvider: AuthProvider.LOCAL,
+      },
+    });
+
+    await prisma.organizationMember.upsert({
+      where: {
+        organizationId_userId: {
+          organizationId: defaultOrg.id,
+          userId: demoUser.id,
+        },
+      },
+      update: {},
+      create: {
         organizationId: defaultOrg.id,
         userId: demoUser.id,
+        role: OrgRole.MEMBER,
       },
-    },
-    update: {},
-    create: {
-      organizationId: defaultOrg.id,
-      userId: demoUser.id,
-      role: OrgRole.MEMBER,
-    },
-  });
+    });
 
-  console.info(`✅ Demo user: ${demoUser.email}`);
+    console.info(`✅ Demo user: ${demoUser.email}`);
+  }
 
   // Create default team
   const defaultTeam = await prisma.team.upsert({
@@ -192,7 +197,7 @@ async function main() {
     },
   ];
 
-  for (const assetData of sampleAssets) {
+  for (const assetData of seedDemo ? sampleAssets : []) {
     const existing = await prisma.asset.findFirst({
       where: {
         organizationId: defaultOrg.id,
@@ -276,8 +281,12 @@ async function main() {
 
   console.info('\n🎉 Database seeded successfully!');
   console.info('\n📋 Default Credentials:');
-  console.info(`   Admin: ${process.env.ADMIN_EMAIL || 'admin@nexusbmc.local'} / ${process.env.ADMIN_PASSWORD || 'Admin@NexusBMC2024!'}`);
-  console.info('   Demo:  demo@nexusbmc.local / Demo@NexusBMC2024!');
+  console.info(
+    `   Admin: ${process.env.ADMIN_EMAIL || 'admin@nexusbmc.local'} / ${
+      process.env.ADMIN_PASSWORD ? '(ADMIN_PASSWORD from env)' : 'Admin@NexusBMC2024! (change it now)'
+    }`,
+  );
+  if (seedDemo) console.info('   Demo:  demo@nexusbmc.local / Demo@NexusBMC2024!');
 }
 
 main()

@@ -18,7 +18,25 @@ the only thing that changes with real hardware is vendor behaviour.
 
 **Recommendation:** run the backend in Docker (`infrastructure/docker/docker-compose.yml`) or on a Linux box in the management VLAN. Windows is fine for the UI/dev, and works for everything except native IPMI.
 
-## 1. Environment (`apps/backend/.env`) — change before exposing to a network
+## 1a. Docker deployment (recommended)
+
+Run these on a Linux host (or Docker Desktop) that can reach the BMC management network:
+
+```bash
+cd infrastructure/docker
+cp .env.docker .env
+# edit .env: replace every CHANGE_ME, set FRONTEND_URL and BACKEND_PUBLIC_URL
+docker compose up -d --build
+docker compose logs -f backend
+```
+
+- Open `http://<server-ip>/`. nginx serves the UI and forwards `/api`, `/socket.io` and `/kvm/ws` to the backend.
+- On first start the backend syncs the schema. If the database is empty, it also creates the admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. No demo user or sample servers are created unless `SEED_DEMO_DATA=true`.
+- Compose refuses to start while any required secret is missing.
+- Postgres and Redis are published on `127.0.0.1` only. Port 4000 stays open so BMCs can download ISO and firmware images from `BACKEND_PUBLIC_URL`.
+- Back up the `postgres_data` volume and your `.env`. The `ENCRYPTION_KEY` value is required to read the stored BMC passwords.
+
+## 1b. Bare-metal environment (`apps/backend/.env`), change before exposing to a network
 
 ```
 NODE_ENV=production
@@ -37,7 +55,7 @@ Change the seeded admin password on first login (Users → admin → …) or res
 
 ## 2. Clean out the demo data (optional)
 
-The seed creates `server-001..003`, `esxi-001`, `proxmox-001` with fake IPs; the collector will keep them OFFLINE.
+Only databases seeded with `SEED_DEMO_DATA=true`, or seeded before that flag existed, contain `server-001..003`, `esxi-001` and `proxmox-001` with fake IPs. The collector keeps them OFFLINE.
 Assets → select all → **Delete**. (Alert rules "Fan Speed Critical" / "High CPU Temperature" are useful — keep them.)
 
 ## 3. Add a server (per machine, ~1 minute)

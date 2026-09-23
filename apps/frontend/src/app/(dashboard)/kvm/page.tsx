@@ -43,7 +43,11 @@ interface KvmSession {
 type ConnState = 'idle' | 'connecting' | 'connected' | 'error';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
-const WS_BASE = API_URL.replace(/^http/, 'ws').replace(/\/api\/v1\/?$/, '');
+// Relative API URL (behind nginx) means the WebSocket lives on the page's own origin.
+function wsBase(): string {
+  const origin = API_URL.replace(/\/api\/v1\/?$/, '') || window.location.origin;
+  return origin.replace(/^http/, 'ws');
+}
 
 export default function KvmPage() {
   const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
@@ -91,7 +95,7 @@ export default function KvmPage() {
       const s = await apiPost<KvmSession>(`/kvm/assets/${selectedAsset.id}/session`, { port });
       setSession(s);
       const { default: RFBClass } = await import('@novnc/novnc/lib/rfb');
-      const rfb = new RFBClass(screenRef.current, `${WS_BASE}${s.wsPath}`, {
+      const rfb = new RFBClass(screenRef.current, `${wsBase()}${s.wsPath}`, {
         credentials: password ? { password } : undefined,
       });
       rfb.scaleViewport = true;

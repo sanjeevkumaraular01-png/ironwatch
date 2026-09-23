@@ -5,7 +5,12 @@ import { io, Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth.store';
 
-const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL?.replace('/api/v1', '') || 'http://localhost:4000';
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+
+// A relative API URL (e.g. "/api/v1" behind nginx) means the socket lives on the page's own origin.
+function socketUrl(): string {
+  return API_URL.replace(/\/api\/v1\/?$/, '') || window.location.origin;
+}
 
 let socketInstance: Socket | null = null;
 
@@ -26,7 +31,7 @@ export function useSocket() {
     }
 
     if (!socketInstance) {
-      socketInstance = io(SOCKET_URL, {
+      socketInstance = io(socketUrl(), {
         auth: { token: accessToken },
         query: { orgId: currentOrgId },
         transports: ['websocket', 'polling'],

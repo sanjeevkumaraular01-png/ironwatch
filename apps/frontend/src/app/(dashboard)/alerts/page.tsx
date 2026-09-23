@@ -6,7 +6,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
-import * as Switch from '@radix-ui/react-switch';
 import {
   useAlerts,
   useAlertRules,
@@ -19,13 +18,12 @@ import {
   useCreateAlertChannel,
   type AlertFilters,
   type AlertSeverity,
-  type AlertStatus,
 } from '@/hooks/use-alerts';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageLoader } from '@/components/ui/loading-spinner';
 import { toast } from 'sonner';
-import { formatDistanceToNow, format } from 'date-fns';
+import { formatDistanceToNow } from 'date-fns';
 import {
   Bell,
   CheckCheck,
@@ -35,7 +33,6 @@ import {
   Mail,
   Webhook,
   Slack,
-  AlertTriangle,
   Loader2,
   Settings,
 } from 'lucide-react';

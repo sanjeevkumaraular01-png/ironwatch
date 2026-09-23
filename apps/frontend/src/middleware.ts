@@ -4,6 +4,17 @@ import type { NextRequest } from 'next/server';
 const PUBLIC_PATHS = ['/login', '/auth/saml/callback', '/auth/ldap'];
 const AUTH_PATHS = ['/login'];
 
+// Behind nginx, request.url carries the container's internal host:port. Build the
+// redirect from the host the browser actually used so it lands on the public address.
+function redirectTo(request: NextRequest, path: string) {
+  const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host');
+  const proto =
+    request.headers.get('x-forwarded-proto')?.split(',')[0].trim() ??
+    request.nextUrl.protocol.replace(':', '');
+  const base = host ? `${proto}://${host}` : request.url;
+  return NextResponse.redirect(new URL(path, base));
+}
+
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -22,13 +33,11 @@ export function middleware(request: NextRequest) {
   const isAuthPath = AUTH_PATHS.some((p) => pathname.startsWith(p));
 
   if (!accessToken && !isPublicPath) {
-    const loginUrl = new URL('/login', request.url);
-    loginUrl.searchParams.set('callbackUrl', encodeURIComponent(pathname));
-    return NextResponse.redirect(loginUrl);
+    return redirectTo(request, `/login?callbackUrl=${encodeURIComponent(pathname)}`);
   }
 
   if (accessToken && isAuthPath) {
-    return NextResponse.redirect(new URL('/dashboard', request.url));
+    return redirectTo(request, '/dashboard');
   }
 
   return NextResponse.next();

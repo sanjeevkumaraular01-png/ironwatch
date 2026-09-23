@@ -7,7 +7,6 @@ import * as Avatar from '@radix-ui/react-avatar';
 import { useAuthStore, useCurrentUser, useCurrentOrg } from '@/stores/auth.store';
 import { useRecentAlerts } from '@/hooks/use-alerts';
 import { useTheme } from 'next-themes';
-import { cn } from '@/lib/utils';
 import {
   Bell,
   Menu,

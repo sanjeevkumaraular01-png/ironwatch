@@ -10,15 +10,11 @@ import { formatDistanceToNow } from 'date-fns';
 import {
   Cloud,
   Monitor,
-  Power,
   RefreshCw,
   Play,
   Square,
   PauseCircle,
   X,
-  Cpu,
-  MemoryStick,
-  ChevronRight,
 } from 'lucide-react';
 
 interface EsxiHost {

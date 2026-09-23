@@ -116,6 +116,21 @@ export const useAuthStore = create<AuthState>()(
     {
       name: 'nexusbmc-auth',
       storage: createJSONStorage(() => localStorage),
+      // accessToken is not persisted in this store; the API client keeps it under
+      // "access_token". Restore it on hydration so the live-update socket reconnects
+      // after a page reload instead of staying off until the next login.
+      merge: (persisted, current) => {
+        const merged = { ...current, ...(persisted as Partial<AuthState>) };
+        if (merged.isAuthenticated && !merged.accessToken) {
+          try {
+            const token = localStorage.getItem('access_token');
+            if (token && token !== 'undefined' && token !== 'null') merged.accessToken = token;
+          } catch {
+            // storage unavailable: the socket stays off until the next login
+          }
+        }
+        return merged;
+      },
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);
       },

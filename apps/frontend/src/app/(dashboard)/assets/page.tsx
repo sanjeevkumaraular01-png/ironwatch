@@ -27,7 +27,6 @@ import {
   ChevronDown,
   X,
   Check,
-  Filter,
   Loader2,
 } from 'lucide-react';
 
@@ -69,7 +68,7 @@ export default function AssetsPage() {
   };
 
   const qc = useQueryClient();
-  const { data, isLoading, isFetching, isError, refetch } = useAssets(filters);
+  const { data, isLoading, isError, refetch } = useAssets(filters);
   const createAsset = useCreateAsset();
   const deleteAsset = useDeleteAsset();
 

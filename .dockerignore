@@ -1,0 +1,17 @@
+# Keep the Docker build context small and free of secrets
+.git
+**/node_modules
+**/.next
+**/.next-build
+**/dist
+**/coverage
+**/*.log
+**/.turbo
+.env
+**/.env
+**/.env.local
+!**/.env.example
+apps/backend/uploads
+apps/backend/logs
+infrastructure/docker/data
+.claude

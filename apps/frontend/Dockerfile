@@ -1,58 +1,59 @@
 # ============================================================
 # NexusBMC Frontend - Multi-stage Dockerfile
+# Build from the repo root:  docker build -f apps/frontend/Dockerfile .
 # ============================================================
 
-# Stage 1: Dependencies
-FROM node:20-alpine AS deps
+FROM node:22-alpine AS builder
 WORKDIR /app
 
-RUN apk add --no-cache libc6-compat
+# Build tools let native modules from other workspaces (argon2) install if no prebuild matches
+RUN apk add --no-cache libc6-compat python3 make g++
 
-COPY package*.json ./
-COPY apps/frontend/package*.json ./apps/frontend/
-COPY packages/shared/package*.json ./packages/shared/
-COPY packages/ui/package*.json ./packages/ui/
-
-RUN npm ci --workspaces --if-present
-
-# Stage 2: Builder
-FROM node:20-alpine AS builder
-WORKDIR /app
-
-COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/apps/frontend/node_modules ./apps/frontend/node_modules
+# Every workspace manifest is copied because package-lock.json references all of them
+COPY package.json package-lock.json ./
+COPY apps/backend/package.json ./apps/backend/
+COPY apps/frontend/package.json ./apps/frontend/
+COPY packages/shared/package.json ./packages/shared/
+COPY packages/ui/package.json ./packages/ui/
+RUN npm ci --no-audit --no-fund
 
 COPY tsconfig.base.json ./
 COPY packages/shared ./packages/shared
 COPY packages/ui ./packages/ui
 COPY apps/frontend ./apps/frontend
 
-ENV NEXT_TELEMETRY_DISABLED=1
+# NEXT_PUBLIC_* values are inlined into the browser bundle at build time.
+# The default "/api/v1" is relative: the browser calls whatever host served the page,
+# and nginx forwards /api, /socket.io and /kvm/ws to the backend.
+ARG NEXT_PUBLIC_API_URL=/api/v1
+ARG NEXT_PUBLIC_APP_NAME=NexusBMC
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
+    NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME \
+    NEXT_TELEMETRY_DISABLED=1
 
-RUN cd apps/frontend && npm run build
+WORKDIR /app/apps/frontend
+RUN npm run build
 
-# Stage 3: Production runner
-FROM node:20-alpine AS runner
+# ============================================================
+FROM node:22-alpine AS runner
 WORKDIR /app
 
-ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
 
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 --ingroup nodejs nextjs
 
-COPY --from=builder /app/apps/frontend/public ./public
+# The monorepo standalone build nests server.js under apps/frontend/
 COPY --from=builder --chown=nextjs:nodejs /app/apps/frontend/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/apps/frontend/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/apps/frontend/.next/static ./apps/frontend/.next/static
 
 USER nextjs
 
 EXPOSE 3000
 
-ENV PORT=3000
-ENV HOSTNAME="0.0.0.0"
-
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD wget -qO- http://localhost:3000/api/health || exit 1
+    CMD wget -qO- http://127.0.0.1:3000/api/health || exit 1
 
-CMD ["node", "server.js"]
+CMD ["node", "apps/frontend/server.js"]
