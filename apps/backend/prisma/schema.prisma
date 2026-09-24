@@ -124,6 +124,7 @@ model Organization {
   alertChannels  AlertChannel[]
   vmMedia        VirtualMediaLibrary[]
   proxmoxClusters ProxmoxCluster[]
+  securityEvents SecurityEvent[]
 
   @@index([slug])
   @@map("organizations")
@@ -254,6 +255,7 @@ model Asset {
   firmwareUpdates FirmwareUpdate[]
   alertEvents     AlertEvent[]
   mediaMounts     VirtualMediaMount[]
+  securityEvents  SecurityEvent[]
   ipmiData        IpmiAsset?
   redfishData     RedfishAsset?
   vmwareHostData  VMwareHost?
@@ -959,4 +961,85 @@ enum MountStatus {
   UNMOUNTING
   UNMOUNTED
   ERROR
+}
+
+// ─── Security: attack detection ──────────────────────────────────────────────
+
+enum SecuritySource {
+  IRONWATCH // attempts against this application (login page, API)
+  BMC       // attempts recorded in a server's BMC log (iDRAC, iLO, ...)
+}
+
+enum SecurityEventType {
+  LOGIN_FAILED
+  LOGIN_LOCKED
+  BRUTE_FORCE
+  PASSWORD_SPRAY
+  DISTRIBUTED_ATTACK
+  API_SCAN
+  BLOCKED_REQUEST
+  BMC_LOGIN_FAILED
+  BMC_LOGIN_SUCCESS
+  BMC_BRUTE_FORCE
+  BMC_SUSPICIOUS_LOGIN // a successful BMC login from an address that just failed repeatedly
+  IP_BLOCKED
+  IP_UNBLOCKED
+}
+
+model SecurityEvent {
+  id             String            @id @default(cuid())
+  // null = attack on IronWatch itself (visible to super admins)
+  organizationId String?
+  organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assetId        String?
+  asset          Asset?            @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  source         SecuritySource
+  type           SecurityEventType
+  severity       AlertSeverity     @default(INFO)
+  sourceIp       String?
+  // account name tried, or the path/BMC that was targeted
+  target         String?
+  userAgent      String?
+  message        String
+  // prevents importing the same BMC log entry twice
+  dedupKey       String?           @unique
+  metadata       Json              @default("{}")
+  occurredAt     DateTime          @default(now())
+  createdAt      DateTime          @default(now())
+
+  @@index([sourceIp, occurredAt])
+  @@index([type, occurredAt])
+  @@index([organizationId, occurredAt])
+  @@index([assetId])
+  @@map("security_events")
+}
+
+model BlockedIp {
+  id          String    @id @default(cuid())
+  ip          String    @unique
+  reason      String
+  // "auto" (detection rule) or "manual"
+  origin      String    @default("manual")
+  // null = until unblocked by hand
+  expiresAt   DateTime?
+  createdById String?
+  hits        Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("blocked_ips")
+}
+
+// Who owns an IP (RDAP registry lookup + reverse DNS), cached
+model IpIntel {
+  ip          String   @id
+  isPrivate   Boolean  @default(false)
+  reverseDns  String?
+  networkName String?
+  org         String?
+  country     String?
+  cidr        String?
+  fetchedAt   DateTime @default(now())
+
+  @@map("ip_intel")
 }

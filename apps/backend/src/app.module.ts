@@ -36,6 +36,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { EventsModule } from './modules/events/events.module';
+import { SecurityModule } from './modules/security/security.module';
 
 @Module({
   imports: [
@@ -99,6 +100,7 @@ import { EventsModule } from './modules/events/events.module';
     // Core
     PrismaModule,
     EventsModule,
+    SecurityModule,
 
     // Feature modules
     AuthModule,

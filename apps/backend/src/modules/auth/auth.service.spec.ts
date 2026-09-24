@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MfaService } from './mfa.service';
 import { LdapService } from './ldap.service';
 import { AuditService } from '../audit/audit.service';
+import { SecurityService } from '../security/security.service';
 
 // ---------------------------------------------------------------------------
 // Mock argon2 to avoid slow hashing in unit tests (ESM: register the mock
@@ -95,6 +96,10 @@ const ldapServiceMock = {
   authenticate: jest.fn(),
 };
 
+const securityServiceMock = {
+  recordLoginFailure: jest.fn().mockResolvedValue(undefined),
+};
+
 const auditServiceMock = {
   log: jest.fn().mockResolvedValue(undefined),
 };
@@ -129,6 +134,7 @@ describe('AuthService', () => {
         { provide: LdapService, useValue: ldapServiceMock },
         { provide: ConfigService, useValue: configServiceMock },
         { provide: AuditService, useValue: auditServiceMock },
+        { provide: SecurityService, useValue: securityServiceMock },
       ],
     }).compile();
 
@@ -207,6 +213,16 @@ describe('AuthService', () => {
           data: expect.objectContaining({ failedLoginAttempts: 1 }),
         }),
       );
+    });
+
+    it('reports the failed attempt with the source IP to attack detection', async () => {
+      await expect(service.login({ login: 'alice', password: 'wrong' }, '203.0.113.9', 'curl/8')).rejects.toThrow();
+      expect(securityServiceMock.recordLoginFailure).toHaveBeenCalledWith({
+        identifier: 'alice',
+        ip: '203.0.113.9',
+        userAgent: 'curl/8',
+        reason: 'bad_password',
+      });
     });
   });
 

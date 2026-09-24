@@ -130,6 +130,27 @@ pg_restore --no-owner --clean --if-exists -d "postgresql://USER:PASSWORD@HOST:PO
 
 Copy the backup folder to another machine or disk regularly. A backup on the same disk does not survive a disk failure.
 
+## 8. Attack detection (Administration → Security)
+
+IronWatch watches two places and shows who attacked, from where, and what they tried:
+
+- **IronWatch itself:** every failed login is recorded with the source IP and browser. Automatic incidents:
+  - **Brute force:** 5 failed logins from one IP in 10 min. The IP is blocked for 60 min.
+  - **Password spraying:** one IP trying 3 or more accounts. Blocked for 60 min.
+  - **Distributed attack:** one account attacked from 5 or more IPs in 30 min. Turn on MFA for that account.
+  - **Scanning:** 40 rejected requests (401/403/404) from one IP in a minute. Blocked for 30 min.
+- **Your servers' BMCs:** every 5 minutes IronWatch reads the BMC's own logs over Redfish (Dell iDRAC Lifecycle log, HPE iLO event log, OpenBMC and others) and imports logins with their source IP. Needs a Redfish credential on the server.
+  - **BMC brute force:** 5 failed BMC logins from one IP in 60 min.
+  - **Login after failures:** a successful BMC login from an IP that failed 3 or more times in 24 h. Treat as a possible break-in and change that BMC password.
+
+For each attacking IP the Security page shows the owning organisation, network, country and reverse DNS from the public registries, and marks Tor exit nodes. Incidents go to the same alert channels as other alerts.
+
+Blocking in IronWatch only protects IronWatch. An attacker hitting a BMC directly must be blocked on the firewall in front of that BMC, or better, keep BMCs off the internet.
+
+Settings (in `.env`): `SECURITY_ALLOWLIST` (office/VPN IPs or CIDRs that are never auto-blocked; localhost never is), `SECURITY_AUTO_BLOCK=false` to only alert, `SECURITY_IP_LOOKUP=false` to skip the registry lookups. Thresholds: `SECURITY_BRUTE_FORCE_ATTEMPTS`, `SECURITY_LOGIN_BLOCK_MIN`, `SECURITY_SCAN_ERRORS`, `SECURITY_BMC_BRUTE_FORCE_ATTEMPTS` and similar.
+
+If you lock yourself out, remove the block from another address on the Security page, or delete the row from the `blocked_ips` table.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |

@@ -21,6 +21,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
+  ShieldAlert,
 } from 'lucide-react';
 
 export interface SidebarItem {
@@ -69,6 +70,7 @@ const sections: SidebarSection[] = [
   {
     title: 'Administration',
     items: [
+      { label: 'Security', href: '/security', icon: ShieldAlert },
       { label: 'Audit', href: '/audit', icon: Shield },
       { label: 'Users', href: '/users', icon: Users },
       { label: 'Settings', href: '/settings', icon: Settings },

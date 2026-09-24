@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException, InternalServerErrorException, Logger } from '@nestjs/common';
-import axios, { AxiosInstance } from 'axios';
+import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 import * as https from 'https';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
@@ -17,6 +17,8 @@ export function describeAxiosError(err: unknown, fallback: string): { status?: n
 @Injectable()
 export class RedfishService {
   private readonly logger = new Logger(RedfishService.name);
+  /** Endpoints (host:port) found to serve Redfish over plain HTTP */
+  private readonly protocolByEndpoint = new Map<string, 'http' | 'https'>();
 
   constructor(
     private readonly assetsService: AssetsService,
@@ -35,8 +37,11 @@ export class RedfishService {
 
     const password = await this.credentialsService.decryptPassword(cred.id);
     const port = cred.port || 443;
-    const protocol = port === 443 ? 'https' : 'http';
-    const baseUrl = `${protocol}://${host}:${port}/redfish/v1`;
+    const endpoint = `${host}:${port}`;
+    // BMCs speak HTTPS, including on custom ports (e.g. 8443 behind NAT). Plain HTTP is used only for
+    // port 80 or once an HTTPS handshake proved the endpoint is plain HTTP (test mocks, old boards).
+    const protocol = this.protocolByEndpoint.get(endpoint) ?? (port === 80 ? 'http' : 'https');
+    const baseUrl = `${protocol}://${endpoint}/redfish/v1`;
 
     const client = axios.create({
       baseURL: baseUrl,
@@ -45,6 +50,20 @@ export class RedfishService {
       timeout: 15000,
       headers: { 'Content-Type': 'application/json' },
     });
+
+    if (protocol === 'https') {
+      client.interceptors.response.use(undefined, async (error: AxiosError) => {
+        const cfg = error.config as (InternalAxiosRequestConfig & { _plainHttpRetry?: boolean }) | undefined;
+        const code = (error as { code?: string }).code;
+        const tlsMismatch = code === 'EPROTO' || /wrong version number|packet length too long|ssl3_get_record/i.test(error.message);
+        if (!cfg || cfg._plainHttpRetry || !tlsMismatch) throw error;
+        this.logger.log(`${endpoint} does not speak HTTPS; using plain HTTP for Redfish`);
+        this.protocolByEndpoint.set(endpoint, 'http');
+        cfg._plainHttpRetry = true;
+        cfg.baseURL = `http://${endpoint}/redfish/v1`;
+        return client.request(cfg);
+      });
+    }
 
     return { client, baseUrl };
   }
@@ -88,10 +107,23 @@ export class RedfishService {
     return this.redfishGet(assetId, orgId, managerPath);
   }
 
+  /** Path of the first member of a collection, e.g. /Chassis -> /Chassis/System.Embedded.1 on Dell. */
+  private async firstMemberPath(assetId: string, orgId: string, collection: string, fallback: string): Promise<string> {
+    try {
+      const col = await this.redfishGet(assetId, orgId, collection);
+      const id = (col.Members as { '@odata.id'?: string }[] | undefined)?.[0]?.['@odata.id'];
+      return id ? id.replace('/redfish/v1', '') : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
   async getSensors(assetId: string, orgId: string) {
     try {
-      const thermal = await this.redfishGet(assetId, orgId, '/Chassis/1/Thermal');
-      const power = await this.redfishGet(assetId, orgId, '/Chassis/1/Power');
+      // Dell: /Chassis/System.Embedded.1, HPE/Supermicro: /Chassis/1, OpenBMC: /Chassis/chassis
+      const chassisPath = await this.firstMemberPath(assetId, orgId, '/Chassis', '/Chassis/1');
+      const thermal = await this.redfishGet(assetId, orgId, `${chassisPath}/Thermal`);
+      const power = await this.redfishGet(assetId, orgId, `${chassisPath}/Power`);
 
       return {
         temperatures: thermal.Temperatures || [],
@@ -108,19 +140,72 @@ export class RedfishService {
   }
 
   async getEventLogs(assetId: string, orgId: string) {
+    // Hardware event log (SEL): Dell /Managers/iDRAC.Embedded.1/LogServices/Sel, most others /Managers/1/...
+    const managerPath = await this.firstMemberPath(assetId, orgId, '/Managers', '/Managers/1');
     try {
-      const log = await this.redfishGet(assetId, orgId, '/Managers/1/LogServices/Sel/Entries');
+      const log = await this.redfishGet(assetId, orgId, `${managerPath}/LogServices/Sel/Entries`);
       return log.Members || log;
     } catch {
-      const log = await this.redfishGet(assetId, orgId, '/Systems/1/LogServices/Log1/Entries');
+      const systemPath = await this.firstMemberPath(assetId, orgId, '/Systems', '/Systems/1');
+      const log = await this.redfishGet(assetId, orgId, `${systemPath}/LogServices/Log1/Entries`);
       return log.Members || log;
     }
   }
 
+  /**
+   * Newest entries of every log service on the BMC's manager (Dell Lclog, iLO IEL, OpenBMC event
+   * log, ...), where BMCs record logins with the remote IP. Discovers the manager path instead of
+   * assuming /Managers/1 (Dell uses iDRAC.Embedded.1). Quiet on failure: returns what it could read.
+   */
+  async getManagerLogEntries(
+    assetId: string,
+    orgId: string,
+    perService = 100,
+  ): Promise<Array<{ logServiceId: string; entries: Array<Record<string, unknown>> }>> {
+    const { client } = await this.buildClient(assetId, orgId);
+    const get = async (path: string) => (await client.get(path)).data as { Members?: Array<Record<string, unknown>> };
+
+    const managers = await get('/Managers');
+    const first = managers.Members?.[0]?.['@odata.id'];
+    if (typeof first !== 'string') return [];
+    const managerPath = first.replace('/redfish/v1', '');
+
+    let services: { Members?: Array<Record<string, unknown>> };
+    try {
+      services = await get(`${managerPath}/LogServices`);
+    } catch {
+      return [];
+    }
+
+    const out: Array<{ logServiceId: string; entries: Array<Record<string, unknown>> }> = [];
+    for (const m of services.Members ?? []) {
+      const odataId = m['@odata.id'];
+      if (typeof odataId !== 'string') continue;
+      const path = odataId.replace('/redfish/v1', '');
+      const logServiceId = path.split('/').filter(Boolean).pop() ?? path;
+      // Crash dumps and fault lists never contain logins and can be large
+      if (/dump|crash|fault/i.test(logServiceId)) continue;
+      try {
+        let page: { Members?: Array<Record<string, unknown>> };
+        try {
+          page = await get(`${path}/Entries?$top=${perService}`);
+        } catch {
+          page = await get(`${path}/Entries`); // BMCs without $top support
+        }
+        out.push({ logServiceId, entries: (page.Members ?? []).slice(0, perService * 2) });
+      } catch (err) {
+        this.logger.debug(`Log service ${logServiceId} on ${assetId} unreadable: ${describeAxiosError(err, 'read failed').message}`);
+      }
+    }
+    return out;
+  }
+
   async powerAction(assetId: string, orgId: string, action: RedfishPowerAction) {
+    // Dell: /Systems/System.Embedded.1, most others: /Systems/1, OpenBMC: /Systems/system
+    const systemPath = await this.firstMemberPath(assetId, orgId, '/Systems', '/Systems/1');
     const { client } = await this.buildClient(assetId, orgId);
     try {
-      const response = await client.post('/Systems/1/Actions/ComputerSystem.Reset', {
+      const response = await client.post(`${systemPath}/Actions/ComputerSystem.Reset`, {
         ResetType: action,
       });
       return { success: true, status: response.status, data: response.data };

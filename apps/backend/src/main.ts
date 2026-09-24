@@ -13,6 +13,7 @@ import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+import { SecurityService } from './modules/security/security.service';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -20,6 +21,9 @@ async function bootstrap() {
   // nginx (Docker network / localhost) terminates HTTPS: trust its X-Forwarded-* headers so
   // req.secure and req.ip reflect the browser's connection (secure cookies, rate limits, audit IPs).
   app.set('trust proxy', 'loopback, uniquelocal');
+
+  // First middleware: refuse blocked IPs and watch for scanners (401/403/404 bursts)
+  app.use(app.get(SecurityService).httpMiddleware());
 
   const configService = app.get(ConfigService);
   const logger = new (await import('@nestjs/common')).Logger('Bootstrap');

@@ -108,6 +108,10 @@ services:
       SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Webyne IronWatch}
       UPLOAD_DIR: /app/apps/backend/uploads
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Attack detection (Security page). Allowlisted addresses are never blocked automatically.
+      SECURITY_AUTO_BLOCK: ${SECURITY_AUTO_BLOCK:-true}
+      SECURITY_ALLOWLIST: ${SECURITY_ALLOWLIST:-}
+      SECURITY_IP_LOOKUP: ${SECURITY_IP_LOOKUP:-true}
     volumes:
       - uploads_data:/app/apps/backend/uploads
       - logs_data:/app/apps/backend/logs

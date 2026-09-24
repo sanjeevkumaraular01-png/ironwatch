@@ -9,6 +9,8 @@ import { IpmiService } from '../ipmi/ipmi.service';
 import { RedfishService } from '../redfish/redfish.service';
 import { AlertEngineService } from '../alerting/alert-engine.service';
 import { EventsGateway } from '../events/events.gateway';
+import { SecurityService } from '../security/security.service';
+import type { RedfishLogEntry } from '../security/bmc-log-parser';
 
 interface CollectJobData {
   assetId: string;
@@ -58,6 +60,7 @@ export class MonitoringProcessor {
     private readonly redfishService: RedfishService,
     private readonly alertEngine: AlertEngineService,
     private readonly events: EventsGateway,
+    private readonly security: SecurityService,
   ) {}
 
   @Process({ name: 'collect', concurrency: 8 })
@@ -177,6 +180,20 @@ export class MonitoringProcessor {
       await this.alertEngine.evaluateAsset(asset.id);
     } catch (err) {
       this.logger.warn(`Alert evaluation failed for ${asset.id}: ${err instanceof Error ? err.message : err}`);
+    }
+
+    // BMC login history (who tried to log in to iDRAC/iLO, from which IP) feeds attack detection
+    if (hasRedfish && reachable) {
+      try {
+        const logs = await this.redfishService.getManagerLogEntries(asset.id, asset.organizationId);
+        const added = await this.security.ingestBmcEntries(
+          asset,
+          logs.map((l) => ({ logServiceId: l.logServiceId, entries: l.entries as RedfishLogEntry[] })),
+        );
+        if (added > 0) this.logger.log(`${added} new BMC login event(s) from ${asset.hostname ?? asset.id}`);
+      } catch (err) {
+        errors.push(`bmc logs: ${err instanceof Error ? err.message : err}`);
+      }
     }
 
     if (errors.length > 0) {

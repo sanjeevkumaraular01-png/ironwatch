@@ -16,6 +16,7 @@ import { TokenService, TokenPair } from './token.service';
 import { MfaService } from './mfa.service';
 import { LdapService } from './ldap.service';
 import { AuditService } from '../audit/audit.service';
+import { SecurityService } from '../security/security.service';
 
 import { LoginDto, LdapLoginDto } from './dto/login.dto';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
@@ -54,6 +55,7 @@ export class AuthService {
     private ldapService: LdapService,
     private configService: ConfigService,
     private auditService: AuditService,
+    private security: SecurityService,
   ) {}
 
   async validateUser(login: string, password: string) {
@@ -112,16 +114,19 @@ export class AuthService {
     });
 
     if (!user || !user.passwordHash) {
+      this.reportLoginFailure(identifier, ipAddress, userAgent, 'unknown_user');
       throw new UnauthorizedException('Invalid credentials');
     }
 
     if (user.lockedUntil && user.lockedUntil > new Date()) {
+      this.reportLoginFailure(identifier, ipAddress, userAgent, 'locked');
       throw new ForbiddenException(`Account is locked until ${user.lockedUntil.toISOString()}`);
     }
 
     const isValidPassword = await argon2.verify(user.passwordHash, loginDto.password);
     if (!isValidPassword) {
       await this.incrementFailedAttempts(user.id);
+      this.reportLoginFailure(identifier, ipAddress, userAgent, 'bad_password');
       throw new UnauthorizedException('Invalid credentials');
     }
 
@@ -510,6 +515,18 @@ export class AuthService {
         role: m.role,
       })),
     };
+  }
+
+  /** Feeds attack detection; never delays or breaks the login response. */
+  private reportLoginFailure(
+    identifier: string,
+    ip: string | undefined,
+    userAgent: string | undefined,
+    reason: 'unknown_user' | 'bad_password' | 'locked',
+  ) {
+    void this.security
+      .recordLoginFailure({ identifier, ip, userAgent, reason })
+      .catch((err) => this.logger.warn(`Security recording failed: ${err instanceof Error ? err.message : err}`));
   }
 
   private async incrementFailedAttempts(userId: string): Promise<void> {
