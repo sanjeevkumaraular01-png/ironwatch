@@ -124,36 +124,9 @@ model Organization {
   alertChannels  AlertChannel[]
   vmMedia        VirtualMediaLibrary[]
   proxmoxClusters ProxmoxCluster[]
-  sites          Site[]
 
   @@index([slug])
   @@map("organizations")
-}
-
-// A physical location (data center, colo cage, office rack) whose BMC network
-// NexusBMC reaches through that site's VPN gateway.
-model Site {
-  id                String       @id @default(cuid())
-  organizationId    String
-  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  name              String
-  code              String       // short label shown next to servers, e.g. "NOI-1"
-  city              String?
-  region            String?
-  address           String?
-  // Management / BMC networks at this site, CIDR notation (e.g. 10.12.12.0/24)
-  managementSubnets String[]     @default([])
-  // Address of this site's VPN gateway inside the tunnel, e.g. 10.250.0.11
-  gatewayTunnelIp   String?
-  notes             String?
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
-
-  assets Asset[]
-
-  @@unique([organizationId, code])
-  @@index([organizationId])
-  @@map("sites")
 }
 
 model OrganizationMember {
@@ -258,8 +231,6 @@ model Asset {
   osVersion       String?
   location        String?
   datacenter      String?
-  siteId          String?
-  site            Site?       @relation(fields: [siteId], references: [id], onDelete: SetNull)
   rack            String?
   rackUnit        String?
   rackPosition    Int?
@@ -293,7 +264,6 @@ model Asset {
   @@index([assetType])
   @@index([status])
   @@index([hostname])
-  @@index([siteId])
   @@map("assets")
 }
 

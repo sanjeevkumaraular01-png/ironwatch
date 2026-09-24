@@ -4,7 +4,6 @@ import type { Queue } from 'bull';
 import { DiscoveryProtocol } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
-import { SitesService } from '../sites/sites.service';
 
 export interface CreateDiscoveryJobDto {
   name: string;
@@ -21,7 +20,6 @@ export class DiscoveryService {
   constructor(
     private readonly prisma: PrismaService,
     @InjectQueue('discovery') private readonly discoveryQueue: Queue,
-    private readonly sites: SitesService,
   ) {}
 
   async createJob(orgId: string, dto: CreateDiscoveryJobDto, userId: string) {
@@ -197,10 +195,8 @@ export class DiscoveryService {
       return { assetId: result.importedAssetId, alreadyImported: true };
     }
 
-    const site = await this.sites.matchByIp(orgId, result.ipAddress);
     const asset = await this.prisma.asset.create({
       data: {
-        siteId: site?.id ?? null,
         hostname: result.hostname ?? result.ipAddress ?? 'unknown',
         ipAddress: result.ipAddress ?? undefined,
         assetType: result.detectedType ?? 'SERVER',

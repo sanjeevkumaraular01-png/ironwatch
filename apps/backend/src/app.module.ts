@@ -36,7 +36,6 @@ import { AuditModule } from './modules/audit/audit.module';
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { EventsModule } from './modules/events/events.module';
-import { SitesModule } from './modules/sites/sites.module';
 
 @Module({
   imports: [
@@ -105,7 +104,6 @@ import { SitesModule } from './modules/sites/sites.module';
     AuthModule,
     UsersModule,
     OrganizationsModule,
-    SitesModule,
     AssetsModule,
     DiscoveryModule,
     IpmiModule,

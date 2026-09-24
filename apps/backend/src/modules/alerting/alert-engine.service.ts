@@ -31,9 +31,6 @@ function toNotificationSeverity(s: AlertSeverity): 'INFO' | 'WARNING' | 'CRITICA
   return s === 'CRITICAL' || s === 'ERROR' ? 'CRITICAL' : s === 'WARNING' ? 'WARNING' : 'INFO';
 }
 
-/** Asset plus the short code of its site, used to label alert messages */
-type AlertAsset = Asset & { site?: { code: string } | null };
-
 export interface EvaluationSummary {
   evaluated: number;
   raised: number;
@@ -51,10 +48,7 @@ export class AlertEngineService {
   ) {}
 
   async evaluateOrg(orgId: string): Promise<EvaluationSummary> {
-    const assets = await this.prisma.asset.findMany({
-      where: { organizationId: orgId, isManaged: true },
-      include: { site: { select: { code: true } } },
-    });
+    const assets = await this.prisma.asset.findMany({ where: { organizationId: orgId, isManaged: true } });
     const rules = await this.activeRules(orgId);
     const summary: EvaluationSummary = { evaluated: 0, raised: 0, resolved: 0 };
     for (const asset of assets) {
@@ -67,10 +61,7 @@ export class AlertEngineService {
   }
 
   async evaluateAsset(assetId: string): Promise<EvaluationSummary> {
-    const asset = await this.prisma.asset.findUnique({
-      where: { id: assetId },
-      include: { site: { select: { code: true } } },
-    });
+    const asset = await this.prisma.asset.findUnique({ where: { id: assetId } });
     if (!asset) return { evaluated: 0, raised: 0, resolved: 0 };
     const rules = await this.activeRules(asset.organizationId);
     return this.evaluateAssetWithRules(asset, rules);
@@ -87,7 +78,7 @@ export class AlertEngineService {
     return true;
   }
 
-  private async evaluateAssetWithRules(asset: AlertAsset, rules: AlertRule[]): Promise<EvaluationSummary> {
+  private async evaluateAssetWithRules(asset: Asset, rules: AlertRule[]): Promise<EvaluationSummary> {
     const summary: EvaluationSummary = { evaluated: 0, raised: 0, resolved: 0 };
 
     for (const rule of rules) {
@@ -145,10 +136,9 @@ export class AlertEngineService {
 
   private async checkRule(
     rule: AlertRule,
-    asset: AlertAsset,
+    asset: Asset,
   ): Promise<{ breached: boolean; message: string; value?: number } | null> {
-    const name = asset.hostname ?? asset.ipAddress ?? asset.id;
-    const label = asset.site?.code ? `${name} [${asset.site.code}]` : name;
+    const label = asset.hostname ?? asset.ipAddress ?? asset.id;
 
     if (rule.condition === 'OFFLINE') {
       const offline = asset.status === 'OFFLINE';
