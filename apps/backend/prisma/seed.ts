@@ -36,7 +36,7 @@ async function main() {
     create: {
       name: 'Default Organization',
       slug: 'default',
-      description: 'Default NexusBMC organization',
+      description: 'Default Webyne IronWatch organization',
       isActive: true,
       plan: 'ENTERPRISE',
     },
@@ -230,7 +230,7 @@ async function main() {
       type: 'EMAIL',
       config: {
         to: ['admin@nexusbmc.local'],
-        subject: '[NexusBMC] Alert: {{alertName}}',
+        subject: '[Webyne IronWatch] Alert: {{alertName}}',
       },
       isActive: true,
     },

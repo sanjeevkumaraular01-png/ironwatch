@@ -3,7 +3,7 @@ apiVersion: 1
 providers:
   - name: nexusbmc
     orgId: 1
-    folder: NexusBMC
+    folder: Webyne IronWatch
     folderUid: nexusbmc
     type: file
     disableDeletion: false

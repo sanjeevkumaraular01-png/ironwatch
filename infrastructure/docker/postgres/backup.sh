@@ -1,5 +1,5 @@
 #!/bin/sh
-# PostgreSQL backups for NexusBMC, run by the "db-backup" compose service.
+# PostgreSQL backups for Webyne IronWatch, run by the "db-backup" compose service.
 # Writes custom-format dumps (restore with pg_restore) and prunes old ones.
 #   One-off backup:  docker compose run --rm -e BACKUP_ONCE=1 db-backup
 set -eu

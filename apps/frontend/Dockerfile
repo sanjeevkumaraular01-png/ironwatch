@@ -1,5 +1,5 @@
 # ============================================================
-# NexusBMC Frontend - Multi-stage Dockerfile
+# Webyne IronWatch Frontend - Multi-stage Dockerfile
 # Build from the repo root:  docker build -f apps/frontend/Dockerfile .
 # ============================================================
 
@@ -26,7 +26,7 @@ COPY apps/frontend ./apps/frontend
 # The default "/api/v1" is relative: the browser calls whatever host served the page,
 # and nginx forwards /api, /socket.io and /kvm/ws to the backend.
 ARG NEXT_PUBLIC_API_URL=/api/v1
-ARG NEXT_PUBLIC_APP_NAME=NexusBMC
+ARG NEXT_PUBLIC_APP_NAME=Webyne IronWatch
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME \
     NEXT_TELEMETRY_DISABLED=1

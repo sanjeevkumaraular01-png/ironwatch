@@ -1,5 +1,5 @@
 ╔══════════════════════════════════════════════════════════════════════╗
-║              NexusBMC — Deployment Summary                          ║
+║              Webyne IronWatch — Deployment Summary                          ║
 ╚══════════════════════════════════════════════════════════════════════╝
 
 Chart version : {{ .Chart.Version }}
@@ -46,7 +46,7 @@ Namespace     : {{ .Release.Namespace }}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   INITIAL CREDENTIALS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  IMPORTANT: On first install, NexusBMC creates a default admin account.
+  IMPORTANT: On first install, Webyne IronWatch creates a default admin account.
   Retrieve the generated password from the backend logs immediately after
   startup and change it via the Settings → Users page:
 

@@ -7,7 +7,7 @@ import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter
 import { TransformInterceptor } from '../src/common/interceptors/transform.interceptor';
 import { PrismaService } from '../src/prisma/prisma.service';
 
-describe('NexusBMC API (e2e)', () => {
+describe('Webyne IronWatch API (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let accessToken: string;
@@ -63,7 +63,7 @@ describe('NexusBMC API (e2e)', () => {
         .get('/api/version')
         .expect(200)
         .expect((res) => {
-          expect(res.body.data.name).toBe('NexusBMC API');
+          expect(res.body.data.name).toBe('Webyne IronWatch API');
           expect(res.body.data.apiVersion).toBe('v1');
         });
     });

@@ -1,7 +1,7 @@
 {
   "name": "@nexusbmc/backend",
   "version": "1.0.0",
-  "description": "NexusBMC Backend API - NestJS",
+  "description": "Webyne IronWatch Backend API - NestJS",
   "private": true,
   "license": "UNLICENSED",
   "scripts": {

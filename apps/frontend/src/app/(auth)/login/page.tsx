@@ -151,7 +151,7 @@ export default function LoginPage() {
                 <input
                   {...form.register('login')}
                   type="text"
-                  placeholder="admin@nexusbmc.io"
+                  placeholder="you@company.com"
                   autoComplete="username"
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                 />
@@ -273,7 +273,7 @@ export default function LoginPage() {
 /** No HTTP response means the API was unreachable, which is not a wrong password. */
 function loginErrorMessage(err: unknown, fallback: string): string {
   const e = err as { response?: { data?: { message?: string | string[] } } };
-  if (!e?.response) return 'Cannot reach the NexusBMC server. Check that the backend is running, then try again.';
+  if (!e?.response) return 'Cannot reach the Webyne IronWatch server. Check that the backend is running, then try again.';
   const msg = e.response.data?.message;
   return (Array.isArray(msg) ? msg[0] : msg) ?? fallback;
 }

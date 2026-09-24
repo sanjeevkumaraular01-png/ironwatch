@@ -313,7 +313,7 @@ function SamlSettingsTab({ settings, qc }: { settings?: OrgSettings; qc: ReturnT
         {enabled && (
           <>
             <SettingsField label="Entity ID / Audience">
-              <input {...form.register('entityId')} className="settings-input" placeholder="https://nexusbmc.yourcompany.com" />
+              <input {...form.register('entityId')} className="settings-input" placeholder="https://ironwatch.yourcompany.com" />
             </SettingsField>
             <SettingsField label="IdP SSO URL">
               <input {...form.register('ssoUrl')} className="settings-input" placeholder="https://idp.yourcompany.com/sso/saml" />
@@ -363,7 +363,7 @@ function NotificationSettingsTab({ settings, qc }: { settings?: OrgSettings; qc:
   const form = useForm({
     resolver: zodResolver(notifSchema),
     values: {
-      emailFrom: settings?.notifications?.emailFrom ?? 'alerts@nexusbmc.io',
+      emailFrom: settings?.notifications?.emailFrom ?? 'ironwatch-alerts@yourcompany.com',
       smtpHost: settings?.notifications?.smtpHost ?? '',
       smtpPort: settings?.notifications?.smtpPort ?? 587,
       smtpUser: settings?.notifications?.smtpUser ?? '',

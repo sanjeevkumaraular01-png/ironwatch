@@ -97,7 +97,7 @@ export class NotificationsService {
     try {
       await firstValueFrom(
         this.httpService.post(url, payload, {
-          headers: { 'Content-Type': 'application/json', 'User-Agent': 'NexusBMC/1.0' },
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'Webyne-IronWatch/1.0' },
         }),
       );
       this.logger.log(`Webhook notification sent to ${url}`);
@@ -130,7 +130,7 @@ export class NotificationsService {
       case 'EMAIL':
         await this.sendEmail(
           (channel.config.to ?? channel.config.email) as string,
-          `NexusBMC Alert: ${alert.title}`,
+          `Webyne IronWatch Alert: ${alert.title}`,
           message,
         );
         break;
@@ -142,7 +142,7 @@ export class NotificationsService {
               type: 'section',
               text: {
                 type: 'mrkdwn',
-                text: `*${severityEmoji} NexusBMC Alert: ${alert.title}*\n${message}`,
+                text: `*${severityEmoji} Webyne IronWatch Alert: ${alert.title}*\n${message}`,
               },
             },
           ],

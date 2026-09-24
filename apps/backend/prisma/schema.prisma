@@ -1,5 +1,5 @@
 // ============================================================
-// NexusBMC - Complete Database Schema
+// Webyne IronWatch - Complete Database Schema
 // ============================================================
 
 generator client {

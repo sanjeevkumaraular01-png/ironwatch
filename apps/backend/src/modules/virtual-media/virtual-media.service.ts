@@ -9,7 +9,7 @@ import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 
-const NO_REDFISH_NOTE = 'Tracked in NexusBMC only: asset has no Redfish credentials, so the BMC was not told to attach the image';
+const NO_REDFISH_NOTE = 'Tracked in Webyne IronWatch only: asset has no Redfish credentials, so the BMC was not told to attach the image';
 
 function redfishError(err: unknown): string {
   if (axios.isAxiosError(err)) {

@@ -328,18 +328,18 @@ export class AlertingService {
       if (channel.type === 'EMAIL') {
         await this.notificationsService.sendEmail(
           (config.to ?? config.email) as string,
-          'NexusBMC Test Notification',
-          'This is a test notification from NexusBMC.',
+          'Webyne IronWatch Test Notification',
+          'This is a test notification from Webyne IronWatch.',
         );
       } else if (channel.type === 'SLACK') {
         await this.notificationsService.sendSlack(
           config.webhookUrl as string,
-          { text: 'NexusBMC test notification' },
+          { text: 'Webyne IronWatch test notification' },
         );
       } else if (channel.type === 'WEBHOOK') {
         await this.notificationsService.sendWebhook(
           config.url as string,
-          { event: 'test', message: 'NexusBMC test notification', timestamp: new Date() },
+          { event: 'test', message: 'Webyne IronWatch test notification', timestamp: new Date() },
         );
       } else {
         return { success: false, message: `Test not supported for ${channel.type} yet` };

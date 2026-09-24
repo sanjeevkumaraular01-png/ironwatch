@@ -15,13 +15,13 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: 'NexusBMC',
-    template: '%s | NexusBMC',
+    default: 'Webyne IronWatch',
+    template: '%s | IronWatch',
   },
   description:
     'Enterprise Out-of-Band Infrastructure Management Platform — manage servers, IPMI, OpenBMC, Redfish, VMware, and Proxmox from a single pane of glass.',
   keywords: ['BMC', 'IPMI', 'Redfish', 'OpenBMC', 'VMware', 'Proxmox', 'infrastructure management'],
-  authors: [{ name: 'NexusBMC Team' }],
+  authors: [{ name: 'Webyne' }],
   robots: {
     index: false, // Internal tool — no indexing
     follow: false,

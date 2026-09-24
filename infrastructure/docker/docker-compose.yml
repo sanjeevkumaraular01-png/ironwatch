@@ -105,7 +105,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-nexusbmc@localhost}
-      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-NexusBMC}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Webyne IronWatch}
       UPLOAD_DIR: /app/apps/backend/uploads
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:

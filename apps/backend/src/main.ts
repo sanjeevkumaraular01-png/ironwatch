@@ -91,7 +91,7 @@ async function bootstrap() {
   // Swagger documentation
   if (configService.get('NODE_ENV') !== 'production') {
     const swaggerConfig = new DocumentBuilder()
-      .setTitle('NexusBMC API')
+      .setTitle('Webyne IronWatch API')
       .setDescription(
         'Enterprise Out-of-Band Infrastructure Management Platform API',
       )
@@ -136,7 +136,7 @@ async function bootstrap() {
         tagsSorter: 'alpha',
         operationsSorter: 'alpha',
       },
-      customSiteTitle: 'NexusBMC API Docs',
+      customSiteTitle: 'Webyne IronWatch API Docs',
     });
 
     logger.log(`Swagger docs available at http://localhost:${port}/docs`, 'Bootstrap');
@@ -144,7 +144,7 @@ async function bootstrap() {
 
   await app.listen(port);
   logger.log(
-    `NexusBMC API running on http://localhost:${port}/${apiPrefix}`,
+    `Webyne IronWatch API running on http://localhost:${port}/${apiPrefix}`,
     'Bootstrap',
   );
   logger.log(`Environment: ${configService.get('NODE_ENV')}`, 'Bootstrap');

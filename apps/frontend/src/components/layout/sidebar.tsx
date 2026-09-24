@@ -20,7 +20,7 @@ import {
   Users,
   ChevronLeft,
   ChevronRight,
-  Zap,
+  ShieldCheck,
 } from 'lucide-react';
 
 export interface SidebarItem {
@@ -100,10 +100,13 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       <div className={cn('flex h-14 items-center border-b border-border px-4', collapsed && 'justify-center px-0')}>
         <Link href="/dashboard" className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary">
-            <Zap className="h-4 w-4 text-primary-foreground" />
+            <ShieldCheck className="h-4 w-4 text-primary-foreground" />
           </div>
           {!collapsed && (
-            <span className="text-sm font-semibold tracking-tight text-foreground">NexusBMC</span>
+            <span className="flex flex-col leading-none">
+              <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Webyne</span>
+              <span className="mt-0.5 text-sm font-semibold tracking-tight text-foreground">IronWatch</span>
+            </span>
           )}
         </Link>
       </div>

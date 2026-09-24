@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Backs up the NexusBMC PostgreSQL database when running without Docker (Windows).
+  Backs up the Webyne IronWatch PostgreSQL database when running without Docker (Windows).
 
 .DESCRIPTION
   Reads DATABASE_URL from apps\backend\.env, writes a pg_restore-compatible dump to

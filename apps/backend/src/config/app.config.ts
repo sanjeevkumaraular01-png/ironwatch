@@ -1,7 +1,7 @@
 import { registerAs } from '@nestjs/config';
 
 export default registerAs('app', () => ({
-  name: process.env.APP_NAME || 'NexusBMC',
+  name: process.env.APP_NAME || 'Webyne IronWatch',
   version: process.env.APP_VERSION || '1.0.0',
   port: parseInt(process.env.BACKEND_PORT || '4000', 10),
   host: process.env.BACKEND_HOST || '0.0.0.0',

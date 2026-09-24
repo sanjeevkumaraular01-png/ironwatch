@@ -93,7 +93,7 @@ frontend:
       cpu: "500m"
 
   env:
-    NEXT_PUBLIC_APP_NAME: NexusBMC
+    NEXT_PUBLIC_APP_NAME: Webyne IronWatch
 
 # ============================================================
 # Ingress

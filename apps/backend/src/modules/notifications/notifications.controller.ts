@@ -17,8 +17,8 @@ export class NotificationsController {
     return this.notificationsService
       .sendEmail(
         body.to,
-        body.subject || 'NexusBMC Test Email',
-        body.message || 'This is a test notification from NexusBMC.',
+        body.subject || 'Webyne IronWatch Test Email',
+        body.message || 'This is a test notification from Webyne IronWatch.',
       )
       .then((success) => ({ success }));
   }
@@ -28,7 +28,7 @@ export class NotificationsController {
   @ApiOperation({ summary: 'Send a test Slack notification' })
   testSlack(@Body() body: { webhookUrl: string; message?: string }) {
     return this.notificationsService
-      .sendSlack(body.webhookUrl, { text: body.message || 'NexusBMC test notification' })
+      .sendSlack(body.webhookUrl, { text: body.message || 'Webyne IronWatch test notification' })
       .then((success) => ({ success }));
   }
 
@@ -39,7 +39,7 @@ export class NotificationsController {
     return this.notificationsService
       .sendWebhook(body.url, {
         event: 'test',
-        message: 'NexusBMC test webhook',
+        message: 'Webyne IronWatch test webhook',
         timestamp: new Date().toISOString(),
       })
       .then((success) => ({ success }));

@@ -2,7 +2,7 @@
   "name": "nexusbmc",
   "version": "1.0.0",
   "private": true,
-  "description": "NexusBMC - Enterprise Out-of-Band Infrastructure Management Platform",
+  "description": "Webyne IronWatch - Enterprise Out-of-Band Infrastructure Management Platform",
   "workspaces": [
     "apps/*",
     "packages/*"

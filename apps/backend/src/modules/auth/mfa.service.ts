@@ -24,7 +24,7 @@ export class MfaService {
   }
 
   async generateSetupData(email: string, secret: string): Promise<MfaSetupResult> {
-    const appName = this.configService.get<string>('app.name', 'NexusBMC');
+    const appName = this.configService.get<string>('app.name', 'Webyne IronWatch');
     const otpAuthUrl = authenticator.keyuri(email, appName, secret);
     const qrCodeUrl = await QRCode.toDataURL(otpAuthUrl);
     const backupCodes = this.generateBackupCodes();

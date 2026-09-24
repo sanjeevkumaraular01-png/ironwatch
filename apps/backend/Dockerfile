@@ -1,5 +1,5 @@
 # ============================================================
-# NexusBMC Backend - Multi-stage Dockerfile
+# Webyne IronWatch Backend - Multi-stage Dockerfile
 # Build from the repo root:  docker build -f apps/backend/Dockerfile .
 # ============================================================
 

@@ -556,7 +556,7 @@ interface StoredCredential {
 
 const CREDENTIAL_TYPES: Array<{ value: StoredCredential['type']; label: string; defaultPort: number; hint: string }> = [
   { value: 'REDFISH', label: 'Redfish (recommended)', defaultPort: 443, hint: 'BMC HTTPS API — iDRAC, iLO, XClarity, OpenBMC, Supermicro X11+' },
-  { value: 'IPMI', label: 'IPMI', defaultPort: 623, hint: 'ipmitool over LAN — needs ipmitool on the NexusBMC host (Linux/Docker)' },
+  { value: 'IPMI', label: 'IPMI', defaultPort: 623, hint: 'ipmitool over LAN — needs ipmitool on the Webyne IronWatch host (Linux/Docker)' },
   { value: 'SSH', label: 'SSH', defaultPort: 22, hint: 'Host OS access' },
   { value: 'SNMP_V2C', label: 'SNMP v2c', defaultPort: 161, hint: 'Community string goes in the password field' },
   { value: 'VMWARE', label: 'VMware / vCenter', defaultPort: 443, hint: 'Used by the VMware page for this host' },

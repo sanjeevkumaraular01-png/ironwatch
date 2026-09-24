@@ -1,8 +1,8 @@
 {
   "id": null,
   "uid": "nexusbmc-overview",
-  "title": "NexusBMC Overview",
-  "description": "High-level operational metrics for the NexusBMC platform",
+  "title": "Webyne IronWatch Overview",
+  "description": "High-level operational metrics for the Webyne IronWatch platform",
   "tags": ["nexusbmc", "overview"],
   "timezone": "browser",
   "editable": true,

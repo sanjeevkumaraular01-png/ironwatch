@@ -2,7 +2,7 @@
   "name": "@nexusbmc/shared",
   "version": "1.0.0",
   "private": true,
-  "description": "NexusBMC - Shared types, constants, and utilities",
+  "description": "Webyne IronWatch - Shared types, constants, and utilities",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {

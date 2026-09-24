@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * NexusBMC Setup Script
+ * Webyne IronWatch Setup Script
  * Run: node scripts/setup.js
  */
 
@@ -39,7 +39,7 @@ function generateSecret(length = 64) {
 
 async function setup() {
   log('\n╔═══════════════════════════════════════╗', 'blue');
-  log('║   NexusBMC Setup                      ║', 'blue');
+  log('║   Webyne IronWatch Setup                      ║', 'blue');
   log('╚═══════════════════════════════════════╝\n', 'blue');
 
   // Step 1: Create .env from example

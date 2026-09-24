@@ -1,17 +1,17 @@
-# NexusBMC — Go-Live Checklist (adding real servers)
+# Webyne IronWatch — Go-Live Checklist (adding real servers)
 
-This is the practical order of operations for putting NexusBMC in front of real hardware.
+This is the practical order of operations for putting Webyne IronWatch in front of real hardware.
 Everything below was exercised end-to-end against a mock BMC before this document was written;
 the only thing that changes with real hardware is vendor behaviour.
 
-## 0. Where NexusBMC runs matters
+## 0. Where Webyne IronWatch runs matters
 
-| Feature | What it needs on the NexusBMC host |
+| Feature | What it needs on the Webyne IronWatch host |
 |---|---|
 | Redfish (recommended) | HTTPS reachability to the BMC (default port 443). Nothing to install. |
-| IPMI power / sensors | `ipmitool` binary on the host **and** UDP 623 open to the BMC. The Docker backend image installs it; plain Windows does **not** have it — on Windows, add Redfish credentials and NexusBMC transparently falls back to Redfish for the IPMI page. |
+| IPMI power / sensors | `ipmitool` binary on the host **and** UDP 623 open to the BMC. The Docker backend image installs it; plain Windows does **not** have it — on Windows, add Redfish credentials and Webyne IronWatch transparently falls back to Redfish for the IPMI page. |
 | HTML5 KVM | TCP reachability to the BMC's VNC port (5900 on Supermicro/ASRock Rack/OpenBMC). Dell iDRAC and HPE iLO do not expose VNC — use the **Open BMC Web UI** button for those. |
-| Firmware update | BMC must be able to download from NexusBMC: set `BACKEND_PUBLIC_URL` (see §1) to a URL the BMC can reach. |
+| Firmware update | BMC must be able to download from Webyne IronWatch: set `BACKEND_PUBLIC_URL` (see §1) to a URL the BMC can reach. |
 | Virtual media | Same as firmware: the ISO is served from `BACKEND_PUBLIC_URL/uploads/virtual-media/…`. |
 | Proxmox | HTTPS to `https://<pve-host>:8006`. |
 | Discovery | ICMP + TCP from the host to the target subnet (UDP 623 for the IPMI probe). |
@@ -96,7 +96,7 @@ Notifications are sent when a rule first fires and again when it clears. A coold
 
 ## 5. Proxmox / VMware
 
-- **Proxmox → Add Cluster** — host, user (`root`), realm (`pam`), password. NexusBMC syncs nodes and VMs immediately and every 5 minutes; VM start/shutdown/reboot act on the cluster.
+- **Proxmox → Add Cluster** — host, user (`root`), realm (`pam`), password. Webyne IronWatch syncs nodes and VMs immediately and every 5 minutes; VM start/shutdown/reboot act on the cluster.
 - **VMware** — add the ESXi/vCenter host as an asset of type *VMware Host* and give it a **VMware** credential; VMs are listed live from vSphere.
 
 ## 6. Firmware
@@ -136,7 +136,7 @@ Copy the backup folder to another machine or disk regularly. A backup on the sam
 |---|---|
 | Asset stays OFFLINE | Host cannot ping the asset IP and no credential answered. Check VLAN/firewall; press *Collect now* after fixing. |
 | Credentials **Test** says `Redfish error: ... 401` | Wrong user/password or account lacks Redfish role. |
-| `Redfish error: ... ECONNREFUSED / EHOSTUNREACH` | BMC IP/port wrong or not routable from the NexusBMC host. |
+| `Redfish error: ... ECONNREFUSED / EHOSTUNREACH` | BMC IP/port wrong or not routable from the Webyne IronWatch host. |
 | `IPMI command failed: ipmitool is not installed` | Host has no ipmitool — add a Redfish credential instead (automatic fallback), or run the backend in Docker/Linux. |
 | KVM "Connection ... failed" | BMC has no VNC service on that port (iDRAC/iLO) or VNC disabled in BMC settings. |
 | Firmware/virtual media fails with "download" errors on the BMC | `BACKEND_PUBLIC_URL` is not reachable from the BMC network. |

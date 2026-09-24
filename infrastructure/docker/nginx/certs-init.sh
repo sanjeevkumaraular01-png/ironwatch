@@ -16,7 +16,7 @@ SAN="${TLS_SAN:-DNS:${CN},DNS:localhost,IP:127.0.0.1}"
 
 openssl req -x509 -nodes -newkey rsa:2048 -days 825 \
   -keyout "$CERT_DIR/server.key" -out "$CERT_DIR/server.crt" \
-  -subj "/CN=${CN}/O=NexusBMC" \
+  -subj "/CN=${CN}/O=Webyne IronWatch" \
   -addext "subjectAltName=${SAN}" \
   -addext "extendedKeyUsage=serverAuth"
 chmod 600 "$CERT_DIR/server.key"

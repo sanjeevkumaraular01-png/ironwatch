@@ -2,7 +2,7 @@
   "name": "@nexusbmc/ui",
   "version": "1.0.0",
   "private": true,
-  "description": "NexusBMC - Shared UI component library",
+  "description": "Webyne IronWatch - Shared UI component library",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {

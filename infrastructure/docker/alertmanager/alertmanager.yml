@@ -23,7 +23,7 @@ receivers:
       - to: admin@nexusbmc.local
         send_resolved: true
         headers:
-          Subject: '[{{ .Status | toUpper }}] NexusBMC Alert: {{ .GroupLabels.alertname }}'
+          Subject: '[{{ .Status | toUpper }}] Webyne IronWatch Alert: {{ .GroupLabels.alertname }}'
         html: |
           <h2>{{ .Status | toUpper }}: {{ .GroupLabels.alertname }}</h2>
           <p><strong>Severity:</strong> {{ .CommonLabels.severity }}</p>

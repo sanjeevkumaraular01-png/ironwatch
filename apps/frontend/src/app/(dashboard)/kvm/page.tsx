@@ -270,7 +270,7 @@ export default function KvmPage() {
                   </div>
                   <h3 className="mb-2 text-base font-semibold text-foreground">Start KVM Session</h3>
                   <p className="mb-5 text-sm text-muted-foreground">
-                    Opens an HTML5 (noVNC) console to {selectedAsset.hostname} through the NexusBMC proxy — no client software needed.
+                    Opens an HTML5 (noVNC) console to {selectedAsset.hostname} through the Webyne IronWatch proxy — no client software needed.
                   </p>
 
                   <div className="mb-5 grid grid-cols-3 gap-3">

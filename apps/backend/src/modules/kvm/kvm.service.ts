@@ -44,7 +44,7 @@ export class KvmService {
     // Fail fast with a readable reason instead of letting the browser's VNC client time out
     if (!(await probePort(host, port, 4000))) {
       throw new BadGatewayException(
-        `Cannot reach ${host}:${port} from the NexusBMC server. Check the BMC IP, that its VNC/KVM service is on port ${port}, and that this server can reach the BMC network.`,
+        `Cannot reach ${host}:${port} from the Webyne IronWatch server. Check the BMC IP, that its VNC/KVM service is on port ${port}, and that this server can reach the BMC network.`,
       );
     }
 

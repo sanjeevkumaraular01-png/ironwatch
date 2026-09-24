@@ -16,7 +16,7 @@ export class AppService {
 
   getVersion() {
     return {
-      name: 'NexusBMC API',
+      name: 'Webyne IronWatch API',
       version: this.configService.get<string>('app.version', '1.0.0'),
       apiVersion: 'v1',
     };
