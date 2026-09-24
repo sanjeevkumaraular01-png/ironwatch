@@ -62,13 +62,19 @@ export default function AssetDetailPage() {
 
   const { data: asset, isLoading } = useAsset(id);
 
+  // Power control needs a saved BMC login (Redfish, or IPMI where ipmitool exists)
+  const savedCreds = (asset as { credentials?: unknown } | undefined)?.credentials;
+  const canPower =
+    Array.isArray(savedCreds) &&
+    savedCreds.some((c: { type?: string }) => c.type === 'REDFISH' || c.type === 'IPMI');
+
   const handlePower = async (action: 'on' | 'off' | 'cycle' | 'reset') => {
     if (action === 'off' && !confirm('Power off this server?')) return;
     try {
       await powerAction.mutateAsync({ assetId: id, action });
       toast.success(`Power ${action} command sent to ${asset?.hostname}`);
     } catch {
-      toast.error('Power action failed');
+      // The app-wide mutation handler already shows the server's reason; a second toast only repeats it
     }
   };
 
@@ -106,16 +112,18 @@ export default function AssetDetailPage() {
             </div>
             <p className="text-sm text-muted-foreground">
               {[asset.vendor, asset.model].filter(Boolean).join(' ') || 'Unknown hardware'} &bull; {asset.ipAddress}
-              {asset.datacenter && ` &bull; ${asset.datacenter}`}
+              {asset.datacenter && ` • ${asset.datacenter}`}
             </p>
           </div>
         </div>
 
         {/* Power actions */}
+        <div className="flex flex-col items-end gap-1.5">
         <div className="flex items-center gap-2">
           <button
             onClick={() => handlePower('on')}
-            disabled={powerAction.isPending}
+            disabled={powerAction.isPending || !canPower}
+            title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
             className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent transition-colors disabled:opacity-60"
           >
             <Power className="h-4 w-4 text-green-500" />
@@ -123,7 +131,8 @@ export default function AssetDetailPage() {
           </button>
           <button
             onClick={() => handlePower('off')}
-            disabled={powerAction.isPending}
+            disabled={powerAction.isPending || !canPower}
+            title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
             className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent transition-colors disabled:opacity-60"
           >
             <Power className="h-4 w-4 text-red-500" />
@@ -131,7 +140,8 @@ export default function AssetDetailPage() {
           </button>
           <button
             onClick={() => handlePower('cycle')}
-            disabled={powerAction.isPending}
+            disabled={powerAction.isPending || !canPower}
+            title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
             className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent transition-colors disabled:opacity-60"
           >
             <RefreshCw className="h-4 w-4 text-yellow-500" />
@@ -139,12 +149,22 @@ export default function AssetDetailPage() {
           </button>
           <button
             onClick={() => handlePower('reset')}
-            disabled={powerAction.isPending}
+            disabled={powerAction.isPending || !canPower}
+            title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
             className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent transition-colors disabled:opacity-60"
           >
             <Zap className="h-4 w-4 text-orange-500" />
             Reset
           </button>
+        </div>
+        {!canPower && (
+          <p className="text-xs text-muted-foreground">
+            Power control needs this server&apos;s BMC login.{' '}
+            <button onClick={() => setActiveTab('credentials')} className="font-medium text-primary hover:underline">
+              Add a credential
+            </button>
+          </p>
+        )}
         </div>
       </div>
 
@@ -568,6 +588,7 @@ function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] 
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['asset-credentials', assetId] });
+      qc.invalidateQueries({ queryKey: ['asset', assetId] });
       setUsername('');
       setPassword('');
       toast.success('Credential saved (encrypted)');
@@ -582,6 +603,7 @@ function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] 
     mutationFn: (credId: string) => apiDelete(`/assets/${assetId}/credentials/${credId}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['asset-credentials', assetId] });
+      qc.invalidateQueries({ queryKey: ['asset', assetId] });
       toast.success('Credential removed');
     },
     onError: () => toast.error('Failed to remove credential'),

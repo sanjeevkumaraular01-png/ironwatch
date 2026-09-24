@@ -37,3 +37,8 @@ declare module '@novnc/novnc/lib/rfb' {
     clipboardPasteFrom(text: string): void;
   }
 }
+
+declare module '@novnc/novnc/lib/util/logging' {
+  export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'none';
+  export function initLogging(level?: LogLevel): void;
+}

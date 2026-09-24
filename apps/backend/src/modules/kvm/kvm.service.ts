@@ -1,8 +1,9 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { BadGatewayException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
+import { probePort } from '../../common/utils/network.util';
 
 export interface KvmSession {
   id: string;
@@ -39,6 +40,13 @@ export class KvmService {
     if (!host) throw new NotFoundException('Asset has no BMC or IP address configured for KVM');
 
     const port = options.port && options.port > 0 && options.port < 65536 ? Math.floor(options.port) : 5900;
+
+    // Fail fast with a readable reason instead of letting the browser's VNC client time out
+    if (!(await probePort(host, port, 4000))) {
+      throw new BadGatewayException(
+        `Cannot reach ${host}:${port} from the NexusBMC server. Check the BMC IP, that its VNC/KVM service is on port ${port}, and that this server can reach the BMC network.`,
+      );
+    }
 
     const sessionId = randomUUID();
     const token = randomUUID();

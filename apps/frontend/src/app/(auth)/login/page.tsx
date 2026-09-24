@@ -88,7 +88,7 @@ export default function LoginPage() {
       router.push('/dashboard');
     } catch (err: unknown) {
       const message =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'Invalid credentials';
+        loginErrorMessage(err, 'Invalid credentials');
       toast.error(message);
     }
   };
@@ -106,7 +106,7 @@ export default function LoginPage() {
       router.push('/dashboard');
     } catch (err: unknown) {
       const message =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'LDAP authentication failed';
+        loginErrorMessage(err, 'LDAP authentication failed');
       toast.error(message);
     }
   };
@@ -268,4 +268,12 @@ export default function LoginPage() {
       </div>
     </div>
   );
+}
+
+/** No HTTP response means the API was unreachable, which is not a wrong password. */
+function loginErrorMessage(err: unknown, fallback: string): string {
+  const e = err as { response?: { data?: { message?: string | string[] } } };
+  if (!e?.response) return 'Cannot reach the NexusBMC server. Check that the backend is running, then try again.';
+  const msg = e.response.data?.message;
+  return (Array.isArray(msg) ? msg[0] : msg) ?? fallback;
 }

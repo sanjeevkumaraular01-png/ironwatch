@@ -65,7 +65,11 @@ export class IpmiService {
     const credentials = await this.credentialsService.findByAsset(assetId);
     const ipmiCred = credentials.find((c) => c.type === 'IPMI');
 
-    if (!ipmiCred) throw new NotFoundException('No IPMI credentials found for asset');
+    if (!ipmiCred) {
+      throw new BadRequestException(
+        'No BMC login saved for this server. Open the server, go to the Credentials tab and add a Redfish (or IPMI) credential.',
+      );
+    }
 
     const host = asset.ipmiAddress || asset.ipAddress;
     if (!host) throw new BadRequestException('Asset has no IPMI/BMC or IP address configured');

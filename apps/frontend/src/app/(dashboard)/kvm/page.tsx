@@ -94,7 +94,13 @@ export default function KvmPage() {
     try {
       const s = await apiPost<KvmSession>(`/kvm/assets/${selectedAsset.id}/session`, { port });
       setSession(s);
-      const { default: RFBClass } = await import('@novnc/novnc/lib/rfb');
+      const [{ default: RFBClass }, { initLogging }] = await Promise.all([
+        import('@novnc/novnc/lib/rfb'),
+        import('@novnc/novnc/lib/util/logging'),
+      ]);
+      // noVNC writes connection failures with console.error, which opens the Next.js dev
+      // error overlay; the reason is already shown in the status bar below the console.
+      initLogging('none');
       const rfb = new RFBClass(screenRef.current, `${wsBase()}${s.wsPath}`, {
         credentials: password ? { password } : undefined,
       });
