@@ -19,6 +19,7 @@ import {
   ScreenShare,
   Loader2,
   KeyRound,
+  ExternalLink,
 } from 'lucide-react';
 
 interface Asset {
@@ -29,6 +30,8 @@ interface Asset {
   vendor?: string;
   model?: string;
   status: string;
+  assetType?: string;
+  managementUrl?: string | null;
 }
 
 interface KvmSession {
@@ -41,6 +44,16 @@ interface KvmSession {
 }
 
 type ConnState = 'idle' | 'connecting' | 'connected' | 'error';
+
+/** Dell iDRAC: its optional VNC server listens on 5901 by default and is off out of the box. */
+function isDell(a: Asset): boolean {
+  return /dell|idrac/i.test(`${a.vendor ?? ''} ${a.model ?? ''} ${a.assetType ?? ''}`);
+}
+
+/** The BMC's own web UI, which has its own HTML5 console (iDRAC, iLO, XClarity, OpenBMC). */
+function bmcWebUrl(a: Asset): string {
+  return a.managementUrl || `https://${a.ipmiAddress || a.ipAddress}`;
+}
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 // Relative API URL (behind nginx) means the WebSocket lives on the page's own origin.
@@ -146,9 +159,22 @@ export default function KvmPage() {
   const selectAsset = (asset: Asset) => {
     if (rfbRef.current) void disconnect();
     setSelectedAsset(asset);
+    setPort(isDell(asset) ? 5901 : 5900);
     setState('idle');
     setStatusText('');
   };
+
+  // Opened from a server's page as /kvm?asset=<id>: preselect that server once the list loads
+  const preselected = useRef(false);
+  useEffect(() => {
+    if (preselected.current || assets.length === 0) return;
+    const wanted = new URLSearchParams(window.location.search).get('asset');
+    const match = wanted ? assets.find((a) => a.id === wanted) : undefined;
+    if (match) {
+      preselected.current = true;
+      selectAsset(match);
+    }
+  }, [assets]);
 
   const active = state === 'connecting' || state === 'connected';
 
@@ -283,7 +309,13 @@ export default function KvmPage() {
                   </div>
 
                   {state === 'error' && statusText && (
-                    <p className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">{statusText}</p>
+                    <p className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-left text-xs text-red-500">{statusText}</p>
+                  )}
+                  {isDell(selectedAsset) && (
+                    <p className="mb-4 rounded-lg bg-muted/60 px-3 py-2 text-left text-xs text-muted-foreground">
+                      Dell iDRAC: turn on <span className="font-medium text-foreground">iDRAC Settings → Services → VNC Server</span> (port 5901) and
+                      set a VNC password there. Until then, use the iDRAC console below.
+                    </p>
                   )}
 
                   <button
@@ -293,6 +325,18 @@ export default function KvmPage() {
                     <Lock className="h-4 w-4" />
                     Connect to KVM
                   </button>
+                  <a
+                    href={bmcWebUrl(selectedAsset)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-border px-4 py-2.5 text-sm font-medium text-foreground hover:bg-accent"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    Open BMC web console
+                  </a>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Opens {bmcWebUrl(selectedAsset)} in a new tab. iDRAC, iLO and XClarity have their own HTML5 console there.
+                  </p>
                 </div>
               </div>
             )}

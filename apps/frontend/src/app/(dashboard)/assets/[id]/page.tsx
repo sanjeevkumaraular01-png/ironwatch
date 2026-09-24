@@ -753,13 +753,19 @@ function KvmTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname:
           </p>
           <div className="flex gap-3">
             <a
-              href={`/kvm/${assetId}`}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={`/kvm?asset=${assetId}`}
               className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity"
             >
               <Monitor className="h-4 w-4" />
               Launch KVM Console
+            </a>
+            <a
+              href={`https://${ipmiAddress}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent transition-colors"
+            >
+              Open BMC web console
             </a>
           </div>
         </div>
