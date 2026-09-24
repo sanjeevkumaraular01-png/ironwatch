@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { toast } from 'sonner';
 import { useAssets, useCreateAsset, useDeleteAsset, type AssetStatus, type AssetType, type AssetFilters } from '@/hooks/use-assets';
 import { apiPatch } from '@/lib/api';
+import { useSites, useSiteMatch } from '@/hooks/use-sites';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { AssetTypeIcon, assetTypeLabel } from '@/components/assets/asset-type-icon';
 import { DataCenterLoader } from '@/components/ui/data-center-loader';
@@ -40,7 +41,7 @@ const addAssetSchema = z.object({
   type: z.enum(['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'UNKNOWN']),
   vendor: z.string().optional(),
   model: z.string().optional(),
-  datacenter: z.string().optional(),
+  siteId: z.string().optional(),
 });
 
 type AddAssetFormData = z.infer<typeof addAssetSchema>;
@@ -53,7 +54,9 @@ export default function AssetsPage() {
     (searchParams.get('status') as AssetStatus) || '',
   );
   const [typeFilter, setTypeFilter] = useState<AssetType | ''>('');
-  const [datacenterFilter, setDatacenterFilter] = useState('');
+  const [siteFilter, setSiteFilter] = useState(searchParams.get('siteId') ?? '');
+  const { data: sitesData } = useSites();
+  const sites = sitesData?.items ?? [];
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [addOpen, setAddOpen] = useState(false);
@@ -64,7 +67,7 @@ export default function AssetsPage() {
     ...(search && { search }),
     ...(statusFilter && { status: statusFilter }),
     ...(typeFilter && { type: typeFilter }),
-    ...(datacenterFilter && { datacenter: datacenterFilter }),
+    ...(siteFilter && { siteId: siteFilter }),
   };
 
   const qc = useQueryClient();
@@ -77,8 +80,11 @@ export default function AssetsPage() {
 
   const form = useForm<AddAssetFormData>({
     resolver: zodResolver(addAssetSchema),
-    defaultValues: { type: 'SERVER', hostname: '', ipAddress: '' },
+    defaultValues: { type: 'SERVER', hostname: '', ipAddress: '', siteId: '' },
   });
+  const bmcIp = form.watch('ipmiAddress');
+  const hostIp = form.watch('ipAddress');
+  const chosenSite = form.watch('siteId');
 
   const handleAddAsset = (formData: AddAssetFormData) => {
     setAddOpen(false);
@@ -200,10 +206,16 @@ export default function AssetsPage() {
                   <FormField label="Model">
                     <input {...form.register('model')} placeholder="PowerEdge R750" className="form-input" />
                   </FormField>
-                  <FormField label="Datacenter">
-                    <input {...form.register('datacenter')} placeholder="DC1" className="form-input" />
+                  <FormField label="Site">
+                    <select {...form.register('siteId')} className="form-input">
+                      <option value="">Auto (from BMC IP)</option>
+                      {sites.map((s) => (
+                        <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
+                      ))}
+                    </select>
                   </FormField>
                 </div>
+                <SiteHint ip={bmcIp || hostIp} chosen={chosenSite} hasSites={sites.length > 0} />
                 <div className="flex justify-end gap-3 pt-2">
                   <Dialog.Close asChild>
                     <button type="button" className="rounded-lg border border-border px-4 py-2 text-sm text-foreground hover:bg-accent transition-colors">Cancel</button>
@@ -246,15 +258,18 @@ export default function AssetsPage() {
           placeholder="All Types"
           options={ASSET_TYPES.map((t) => ({ value: t, label: assetTypeLabel(t) }))}
         />
-        <input
-          value={datacenterFilter}
-          onChange={(e) => { setDatacenterFilter(e.target.value); setPage(1); }}
-          placeholder="Datacenter..."
-          className="rounded-lg border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary w-32"
+        <SelectFilter
+          value={siteFilter}
+          onChange={(v) => { setSiteFilter(v); setPage(1); }}
+          placeholder="All Sites"
+          options={[
+            ...sites.map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })),
+            { value: 'none', label: 'No site' },
+          ]}
         />
-        {(statusFilter || typeFilter || datacenterFilter || search) && (
+        {(statusFilter || typeFilter || siteFilter || search) && (
           <button
-            onClick={() => { setStatusFilter(''); setTypeFilter(''); setDatacenterFilter(''); setSearch(''); setPage(1); }}
+            onClick={() => { setStatusFilter(''); setTypeFilter(''); setSiteFilter(''); setSearch(''); setPage(1); }}
             className="flex items-center gap-1 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-accent transition-colors"
           >
             <X className="h-3.5 w-3.5" />
@@ -358,6 +373,14 @@ export default function AssetsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <span className="font-medium text-foreground">{asset.hostname}</span>
+                      {asset.site && (
+                        <span
+                          title={asset.site.name}
+                          className="ml-2 rounded bg-primary/10 px-1.5 py-0.5 align-middle font-mono text-[10px] font-semibold text-primary"
+                        >
+                          {asset.site.code}
+                        </span>
+                      )}
                       {asset.displayName && asset.displayName !== asset.hostname && (
                         <span className="ml-1.5 text-xs text-muted-foreground">({asset.displayName})</span>
                       )}
@@ -466,5 +489,21 @@ function SelectFilter({
         </Select.Content>
       </Select.Portal>
     </Select.Root>
+  );
+}
+
+/** Tells the user which site a new server will land in, based on its BMC (or host) IP. */
+function SiteHint({ ip, chosen, hasSites }: { ip?: string; chosen?: string; hasSites: boolean }) {
+  const { data } = useSiteMatch(chosen ? undefined : ip);
+  if (chosen || !hasSites) return null;
+  const match = data?.site;
+  return (
+    <p className="-mt-2 text-xs text-muted-foreground">
+      {match
+        ? `The IP is inside ${match.code}'s network, so this server will be placed in ${match.name}.`
+        : ip
+          ? 'No site network contains this IP. The server will have no site unless you pick one.'
+          : 'Enter the BMC IP to place the server in its site automatically.'}
+    </p>
   );
 }

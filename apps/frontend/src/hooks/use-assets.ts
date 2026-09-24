@@ -18,6 +18,8 @@ export interface Asset {
   serialNumber?: string;
   status: AssetStatus;
   datacenter?: string;
+  siteId?: string | null;
+  site?: { id: string; name: string; code: string; city?: string; region?: string } | null;
   rack?: string;
   rackUnit?: number;
   tags: string[];
@@ -51,6 +53,8 @@ export interface AssetFilters {
   status?: AssetStatus;
   type?: AssetType;
   datacenter?: string;
+  /** Site id, or "none" for servers without a site */
+  siteId?: string;
   vendor?: string;
   search?: string;
   page?: number;
@@ -66,6 +70,7 @@ export interface CreateAssetDto {
   model?: string;
   serialNumber?: string;
   datacenter?: string;
+  siteId?: string | null;
   rack?: string;
   rackUnit?: number;
   tags?: string[];

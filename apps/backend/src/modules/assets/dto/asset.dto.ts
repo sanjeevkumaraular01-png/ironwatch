@@ -73,6 +73,13 @@ export class CreateAssetDto {
   @IsString()
   datacenter?: string;
 
+  @ApiPropertyOptional({
+    description: 'Site (data center) id. Omit to pick the site whose subnet contains the BMC/host IP; null to clear.',
+  })
+  @IsOptional()
+  @IsString()
+  siteId?: string | null;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -116,6 +123,11 @@ export class AssetFilterDto extends PaginationDto {
   @IsOptional()
   @IsString()
   datacenter?: string;
+
+  @ApiPropertyOptional({ description: 'Site id, or "none" for servers without a site' })
+  @IsOptional()
+  @IsString()
+  siteId?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

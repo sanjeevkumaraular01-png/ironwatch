@@ -4,12 +4,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { CreateAssetDto, UpdateAssetDto, AssetFilterDto } from './dto/asset.dto';
 import { AuditService } from '../audit/audit.service';
+import { SitesService } from '../sites/sites.service';
 
 @Injectable()
 export class AssetsService {
   constructor(
     private prisma: PrismaService,
     private auditService: AuditService,
+    private sitesService: SitesService,
   ) {}
 
   async findAll(orgId: string, pagination: PaginationDto, filters?: AssetFilterDto) {
@@ -28,6 +30,7 @@ export class AssetsService {
       ...(filters?.type && { assetType: filters.type }),
       ...(filters?.status && { status: filters.status }),
       ...(filters?.datacenter && { datacenter: filters.datacenter }),
+      ...(filters?.siteId && { siteId: filters.siteId === 'none' ? null : filters.siteId }),
       ...(filters?.vendor && { vendor: { contains: filters.vendor, mode: 'insensitive' as const } }),
       ...(filters?.hasIpmi && { AND: [bmcCapable] }),
       ...(search && {
@@ -45,6 +48,7 @@ export class AssetsService {
       this.prisma.asset.findMany({
         where,
         include: {
+          site: { select: { id: true, name: true, code: true } },
           _count: {
             select: { metrics: true, eventLogs: true, alertEvents: true },
           },
@@ -73,6 +77,7 @@ export class AssetsService {
             createdAt: true,
           },
         },
+        site: { select: { id: true, name: true, code: true, city: true, region: true } },
         ipmiData: true,
         redfishData: true,
         vmwareHostData: true,
@@ -98,10 +103,13 @@ export class AssetsService {
   }
 
   async create(orgId: string, dto: CreateAssetDto, userId: string) {
-    const { type, ...rest } = dto;
+    const { type, siteId, ...rest } = dto;
+    // No site chosen: use the site whose management subnet contains the BMC (or host) IP
+    const resolvedSiteId = await this.sitesService.resolveForAsset(orgId, siteId, [dto.ipmiAddress, dto.ipAddress]);
     const asset = await this.prisma.asset.create({
       data: {
         ...rest,
+        siteId: resolvedSiteId,
         assetType: type,
         organizationId: orgId,
         discoveredAt: new Date(),
@@ -122,11 +130,16 @@ export class AssetsService {
 
   async update(id: string, orgId: string, dto: UpdateAssetDto, userId: string) {
     const existing = await this.findOne(id, orgId);
-    const { type, ...rest } = dto;
+    const { type, siteId, ...rest } = dto;
+
+    // siteId: null clears it, a string must belong to this org, undefined leaves it alone
+    let siteData: { siteId?: string | null } = {};
+    if (siteId === null) siteData = { siteId: null };
+    else if (siteId !== undefined) siteData = { siteId: (await this.sitesService.findOne(orgId, siteId)).id };
 
     const asset = await this.prisma.asset.update({
       where: { id },
-      data: { ...rest, ...(type && { assetType: type }) },
+      data: { ...rest, ...siteData, ...(type && { assetType: type }) },
     });
 
     void this.auditService.log({

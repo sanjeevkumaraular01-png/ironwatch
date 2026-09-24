@@ -5,6 +5,7 @@ import { AssetStatus, AssetType } from '@prisma/client';
 import { AssetsService } from './assets.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { SitesService } from '../sites/sites.service';
 
 // ---------------------------------------------------------------------------
 // paginate is used internally – we let it run naturally by feeding the right
@@ -28,6 +29,11 @@ const prismaMock = {
 
 const auditServiceMock = {
   log: jest.fn().mockResolvedValue(undefined),
+};
+
+const sitesServiceMock = {
+  resolveForAsset: jest.fn().mockResolvedValue(null),
+  findOne: jest.fn().mockImplementation((_org: string, id: string) => Promise.resolve({ id })),
 };
 
 // ---------------------------------------------------------------------------
@@ -76,6 +82,7 @@ describe('AssetsService', () => {
         AssetsService,
         { provide: PrismaService, useValue: prismaMock },
         { provide: AuditService, useValue: auditServiceMock },
+        { provide: SitesService, useValue: sitesServiceMock },
       ],
     }).compile();
 

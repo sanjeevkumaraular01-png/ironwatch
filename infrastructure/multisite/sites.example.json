@@ -1,0 +1,21 @@
+{
+  "_help": "Copy to sites.json, edit, then run: node infrastructure/multisite/generate.mjs. Re-run after adding a site; existing keys are kept.",
+  "hub": {
+    "name": "nexusbmc-hub",
+    "publicEndpoint": "vpn.example.com:51820",
+    "tunnelIp": "10.250.0.1"
+  },
+  "tunnelNetwork": "10.250.0.0/24",
+  "sites": [
+    { "code": "NOI-1", "name": "Noida DC-1",   "region": "Delhi NCR", "tunnelIp": "10.250.0.11", "lanInterface": "eth0", "subnets": ["10.12.12.0/24"] },
+    { "code": "NOI-2", "name": "Noida DC-2",   "region": "Delhi NCR", "tunnelIp": "10.250.0.12", "lanInterface": "eth0", "subnets": ["10.13.12.0/24"] },
+    { "code": "GGN-1", "name": "Gurugram DC-1", "region": "Delhi NCR", "tunnelIp": "10.250.0.13", "lanInterface": "eth0", "subnets": ["10.14.12.0/24"] },
+    { "code": "DEL-1", "name": "Okhla DC-1",   "region": "Delhi NCR", "tunnelIp": "10.250.0.14", "lanInterface": "eth0", "subnets": ["10.15.12.0/24"] },
+    { "code": "GZB-1", "name": "Ghaziabad DC-1", "region": "Delhi NCR", "tunnelIp": "10.250.0.15", "lanInterface": "eth0", "subnets": ["10.16.12.0/24"] },
+    { "code": "MUM-1", "name": "Mumbai DC-1",  "region": "Mumbai",    "tunnelIp": "10.250.0.21", "lanInterface": "eth0", "subnets": ["10.20.12.0/24"] }
+  ],
+  "clients": [
+    { "name": "pooja-laptop", "tunnelIp": "10.250.0.101" },
+    { "name": "pooja-phone",  "tunnelIp": "10.250.0.102" }
+  ]
+}

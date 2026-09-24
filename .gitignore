@@ -100,3 +100,7 @@ playwright-report/
 
 # Database dumps from scripts/backup-db.ps1
 /backups/
+
+# Generated WireGuard configs contain private keys
+/infrastructure/multisite/out/
+/infrastructure/multisite/sites.json

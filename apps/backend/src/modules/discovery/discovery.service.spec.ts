@@ -4,6 +4,7 @@ import { getQueueToken } from '@nestjs/bull';
 
 import { DiscoveryService } from './discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SitesService } from '../sites/sites.service';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -74,6 +75,7 @@ describe('DiscoveryService', () => {
         DiscoveryService,
         { provide: PrismaService, useValue: prismaMock },
         { provide: getQueueToken('discovery'), useValue: queueMock },
+        { provide: SitesService, useValue: { matchByIp: jest.fn().mockResolvedValue(null) } },
       ],
     }).compile();
 

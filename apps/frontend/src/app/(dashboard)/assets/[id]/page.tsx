@@ -106,7 +106,7 @@ export default function AssetDetailPage() {
             </div>
             <p className="text-sm text-muted-foreground">
               {[asset.vendor, asset.model].filter(Boolean).join(' ') || 'Unknown hardware'} &bull; {asset.ipAddress}
-              {asset.datacenter && ` &bull; ${asset.datacenter}`}
+              {(asset.site?.code ?? asset.datacenter) && ` • ${asset.site?.code ?? asset.datacenter}`}
             </p>
           </div>
         </div>
@@ -200,7 +200,7 @@ function OverviewTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] }) 
     { label: 'Vendor', value: asset.vendor || '—' },
     { label: 'Model', value: asset.model || '—' },
     { label: 'Serial Number', value: asset.serialNumber || '—' },
-    { label: 'Datacenter', value: asset.datacenter || '—' },
+    { label: 'Site', value: asset.site ? `${asset.site.code} · ${asset.site.name}${asset.site.city ? ` (${asset.site.city})` : ''}` : (asset.datacenter || 'Not assigned') },
     { label: 'Rack', value: asset.rack ? `${asset.rack}${asset.rackUnit ? ` U${asset.rackUnit}` : ''}` : '—' },
     { label: 'Tags', value: asset.tags?.length ? asset.tags.join(', ') : '—' },
     { label: 'Last Seen', value: (asset.lastSeenAt ?? asset.lastSeen) ? formatDistanceToNow(new Date((asset.lastSeenAt ?? asset.lastSeen) as string), { addSuffix: true }) : '—' },

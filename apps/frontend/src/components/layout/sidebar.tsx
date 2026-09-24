@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import {
   LayoutDashboard,
+  Building2,
   Server,
   Search,
   Cpu,
@@ -44,6 +45,7 @@ const sections: SidebarSection[] = [
   {
     title: 'Infrastructure',
     items: [
+      { label: 'Sites', href: '/sites', icon: Building2 },
       { label: 'Assets', href: '/assets', icon: Server },
       { label: 'Discovery', href: '/discovery', icon: Search },
       { label: 'IPMI', href: '/ipmi', icon: Cpu },
