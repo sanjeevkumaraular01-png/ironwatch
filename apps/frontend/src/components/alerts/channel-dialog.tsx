@@ -8,6 +8,7 @@ import {
   useChannelSetup,
   useCreateAlertChannel,
   useFindTelegramChats,
+  useTestAlertChannel,
   type ChannelType,
   type TelegramChat,
 } from '@/hooks/use-alerts';
@@ -51,6 +52,7 @@ export function ChannelDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const create = useCreateAlertChannel();
   const { data: setup } = useChannelSetup();
   const findChats = useFindTelegramChats();
+  const test = useTestAlertChannel();
 
   const [type, setType] = useState<ChannelType>('TELEGRAM');
   const [name, setName] = useState('');
@@ -68,7 +70,7 @@ export function ChannelDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   }, [open]);
 
   const lookupChats = () =>
-    findChats.mutate(cfg.botToken ?? '', {
+    findChats.mutate((cfg.botToken ?? '').replace(/\s+/g, ''), {
       onSuccess: (r) => {
         setChats(r.chats);
         if (r.chats.length === 1) setCfg((c) => ({ ...c, chatId: r.chats[0].id }));
@@ -90,9 +92,17 @@ export function ChannelDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     };
     const config = Object.fromEntries((keys[type] ?? []).map((k) => [k, (cfg[k] ?? '').trim()]).filter(([, v]) => v));
     try {
-      await create.mutateAsync({ name: (name || DEFAULT_NAME[type] || type).trim(), type, config, enabled: true });
-      toast.success('Channel added. Use "Send test" to check it.');
+      const created = await create.mutateAsync({ name: (name || DEFAULT_NAME[type] || type).trim(), type, config, enabled: true });
       onOpenChange(false);
+      // Send a test straight away so the user sees at once whether messages arrive
+      const tid = toast.loading(`Channel saved. Sending a test through ${created.name}…`);
+      test.mutate(created.id, {
+        onSuccess: (r) =>
+          r.success
+            ? toast.success(`Test sent. Check ${type === 'EMAIL' ? 'your inbox' : 'your phone'}.`, { id: tid })
+            : toast.error(`Channel saved, but the test failed: ${r.message}`, { id: tid, duration: 12_000 }),
+        onError: () => toast.dismiss(tid),
+      });
     } catch {
       // the API error is shown by the global handler
     }
@@ -295,7 +305,7 @@ export function ChannelDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                 className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
               >
                 {create.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                Add channel
+                Save and send test
               </button>
             </div>
           </form>

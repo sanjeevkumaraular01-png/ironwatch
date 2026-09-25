@@ -60,7 +60,10 @@ const splitList = (v: unknown) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** Tokens never contain whitespace; copying from a phone often adds some. */
+export const stripSpaces = (v?: string) => String(v ?? '').replace(/\s+/g, '');
+
+const escapeHtml =(s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Readable reason from a failed HTTP call to Telegram, Meta or Twilio. */
 function providerError(err: unknown, provider: string): Error {
@@ -163,6 +166,7 @@ export class NotificationsService {
 
   /** Sends to every chat id in `chatIds` (a person, a group or a channel). */
   async sendTelegram(botToken: string, chatIds: string, html: string): Promise<boolean> {
+    botToken = stripSpaces(botToken);
     if (!botToken) throw new BadRequestException('Telegram channel has no bot token');
     const chats = splitList(chatIds);
     if (!chats.length) throw new BadRequestException('Telegram channel has no chat id');
@@ -188,9 +192,10 @@ export class NotificationsService {
 
   /** Chats that recently messaged the bot, so users can pick their chat id instead of hunting for it. */
   async findTelegramChats(botToken: string): Promise<{ bot: string; chats: TelegramChat[] }> {
-    if (!botToken?.trim()) throw new BadRequestException('Bot token is required');
+    botToken = stripSpaces(botToken);
+    if (!botToken) throw new BadRequestException('Bot token is required');
     try {
-      const base = `https://api.telegram.org/bot${botToken.trim()}`;
+      const base = `https://api.telegram.org/bot${botToken}`;
       const me = await axios.get(`${base}/getMe`, { timeout: 10000 });
       const updates = await axios.get(`${base}/getUpdates`, { params: { limit: 100 }, timeout: 10000 });
       const chats = new Map<string, TelegramChat>();

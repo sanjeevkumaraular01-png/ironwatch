@@ -9,7 +9,10 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
-import { NotificationsService, SECRET_CONFIG_KEYS } from '../notifications/notifications.service';
+import { NotificationsService, SECRET_CONFIG_KEYS, stripSpaces } from '../notifications/notifications.service';
+
+/** Config fields that are tokens or ids and can never contain spaces. */
+const TOKEN_KEYS = ['botToken', 'accessToken', 'authToken', 'accountSid', 'phoneNumberId', 'chatId'];
 
 /** Channel types that can actually deliver (PagerDuty, Teams and Opsgenie are not built yet). */
 const SUPPORTED_CHANNELS: ChannelType[] = ['EMAIL', 'SLACK', 'WEBHOOK', 'TELEGRAM', 'WHATSAPP'];
@@ -308,7 +311,7 @@ export class AlertingService {
     const config = Object.fromEntries(
       Object.entries(dto.config ?? {})
         .filter(([, v]) => v !== undefined && v !== null && v !== '')
-        .map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]),
+        .map(([k, v]) => [k, typeof v !== 'string' ? v : TOKEN_KEYS.includes(k) ? stripSpaces(v) : v.trim()]),
     ) as Record<string, unknown>;
     const missing = (REQUIRED_CONFIG[dto.type] ?? [])
       .filter((keys) => !keys.some((k) => config[k]))
