@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiGet, apiPost, apiDelete } from '@/lib/api';
+import { apiGet, apiPost, apiDelete, apiPatch } from '@/lib/api';
+import { useAgents, suggestAgent } from '@/hooks/use-agents';
 import { useFeatures } from '@/hooks/use-features';
 import { HardwareInventory } from '@/components/assets/hardware-inventory';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetFirmware, useAssetMetrics, useAssetPowerAction } from '@/hooks/use-assets';
@@ -221,12 +222,57 @@ export default function AssetDetailPage() {
   );
 }
 
-function OverviewTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] }) {
+/** Direct or through a DC agent; changeable in place. */
+function ReachedVia({ assetId, agentId, bmc }: { assetId: string; agentId: string | null; bmc?: string }) {
+  const qc = useQueryClient();
+  const { data: agents } = useAgents();
+  const save = useMutation({
+    mutationFn: (next: string) => apiPatch(`/assets/${assetId}`, { agentId: next }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['assets'] });
+      qc.invalidateQueries({ queryKey: ['agents'] });
+      qc.invalidateQueries({ queryKey: ['asset', assetId] });
+      toast.success('Connection path saved');
+    },
+  });
+  const current = agents?.find((a) => a.id === agentId);
+  const suggested = !agentId ? suggestAgent(agents, bmc) : undefined;
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-2">
+        {agentId && <span className={`h-2 w-2 shrink-0 rounded-full ${current?.online ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} aria-label={current?.online ? 'Agent online' : 'Agent offline'} />}
+        <select
+          id="asset-reached-via"
+          value={agentId ?? ''}
+          disabled={save.isPending}
+          onChange={(e) => save.mutate(e.target.value)}
+          className="w-full rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground"
+        >
+          <option value="">Directly from IronWatch</option>
+          {agents?.map((a) => (
+            <option key={a.id} value={a.id}>
+              DC agent: {a.name}
+              {a.online ? '' : ' (offline)'}
+            </option>
+          ))}
+        </select>
+      </div>
+      {suggested && (
+        <button type="button" onClick={() => save.mutate(suggested.id)} className="text-xs text-primary hover:underline">
+          Use {suggested.name} ({bmc} is in its networks)
+        </button>
+      )}
+    </div>
+  );
+}
+
+function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
   if (!asset) return null;
   const fields = [
     { label: 'Hostname', value: asset.hostname },
     { label: 'IP Address', value: asset.ipAddress },
     { label: 'IPMI/BMC Address', value: asset.ipmiAddress || '—' },
+    { label: 'Reached via', value: <ReachedVia assetId={asset.id} agentId={asset.agentId ?? null} bmc={asset.ipmiAddress || asset.ipAddress} /> },
     { label: 'Type', value: <AssetTypeIcon type={asset.type} showLabel /> },
     { label: 'Status', value: <StatusBadge status={asset.status} /> },
     { label: 'Vendor', value: asset.vendor || '—' },

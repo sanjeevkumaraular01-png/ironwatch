@@ -5,6 +5,7 @@ import type { Duplex } from 'stream';
 import * as net from 'net';
 import { WebSocketServer, WebSocket } from 'ws';
 import { KvmService } from './kvm.service';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
 
 export const KVM_WS_PATH = '/kvm/ws';
 
@@ -20,6 +21,7 @@ export class KvmWsProxy implements OnModuleInit {
   constructor(
     private readonly adapterHost: HttpAdapterHost,
     private readonly kvmService: KvmService,
+    private readonly tunnel: AgentTunnelService,
   ) {}
 
   onModuleInit() {
@@ -56,32 +58,45 @@ export class KvmWsProxy implements OnModuleInit {
       return;
     }
 
-    const tcp = net.connect({ host: session.host, port: session.port });
-    tcp.setNoDelay(true);
+    let tcp: Duplex | null = null;
     let closed = false;
+    const early: Buffer[] = []; // browser frames that arrive before the target connection is up
     const shutdown = (code: number, reason: string) => {
       if (closed) return;
       closed = true;
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close(code, reason.slice(0, 120));
-      tcp.destroy();
+      tcp?.destroy();
     };
 
-    tcp.on('connect', () => this.logger.log(`KVM session ${sessionId}: bridged to ${session.host}:${session.port}`));
-    tcp.on('data', (chunk: Buffer) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(chunk, { binary: true });
-    });
-    tcp.on('error', (err) => {
-      this.logger.warn(`KVM session ${sessionId}: TCP error ${err.message}`);
-      shutdown(1011, `KVM target error: ${err.message}`);
-    });
-    tcp.on('close', () => shutdown(1000, 'KVM target closed the connection'));
-
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
-      if (tcp.destroyed) return;
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
-      tcp.write(buf);
+      if (!tcp) early.push(buf);
+      else if (!tcp.destroyed) tcp.write(buf);
     });
     ws.on('close', () => shutdown(1000, 'client closed'));
     ws.on('error', (err) => shutdown(1011, err.message));
+
+    // Directly, or through the DC agent when the BMC sits on a remote data-center network
+    this.tunnel.connect(session.agentId, session.host, session.port).then(
+      (stream) => {
+        if (closed) return void stream.destroy();
+        tcp = stream;
+        if (stream instanceof net.Socket) stream.setNoDelay(true);
+        this.logger.log(`KVM session ${sessionId}: bridged to ${session.host}:${session.port}${session.agentId ? ' via DC agent' : ''}`);
+        stream.on('data', (chunk: Buffer) => {
+          if (ws.readyState === WebSocket.OPEN) ws.send(chunk, { binary: true });
+        });
+        stream.on('error', (err) => {
+          this.logger.warn(`KVM session ${sessionId}: TCP error ${err.message}`);
+          shutdown(1011, `KVM target error: ${err.message}`);
+        });
+        stream.on('close', () => shutdown(1000, 'KVM target closed the connection'));
+        for (const buf of early.splice(0)) stream.write(buf);
+      },
+      (err: Error) => {
+        this.logger.warn(`KVM session ${sessionId}: cannot reach ${session.host}:${session.port}: ${err.message}`);
+        shutdown(1011, `KVM target error: ${err.message}`);
+      },
+    );
   }
 }

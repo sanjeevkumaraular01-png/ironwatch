@@ -1,0 +1,108 @@
+import { Duplex } from 'stream';
+
+/**
+ * Wire protocol between IronWatch and a DC agent, over one WebSocket:
+ *   text frames   JSON control messages ({ t: 'open' | 'opened' | 'close' | 'error' | 'probe' | ... })
+ *   binary frames [u32 big-endian channel id][payload] carrying TCP bytes for that channel
+ * Each channel is one TCP connection the agent opened inside its data center.
+ */
+export type ControlMessage =
+  | { t: 'hello'; token: string; version?: string; hostname?: string; networks?: string[] }
+  | { t: 'welcome'; agentId: string; name: string }
+  | { t: 'open'; ch: number; host: string; port: number }
+  | { t: 'opened'; ch: number }
+  | { t: 'close'; ch: number }
+  | { t: 'error'; ch: number; msg: string }
+  | { t: 'probe'; id: number; host: string; port: number; timeoutMs: number }
+  | { t: 'probe-result'; id: number; ok: boolean; ms?: number; msg?: string };
+
+export function dataFrame(ch: number, payload: Buffer): Buffer {
+  const head = Buffer.allocUnsafe(4);
+  head.writeUInt32BE(ch, 0);
+  return Buffer.concat([head, payload]);
+}
+
+export function parseDataFrame(frame: Buffer): { ch: number; payload: Buffer } | null {
+  if (frame.length < 4) return null;
+  return { ch: frame.readUInt32BE(0), payload: frame.subarray(4) };
+}
+
+/**
+ * One tunnelled TCP connection, as a Duplex stream. It also carries the few socket methods
+ * Node's http/https clients call (setTimeout, setNoDelay, ...), so it can stand in for a socket.
+ */
+export class AgentChannel extends Duplex {
+  private closedRemotely = false;
+
+  constructor(
+    readonly ch: number,
+    private readonly sendFrame: (frame: Buffer) => void,
+    private readonly sendControl: (msg: ControlMessage) => void,
+    private readonly onGone: (ch: number) => void,
+  ) {
+    super({ allowHalfOpen: false });
+  }
+
+  /** Bytes arriving from the agent */
+  deliver(payload: Buffer) {
+    this.push(payload);
+  }
+
+  /** The agent closed or lost the TCP connection */
+  remoteClosed(err?: Error) {
+    this.closedRemotely = true;
+    if (err) this.destroy(err);
+    else {
+      this.push(null);
+      this.destroy();
+    }
+  }
+
+  override _read() {
+    // data is pushed as it arrives from the agent
+  }
+
+  override _write(chunk: Buffer, _enc: BufferEncoding, cb: (err?: Error | null) => void) {
+    try {
+      this.sendFrame(dataFrame(this.ch, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+      cb();
+    } catch (err) {
+      cb(err as Error);
+    }
+  }
+
+  override _final(cb: (err?: Error | null) => void) {
+    if (!this.closedRemotely) this.sendControl({ t: 'close', ch: this.ch });
+    cb();
+  }
+
+  override _destroy(err: Error | null, cb: (err?: Error | null) => void) {
+    if (!this.closedRemotely) {
+      try {
+        this.sendControl({ t: 'close', ch: this.ch });
+      } catch {
+        // agent already gone
+      }
+    }
+    this.onGone(this.ch);
+    cb(err);
+  }
+
+  // Socket-like no-ops used by http/https clients
+  setTimeout(_ms: number, cb?: () => void) {
+    if (cb) this.once('timeout', cb);
+    return this;
+  }
+  setNoDelay() {
+    return this;
+  }
+  setKeepAlive() {
+    return this;
+  }
+  ref() {
+    return this;
+  }
+  unref() {
+    return this;
+  }
+}

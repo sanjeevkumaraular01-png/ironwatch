@@ -1,14 +1,15 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useForm } from 'react-hook-form';
+import { useForm, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
 import { useAssets, useCreateAsset, useDeleteAsset, type AssetStatus, type AssetType, type AssetFilters } from '@/hooks/use-assets';
 import { apiPatch } from '@/lib/api';
+import { useAgents, suggestAgent, isPrivateIpv4 } from '@/hooks/use-agents';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { AssetTypeIcon, assetTypeLabel } from '@/components/assets/asset-type-icon';
 import { DataCenterLoader } from '@/components/ui/data-center-loader';
@@ -37,6 +38,7 @@ const addAssetSchema = z.object({
   hostname: z.string().min(1, 'Hostname is required'),
   ipAddress: z.string().min(1, 'IP address is required'),
   ipmiAddress: z.string().optional(),
+  agentId: z.string().optional(),
   type: z.enum(['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'UNKNOWN']),
   vendor: z.string().optional(),
   model: z.string().optional(),
@@ -44,6 +46,47 @@ const addAssetSchema = z.object({
 });
 
 type AddAssetFormData = z.infer<typeof addAssetSchema>;
+
+/** Which DC agent reaches the BMC; suggested from the agents' networks as the address is typed. */
+function ReachedViaField({ form }: { form: UseFormReturn<AddAssetFormData> }) {
+  const { data: agents } = useAgents();
+  const [picked, setPicked] = useState(false);
+  const bmc = form.watch('ipmiAddress') || form.watch('ipAddress');
+  const agentId = form.watch('agentId') ?? '';
+  const suggested = suggestAgent(agents, bmc);
+
+  useEffect(() => {
+    if (!picked && suggested && suggested.id !== agentId) form.setValue('agentId', suggested.id);
+  }, [picked, suggested, agentId, form]);
+
+  const needsAgent = !agentId && isPrivateIpv4(bmc);
+  return (
+    <FormField label="Reached via">
+      <select
+        {...form.register('agentId', { onChange: () => setPicked(true) })}
+        className="form-input"
+      >
+        <option value="">Directly from IronWatch</option>
+        {agents?.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+            {a.online ? '' : ' (offline)'}
+            {a.allowedNetworks.length ? ` · ${a.allowedNetworks.join(', ')}` : ''}
+          </option>
+        ))}
+      </select>
+      {suggested && agentId === suggested.id && !picked && (
+        <p className="mt-1 text-xs text-muted-foreground">Chosen because {bmc} is in {suggested.name}&apos;s networks.</p>
+      )}
+      {needsAgent && (
+        <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+          {bmc} is a private address. Unless IronWatch runs inside that network, pick the DC agent for it
+          {agents?.length ? '' : ' (add one under DC Agents first)'}.
+        </p>
+      )}
+    </FormField>
+  );
+}
 
 export default function AssetsPage() {
   const router = useRouter();
@@ -186,6 +229,7 @@ export default function AssetsPage() {
                 <FormField label="IPMI/BMC Address" error={form.formState.errors.ipmiAddress?.message}>
                   <input {...form.register('ipmiAddress')} placeholder="192.168.100.10 (optional)" className="form-input" />
                 </FormField>
+                <ReachedViaField form={form} />
                 <div className="grid grid-cols-2 gap-4">
                   <FormField label="Type">
                     <select {...form.register('type')} className="form-input">

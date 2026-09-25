@@ -125,6 +125,7 @@ model Organization {
   vmMedia        VirtualMediaLibrary[]
   proxmoxClusters ProxmoxCluster[]
   securityEvents SecurityEvent[]
+  agents         Agent[]
 
   @@index([slug])
   @@map("organizations")
@@ -257,6 +258,9 @@ model Asset {
   mediaMounts     VirtualMediaMount[]
   securityEvents  SecurityEvent[]
   hardwareInventory HardwareInventory?
+  // DC agent that reaches this server's BMC; null = IronWatch connects directly
+  agentId         String?
+  agent           Agent?      @relation(fields: [agentId], references: [id], onDelete: SetNull)
   ipmiData        IpmiAsset?
   redfishData     RedfishAsset?
   vmwareHostData  VMwareHost?
@@ -1056,4 +1060,29 @@ model HardwareInventory {
   errors      Json     @default("{}")
 
   @@map("hardware_inventory")
+}
+
+// A small program running inside a data center (Yotta, CtrlS, NTT, ...). It dials OUT to IronWatch
+// over a WebSocket and relays TCP connections to BMCs on that DC's private network.
+model Agent {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name            String
+  location        String?
+  // sha256 of the agent's secret token; the token itself is shown once and never stored
+  tokenHash       String       @unique
+  // Networks the agent is allowed to reach, as reported by the agent (ALLOW_NETWORKS)
+  allowedNetworks String[]     @default([])
+  version         String?
+  hostname        String?
+  remoteIp        String?
+  lastSeenAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  assets Asset[]
+
+  @@index([organizationId])
+  @@map("agents")
 }

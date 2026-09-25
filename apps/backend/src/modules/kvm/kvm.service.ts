@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
-import { probePort } from '../../common/utils/network.util';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
 
 export interface KvmSession {
   id: string;
@@ -12,6 +12,8 @@ export interface KvmSession {
   userId: string;
   host: string;
   port: number;
+  /** DC agent that relays the VNC connection when the BMC is in a remote data center */
+  agentId: string | null;
   protocol: string;
   token: string;
   status: 'ACTIVE' | 'TERMINATED' | 'EXPIRED';
@@ -31,6 +33,7 @@ export class KvmService {
     private readonly prisma: PrismaService,
     private readonly assetsService: AssetsService,
     private readonly credentialsService: CredentialsService,
+    private readonly tunnel: AgentTunnelService,
   ) {}
 
   async createSession(assetId: string, orgId: string, userId: string, options: { port?: number } = {}): Promise<KvmSession> {
@@ -42,9 +45,15 @@ export class KvmService {
     const port = options.port && options.port > 0 && options.port < 65536 ? Math.floor(options.port) : 5900;
 
     // Fail fast with a readable reason instead of letting the browser's VNC client time out
-    if (!(await probePort(host, port, 4000))) {
+    const agentId = asset.agentId ?? null;
+    if (agentId && !this.tunnel.isOnline(agentId)) {
+      throw new BadGatewayException('The DC agent for this server is offline. Start the agent in that data center, then try again.');
+    }
+    if (!(await this.tunnel.probe(agentId, host, port, 4000))) {
       throw new BadGatewayException(
-        `Cannot reach ${host}:${port} from the Webyne IronWatch server. Check the BMC IP, that its VNC/KVM service is on port ${port}, and that this server can reach the BMC network.`,
+        agentId
+          ? `The DC agent cannot reach ${host}:${port}. Check the BMC IP, that its VNC/KVM service is on port ${port}, and that ${host} is inside the agent's allowed networks.`
+          : `Cannot reach ${host}:${port} from the Webyne IronWatch server. Check the BMC IP and that its VNC/KVM service is on port ${port}. For a BMC on a private DC network, add a DC agent and set "Reached via" on the server.`,
       );
     }
 
@@ -60,6 +69,7 @@ export class KvmService {
       userId,
       host,
       port,
+      agentId,
       protocol: 'vnc',
       token,
       status: 'ACTIVE',

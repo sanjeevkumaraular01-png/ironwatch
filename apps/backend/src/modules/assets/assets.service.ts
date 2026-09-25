@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AssetStatus, AssetType, CredentialType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
@@ -45,6 +45,7 @@ export class AssetsService {
       this.prisma.asset.findMany({
         where,
         include: {
+          agent: { select: { id: true, name: true, location: true } },
           _count: {
             select: { metrics: true, eventLogs: true, alertEvents: true },
           },
@@ -73,6 +74,7 @@ export class AssetsService {
             createdAt: true,
           },
         },
+        agent: { select: { id: true, name: true, location: true } },
         ipmiData: true,
         redfishData: true,
         vmwareHostData: true,
@@ -97,11 +99,22 @@ export class AssetsService {
     return asset;
   }
 
+  /** '' means "reach directly"; any other id must be a DC agent of this organization. */
+  private async resolveAgentId(orgId: string, agentId: string | null | undefined): Promise<string | null | undefined> {
+    if (agentId === undefined) return undefined;
+    if (!agentId) return null;
+    const agent = await this.prisma.agent.findFirst({ where: { id: agentId, organizationId: orgId }, select: { id: true } });
+    if (!agent) throw new BadRequestException('DC agent not found');
+    return agent.id;
+  }
+
   async create(orgId: string, dto: CreateAssetDto, userId: string) {
-    const { type, ...rest } = dto;
+    const { type, agentId, ...rest } = dto;
+    const resolvedAgentId = await this.resolveAgentId(orgId, agentId);
     const asset = await this.prisma.asset.create({
       data: {
         ...rest,
+        ...(resolvedAgentId && { agentId: resolvedAgentId }),
         assetType: type,
         organizationId: orgId,
         discoveredAt: new Date(),
@@ -122,11 +135,12 @@ export class AssetsService {
 
   async update(id: string, orgId: string, dto: UpdateAssetDto, userId: string) {
     const existing = await this.findOne(id, orgId);
-    const { type, ...rest } = dto;
+    const { type, agentId, ...rest } = dto;
+    const resolvedAgentId = await this.resolveAgentId(orgId, agentId);
 
     const asset = await this.prisma.asset.update({
       where: { id },
-      data: { ...rest, ...(type && { assetType: type }) },
+      data: { ...rest, ...(type && { assetType: type }), ...(resolvedAgentId !== undefined && { agentId: resolvedAgentId }) },
     });
 
     void this.auditService.log({

@@ -12,6 +12,9 @@ export interface Asset {
   displayName?: string;
   ipAddress: string;
   ipmiAddress?: string;
+  /** DC agent that reaches this BMC on a private data-center network */
+  agentId?: string | null;
+  agent?: { id: string; name: string; location: string | null } | null;
   type: AssetType;
   vendor?: string;
   model?: string;
@@ -61,6 +64,7 @@ export interface CreateAssetDto {
   hostname: string;
   ipAddress: string;
   ipmiAddress?: string;
+  agentId?: string;
   type: AssetType;
   vendor?: string;
   model?: string;

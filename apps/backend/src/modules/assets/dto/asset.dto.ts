@@ -33,6 +33,11 @@ export class CreateAssetDto {
   @IsString()
   macAddress?: string;
 
+  @ApiPropertyOptional({ description: 'DC agent that reaches this BMC on a private data-center network; null or empty for direct access' })
+  @IsOptional()
+  @IsString()
+  agentId?: string | null;
+
   @ApiPropertyOptional({ example: 'Dell' })
   @IsOptional()
   @IsString()

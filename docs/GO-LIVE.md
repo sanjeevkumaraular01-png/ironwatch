@@ -18,6 +18,8 @@ the only thing that changes with real hardware is vendor behaviour.
 
 **Recommendation:** run the backend in Docker (`infrastructure/docker/docker-compose.yml`) or on a Linux box in the management VLAN. Windows is fine for the UI/dev, and works for everything except native IPMI.
 
+**BMCs on private networks in several data centers** (e.g. `10.12.12.0/24` at Yotta, CtrlS, NTT): run IronWatch on a public HTTPS address and put one **DC agent** in each data center. It dials out to IronWatch, so you need no VPN or open ports. Redfish, sensors, inventory and KVM then work from anywhere. See [DC-AGENTS.md](DC-AGENTS.md).
+
 ## 1a. Docker deployment (recommended)
 
 Run these on a Linux host (or Docker Desktop) that can reach the BMC management network:

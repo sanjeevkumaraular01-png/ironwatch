@@ -38,6 +38,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { EventsModule } from './modules/events/events.module';
 import { SecurityModule } from './modules/security/security.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { AgentsModule } from './modules/agents/agents.module';
 
 @Module({
   imports: [
@@ -103,6 +104,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
     EventsModule,
     SecurityModule,
     InventoryModule,
+    AgentsModule,
 
     // Feature modules
     AuthModule,

@@ -11,6 +11,7 @@ import { AlertEngineService } from '../alerting/alert-engine.service';
 import { EventsGateway } from '../events/events.gateway';
 import { SecurityService } from '../security/security.service';
 import { InventoryService } from '../inventory/inventory.service';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import type { RedfishLogEntry } from '../security/bmc-log-parser';
 
 interface CollectJobData {
@@ -63,6 +64,7 @@ export class MonitoringProcessor {
     private readonly events: EventsGateway,
     private readonly security: SecurityService,
     private readonly inventory: InventoryService,
+    private readonly tunnel: AgentTunnelService,
   ) {}
 
   @Process({ name: 'collect', concurrency: 8 })
@@ -105,7 +107,8 @@ export class MonitoringProcessor {
       }
     }
 
-    if (!protocolOk && hasIpmi && host) {
+    // IPMI is UDP and does not travel through DC agents; Redfish covers those servers
+    if (!protocolOk && hasIpmi && host && !asset.agentId) {
       try {
         const sensors = await this.ipmiService.getSensors(asset.id, asset.organizationId);
         readings.push(...this.fromIpmi(sensors));
@@ -137,9 +140,14 @@ export class MonitoringProcessor {
       }
     }
 
-    const reachableHost = asset.ipAddress || host;
-    const rtt = reachableHost ? await ping(reachableHost, 2000) : null;
-    const reachable = protocolOk || rtt !== null;
+    let reachable = protocolOk;
+    if (!reachable && asset.agentId && host) {
+      // Private DC network: ask the DC agent whether the BMC answers on HTTPS
+      reachable = await this.tunnel.probe(asset.agentId, host, 443, 3000);
+    } else if (!reachable) {
+      const reachableHost = asset.ipAddress || host;
+      reachable = (reachableHost ? await ping(reachableHost, 2000) : null) !== null;
+    }
 
     if (readings.length > 0) {
       const now = new Date();

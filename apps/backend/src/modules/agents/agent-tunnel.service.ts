@@ -1,0 +1,332 @@
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
+import type { IncomingMessage } from 'http';
+import * as http from 'http';
+import * as https from 'https';
+import * as net from 'net';
+import * as tls from 'tls';
+import type { Duplex } from 'stream';
+import { createHash } from 'crypto';
+import { WebSocket, WebSocketServer } from 'ws';
+import { PrismaService } from '../../prisma/prisma.service';
+import { probePort } from '../../common/utils/network.util';
+import { normalizeIp } from '../../common/utils/ip.util';
+import { AgentChannel, ControlMessage, parseDataFrame } from './agent-channel';
+
+export const AGENT_WS_PATH = '/agent/ws';
+const HELLO_TIMEOUT_MS = 5000;
+const OPEN_TIMEOUT_MS = 10_000;
+
+/** Node's http(s).Agent accepts the socket asynchronously through this callback */
+type ConnectionCallback = (err: Error | null, stream: Duplex) => void;
+
+export const hashAgentToken = (token: string) => createHash('sha256').update(token).digest('hex');
+
+interface Connected {
+  agentId: string;
+  orgId: string;
+  name: string;
+  ws: WebSocket;
+  channels: Map<number, AgentChannel>;
+  pendingOpens: Map<number, { resolve: (c: AgentChannel) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>;
+  pendingProbes: Map<number, { resolve: (ok: boolean) => void; timer: NodeJS.Timeout }>;
+  nextId: number;
+  connectedAt: Date;
+}
+
+/**
+ * Keeps the WebSocket connections that DC agents open to IronWatch and relays TCP through them.
+ * Everything that talks to a BMC (Redfish, KVM, reachability) asks this service for a path:
+ * through the server's agent when it has one, otherwise directly.
+ */
+@Injectable()
+export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(AgentTunnelService.name);
+  private readonly wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 16 * 1024 * 1024 });
+  private readonly agents = new Map<string, Connected>();
+  private heartbeat?: NodeJS.Timeout;
+
+  constructor(
+    private readonly adapterHost: HttpAdapterHost,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  onModuleInit() {
+    const server = this.adapterHost.httpAdapter?.getHttpServer?.();
+    if (!server?.on) {
+      this.logger.warn('HTTP server not available; DC agents cannot connect');
+      return;
+    }
+    server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname !== AGENT_WS_PATH) return;
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, req));
+    });
+    this.heartbeat = setInterval(() => void this.tick(), 30_000);
+    this.heartbeat.unref?.();
+    this.logger.log(`DC agent endpoint listening on ${AGENT_WS_PATH}`);
+  }
+
+  onModuleDestroy() {
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    for (const a of this.agents.values()) a.ws.close(1001, 'IronWatch shutting down');
+  }
+
+  isOnline(agentId: string) {
+    return this.agents.has(agentId);
+  }
+
+  connectedSince(agentId: string) {
+    return this.agents.get(agentId)?.connectedAt ?? null;
+  }
+
+  /** Disconnects an agent (deleted or token rotated). */
+  kick(agentId: string, reason: string) {
+    this.agents.get(agentId)?.ws.close(4401, reason);
+  }
+
+  // ── Connections from agents ────────────────────────────────────────────────
+
+  private accept(ws: WebSocket, req: IncomingMessage) {
+    const remoteIp = normalizeIp(req.socket.remoteAddress) ?? undefined;
+    let conn: Connected | null = null;
+    const helloTimer = setTimeout(() => ws.close(4401, 'no hello'), HELLO_TIMEOUT_MS);
+
+    ws.on('message', (data: Buffer, isBinary: boolean) => {
+      if (!conn) {
+        if (isBinary) return ws.close(4400, 'expected hello');
+        void this.handleHello(ws, data.toString('utf8'), remoteIp).then((c) => {
+          clearTimeout(helloTimer);
+          if (c) conn = c;
+        });
+        return;
+      }
+      if (isBinary) {
+        const f = parseDataFrame(data);
+        if (f) conn.channels.get(f.ch)?.deliver(f.payload);
+        return;
+      }
+      let msg: ControlMessage;
+      try {
+        msg = JSON.parse(data.toString('utf8'));
+      } catch {
+        return;
+      }
+      this.handleControl(conn, msg);
+    });
+
+    ws.on('close', () => {
+      clearTimeout(helloTimer);
+      if (!conn) return;
+      const c = conn;
+      if (this.agents.get(c.agentId) === c) this.agents.delete(c.agentId);
+      for (const ch of c.channels.values()) ch.remoteClosed(new Error('DC agent disconnected'));
+      for (const p of c.pendingOpens.values()) {
+        clearTimeout(p.timer);
+        p.reject(new Error('DC agent disconnected'));
+      }
+      for (const p of c.pendingProbes.values()) {
+        clearTimeout(p.timer);
+        p.resolve(false);
+      }
+      void this.prisma.agent.update({ where: { id: c.agentId }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
+      this.logger.log(`DC agent "${c.name}" disconnected`);
+    });
+    ws.on('error', () => undefined);
+  }
+
+  private async handleHello(ws: WebSocket, raw: string, remoteIp?: string): Promise<Connected | null> {
+    let hello: Extract<ControlMessage, { t: 'hello' }>;
+    try {
+      hello = JSON.parse(raw);
+      if (hello.t !== 'hello' || typeof hello.token !== 'string') throw new Error('bad hello');
+    } catch {
+      ws.close(4400, 'expected hello');
+      return null;
+    }
+    const agent = await this.prisma.agent.findUnique({ where: { tokenHash: hashAgentToken(hello.token) } });
+    if (!agent) {
+      this.logger.warn(`Rejected DC agent from ${remoteIp ?? 'unknown address'}: unknown token`);
+      ws.close(4401, 'unknown agent token');
+      return null;
+    }
+    // One live connection per agent: a reconnect replaces the old one
+    this.agents.get(agent.id)?.ws.close(4409, 'replaced by a newer connection');
+
+    const networks = Array.isArray(hello.networks) ? hello.networks.filter((n) => typeof n === 'string').slice(0, 64) : [];
+    await this.prisma.agent.update({
+      where: { id: agent.id },
+      data: {
+        lastSeenAt: new Date(),
+        version: hello.version?.slice(0, 40) ?? null,
+        hostname: hello.hostname?.slice(0, 120) ?? null,
+        remoteIp: remoteIp ?? null,
+        allowedNetworks: networks,
+      },
+    });
+
+    const conn: Connected = {
+      agentId: agent.id,
+      orgId: agent.organizationId,
+      name: agent.name,
+      ws,
+      channels: new Map(),
+      pendingOpens: new Map(),
+      pendingProbes: new Map(),
+      nextId: 1,
+      connectedAt: new Date(),
+    };
+    this.agents.set(agent.id, conn);
+    this.send(conn, { t: 'welcome', agentId: agent.id, name: agent.name });
+    this.logger.log(`DC agent "${agent.name}" connected from ${remoteIp ?? '?'} (${hello.hostname ?? 'unknown host'}), networks: ${networks.join(', ') || 'none'}`);
+    return conn;
+  }
+
+  private handleControl(conn: Connected, msg: ControlMessage) {
+    switch (msg.t) {
+      case 'opened': {
+        const p = conn.pendingOpens.get(msg.ch);
+        const ch = conn.channels.get(msg.ch);
+        if (p && ch) {
+          clearTimeout(p.timer);
+          conn.pendingOpens.delete(msg.ch);
+          p.resolve(ch);
+        }
+        break;
+      }
+      case 'error': {
+        const p = conn.pendingOpens.get(msg.ch);
+        if (p) {
+          clearTimeout(p.timer);
+          conn.pendingOpens.delete(msg.ch);
+          conn.channels.delete(msg.ch);
+          p.reject(new Error(`DC agent "${conn.name}": ${msg.msg}`));
+        } else {
+          conn.channels.get(msg.ch)?.remoteClosed(new Error(msg.msg));
+        }
+        break;
+      }
+      case 'close':
+        conn.channels.get(msg.ch)?.remoteClosed();
+        break;
+      case 'probe-result': {
+        const p = conn.pendingProbes.get(msg.id);
+        if (p) {
+          clearTimeout(p.timer);
+          conn.pendingProbes.delete(msg.id);
+          p.resolve(!!msg.ok);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private send(conn: Connected, msg: ControlMessage) {
+    if (conn.ws.readyState === WebSocket.OPEN) conn.ws.send(JSON.stringify(msg));
+  }
+
+  private async tick() {
+    const ids = [...this.agents.keys()];
+    if (ids.length) await this.prisma.agent.updateMany({ where: { id: { in: ids } }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
+    for (const a of this.agents.values()) if (a.ws.readyState === WebSocket.OPEN) a.ws.ping();
+  }
+
+  private require(agentId: string): Connected {
+    const conn = this.agents.get(agentId);
+    if (!conn) throw new ServiceUnavailableException('The DC agent for this server is offline. Check that the agent is running in that data center.');
+    return conn;
+  }
+
+  // ── Paths to BMCs ──────────────────────────────────────────────────────────
+
+  /** Opens a TCP connection to host:port inside the agent's data center. */
+  openViaAgent(agentId: string, host: string, port: number): Promise<AgentChannel> {
+    const conn = this.require(agentId);
+    const ch = conn.nextId++;
+    const channel = new AgentChannel(
+      ch,
+      (frame) => {
+        if (conn.ws.readyState !== WebSocket.OPEN) throw new Error('DC agent disconnected');
+        conn.ws.send(frame, { binary: true });
+      },
+      (msg) => this.send(conn, msg),
+      (id) => conn.channels.delete(id),
+    );
+    conn.channels.set(ch, channel);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        conn.pendingOpens.delete(ch);
+        conn.channels.delete(ch);
+        reject(new Error(`DC agent "${conn.name}" could not reach ${host}:${port} in time`));
+      }, OPEN_TIMEOUT_MS);
+      conn.pendingOpens.set(ch, { resolve, reject, timer });
+      this.send(conn, { t: 'open', ch, host, port });
+    });
+  }
+
+  /** A connected stream to host:port: through the agent when agentId is set, otherwise direct. */
+  async connect(agentId: string | null | undefined, host: string, port: number): Promise<Duplex> {
+    if (agentId) return this.openViaAgent(agentId, host, port);
+    return new Promise((resolve, reject) => {
+      const sock = net.connect({ host, port });
+      sock.once('connect', () => {
+        sock.removeListener('error', reject);
+        resolve(sock);
+      });
+      sock.once('error', reject);
+    });
+  }
+
+  /** Is host:port reachable (TCP)? Asked from inside the DC when the server has an agent. */
+  probe(agentId: string | null | undefined, host: string, port: number, timeoutMs = 3000): Promise<boolean> {
+    if (!agentId) return probePort(host, port, timeoutMs);
+    const conn = this.agents.get(agentId);
+    if (!conn) return Promise.resolve(false);
+    const id = conn.nextId++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        conn.pendingProbes.delete(id);
+        resolve(false);
+      }, timeoutMs + 2000);
+      conn.pendingProbes.set(id, { resolve, timer });
+      this.send(conn, { t: 'probe', id, host, port, timeoutMs });
+    });
+  }
+
+  /** https.Agent whose sockets run through the DC agent (TLS is end-to-end to the BMC). */
+  httpsAgentFor(agentId: string): https.Agent {
+    const open = (host: string, port: number) => this.openViaAgent(agentId, host, port);
+    class TunnelHttpsAgent extends https.Agent {
+      override createConnection(options: https.RequestOptions & tls.ConnectionOptions, cb?: ConnectionCallback): Duplex | undefined {
+        const host = String(options.host ?? options.hostname ?? '');
+        const port = Number(options.port ?? 443);
+        open(host, port).then(
+          (stream) => {
+            const socket = tls.connect({ socket: stream, rejectUnauthorized: false, servername: net.isIP(host) ? undefined : host });
+            cb?.(null, socket);
+          },
+          (err: Error) => cb?.(err, undefined as unknown as Duplex),
+        );
+        return undefined;
+      }
+    }
+    return new TunnelHttpsAgent({ rejectUnauthorized: false, keepAlive: false });
+  }
+
+  /** http.Agent for BMCs that serve plain HTTP, through the DC agent. */
+  httpAgentFor(agentId: string): http.Agent {
+    const open = (host: string, port: number) => this.openViaAgent(agentId, host, port);
+    class TunnelHttpAgent extends http.Agent {
+      override createConnection(options: http.ClientRequestArgs, cb?: ConnectionCallback): Duplex | undefined {
+        open(String(options.host ?? options.hostname ?? ''), Number(options.port ?? 80)).then(
+          (stream) => cb?.(null, stream),
+          (err: Error) => cb?.(err, undefined as unknown as Duplex),
+        );
+        return undefined;
+      }
+    }
+    return new TunnelHttpAgent({ keepAlive: false });
+  }
+}

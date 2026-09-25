@@ -3,6 +3,7 @@ import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'ax
 import * as https from 'https';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
 
 export type RedfishPowerAction = 'On' | 'ForceOff' | 'GracefulShutdown' | 'ForceRestart' | 'GracefulRestart';
 
@@ -23,6 +24,7 @@ export class RedfishService {
   constructor(
     private readonly assetsService: AssetsService,
     private readonly credentialsService: CredentialsService,
+    private readonly tunnel: AgentTunnelService,
   ) {}
 
   private async buildClient(assetId: string, orgId: string): Promise<{ client: AxiosInstance; baseUrl: string }> {
@@ -46,7 +48,10 @@ export class RedfishService {
     const client = axios.create({
       baseURL: baseUrl,
       auth: { username: cred.username ?? '', password },
-      httpsAgent: new https.Agent({ rejectUnauthorized: false }),
+      // Servers in a remote DC are reached through that DC's agent; TLS still ends at the BMC
+      httpsAgent: asset.agentId ? this.tunnel.httpsAgentFor(asset.agentId) : new https.Agent({ rejectUnauthorized: false }),
+      ...(asset.agentId && { httpAgent: this.tunnel.httpAgentFor(asset.agentId) }),
+      proxy: false,
       timeout: 15000,
       headers: { 'Content-Type': 'application/json' },
     });
