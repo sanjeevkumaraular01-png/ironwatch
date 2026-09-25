@@ -1,16 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPatch, apiPost } from '@/lib/api';
-import { useCurrentOrg } from '@/stores/auth.store';
+import { useAuthStore, useCurrentOrg } from '@/stores/auth.store';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Switch from '@radix-ui/react-switch';
 import { toast } from 'sonner';
-import { Loader2, Building2, Shield, Mail, Key, LogIn, Save } from 'lucide-react';
+import { Loader2, Building2, Shield, Mail, Key, LogIn, Save, ToggleRight } from 'lucide-react';
+import { FEATURES, FEATURE_KEYS } from '@/lib/features';
+import { useFeatures, useSetFeature } from '@/hooks/use-features';
 
 interface OrgSettings {
   id: string;
@@ -50,6 +52,11 @@ interface OrgSettings {
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState('organization');
+  // Deep link from a switched-off page: /settings?tab=features
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    if (tab) setActiveTab(tab);
+  }, []);
   const currentOrg = useCurrentOrg();
   const qc = useQueryClient();
 
@@ -75,6 +82,7 @@ export default function SettingsPage() {
             { value: 'saml', label: 'SAML SSO', icon: Shield },
             { value: 'notifications', label: 'Email / Notifications', icon: Mail },
             { value: 'security', label: 'Security', icon: Key },
+            { value: 'features', label: 'Features', icon: ToggleRight },
           ].map(({ value, label, icon: Icon }) => (
             <Tabs.Trigger
               key={value}
@@ -107,6 +115,9 @@ export default function SettingsPage() {
             </Tabs.Content>
             <Tabs.Content value="security" className="mt-5">
               <SecuritySettingsTab settings={settings} qc={qc} />
+            </Tabs.Content>
+            <Tabs.Content value="features" className="mt-5">
+              <FeaturesTab />
             </Tabs.Content>
           </>
         )}
@@ -499,6 +510,59 @@ function SecuritySettingsTab({ settings, qc }: { settings?: OrgSettings; qc: Ret
 }
 
 // Shared helper components
+// Features: show or hide modules in the web UI
+function FeaturesTab() {
+  const { features } = useFeatures();
+  const setFeature = useSetFeature();
+  const currentOrg = useCurrentOrg();
+  const user = useAuthStore((s) => s.user);
+  const canEdit = !!user?.isSuperAdmin || ['OWNER', 'ADMIN'].includes(String(currentOrg?.role ?? '').toUpperCase());
+
+  const toggle = (key: (typeof FEATURE_KEYS)[number], enabled: boolean) =>
+    setFeature.mutate(
+      { key, enabled },
+      { onSuccess: () => toast.success(`${FEATURES[key].label} ${enabled ? 'switched on' : 'hidden'}`) },
+    );
+
+  return (
+    <SettingsCard
+      title="Features"
+      description="Show or hide modules for everyone in this organization. A hidden module disappears from the menu and its pages, but its data, API and background jobs keep running, so switching it back on restores everything."
+    >
+      {!canEdit && <p className="mb-4 text-xs text-muted-foreground">Only organization admins can change these.</p>}
+      <ul className="divide-y divide-border rounded-lg border border-border">
+        {FEATURE_KEYS.map((key) => {
+          const f = FEATURES[key];
+          const on = features[key];
+          const busy = setFeature.isPending && setFeature.variables?.key === key;
+          return (
+            <li key={key} className="flex items-center justify-between gap-4 px-4 py-3">
+              <div className="min-w-0">
+                <label htmlFor={`feature-${key}`} className="text-sm font-medium text-foreground">{f.label}</label>
+                <p className="text-xs text-muted-foreground">{f.description}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-3">
+                <span className={`text-xs ${on ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'}`}>
+                  {busy ? 'Saving…' : on ? 'Shown' : 'Hidden'}
+                </span>
+                <Switch.Root
+                  id={`feature-${key}`}
+                  checked={on}
+                  disabled={!canEdit || busy}
+                  onCheckedChange={(v) => toggle(key, v)}
+                  className="relative h-6 w-11 cursor-pointer rounded-full bg-muted outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary"
+                >
+                  <Switch.Thumb className="block h-5 w-5 translate-x-0.5 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-5.5" />
+                </Switch.Root>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </SettingsCard>
+  );
+}
+
 function SettingsCard({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
   return (
     <div className="rounded-xl border border-border bg-card p-6">

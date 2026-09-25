@@ -22,6 +22,13 @@ export class UpdateOrganizationDto {
   @ApiPropertyOptional() @IsOptional() @IsObject() saml?: Record<string, unknown>;
   @ApiPropertyOptional() @IsOptional() @IsObject() notifications?: Record<string, unknown>;
   @ApiPropertyOptional() @IsOptional() @IsObject() security?: Record<string, unknown>;
+  @ApiPropertyOptional({
+    description: 'Show/hide modules in the web UI, e.g. { "vmware": true }. Hidden modules keep working in the API.',
+    example: { virtualMedia: false, vmware: false, proxmox: false },
+  })
+  @IsOptional()
+  @IsObject()
+  features?: Record<string, unknown>;
 }
 
 export class InviteMemberDto {

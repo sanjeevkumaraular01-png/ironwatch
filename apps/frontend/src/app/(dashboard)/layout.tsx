@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/auth.store';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
+import { FeatureGate } from '@/components/layout/feature-gate';
 import { useSocket } from '@/hooks/use-socket';
 import { cn } from '@/lib/utils';
 
@@ -65,7 +66,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           onMenuClick={() => setMobileSidebarOpen(!mobileSidebarOpen)}
         />
         <main className="flex-1 overflow-y-auto bg-background p-4 md:p-6">
-          {children}
+          <FeatureGate>{children}</FeatureGate>
         </main>
       </div>
     </div>

@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost, apiDelete } from '@/lib/api';
+import { useFeatures } from '@/hooks/use-features';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetFirmware, useAssetMetrics, useAssetPowerAction } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
@@ -46,12 +47,12 @@ import {
 
 const TABS = [
   { value: 'overview', label: 'Overview', icon: Activity },
-  { value: 'ipmi', label: 'IPMI', icon: Cpu },
+  { value: 'ipmi', label: 'IPMI', icon: Cpu, feature: 'ipmi' as const },
   { value: 'monitoring', label: 'Monitoring', icon: Thermometer },
   { value: 'events', label: 'Events', icon: FileText },
-  { value: 'firmware', label: 'Firmware', icon: HardDrive },
+  { value: 'firmware', label: 'Firmware', icon: HardDrive, feature: 'firmware' as const },
   { value: 'credentials', label: 'Credentials', icon: Key },
-  { value: 'kvm', label: 'KVM', icon: Monitor },
+  { value: 'kvm', label: 'KVM', icon: Monitor, feature: 'kvm' as const },
 ];
 
 export default function AssetDetailPage() {
@@ -59,6 +60,7 @@ export default function AssetDetailPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState('overview');
   const powerAction = useAssetPowerAction();
+  const { isEnabled } = useFeatures();
 
   const { data: asset, isLoading } = useAsset(id);
 
@@ -171,7 +173,7 @@ export default function AssetDetailPage() {
       {/* Tabs */}
       <Tabs.Root value={activeTab} onValueChange={setActiveTab}>
         <Tabs.List className="flex gap-0 rounded-xl border border-border bg-muted p-1 overflow-x-auto">
-          {TABS.map(({ value, label, icon: Icon }) => (
+          {TABS.filter((t) => !('feature' in t) || !t.feature || isEnabled(t.feature)).map(({ value, label, icon: Icon }) => (
             <Tabs.Trigger
               key={value}
               value={value}

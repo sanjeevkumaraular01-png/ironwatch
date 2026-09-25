@@ -10,7 +10,7 @@ export { CreateOrganizationDto, InviteMemberDto, UpdateOrganizationDto } from '.
 
 type SettingsBlob = Record<string, Record<string, unknown> | unknown>;
 
-const SECTIONS = ['ldap', 'saml', 'notifications', 'security'] as const;
+const SECTIONS = ['ldap', 'saml', 'notifications', 'security', 'features'] as const;
 type Section = (typeof SECTIONS)[number];
 
 // Fields inside a section that are stored encrypted and never echoed back
@@ -19,7 +19,35 @@ const SECRET_FIELDS: Record<Section, string[]> = {
   saml: [],
   notifications: ['smtpPassword'],
   security: [],
+  features: [],
 };
+
+/**
+ * Modules an organisation can show or hide in the web UI. Hiding only removes them from the
+ * interface; their APIs, data and background jobs keep running so they can be switched back on.
+ */
+export const FEATURE_DEFAULTS = {
+  discovery: true,
+  ipmi: true,
+  firmware: true,
+  kvm: true,
+  virtualMedia: false,
+  vmware: false,
+  proxmox: false,
+} as const;
+export type FeatureKey = keyof typeof FEATURE_DEFAULTS;
+
+function validateFeatures(patch: Record<string, unknown>): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (!(key in FEATURE_DEFAULTS)) {
+      throw new BadRequestException(`Unknown feature "${key}". Known: ${Object.keys(FEATURE_DEFAULTS).join(', ')}`);
+    }
+    if (typeof value !== 'boolean') throw new BadRequestException(`Feature "${key}" must be true or false`);
+    out[key] = value;
+  }
+  return out;
+}
 
 @Injectable()
 export class OrganizationsService {
@@ -45,6 +73,8 @@ export class OrganizationsService {
       }
       out[section] = copy;
     }
+    // Always present, so clients never have to guess the defaults
+    out.features = { ...FEATURE_DEFAULTS, ...((out.features as Record<string, boolean> | undefined) ?? {}) };
     return out;
   }
 
@@ -108,10 +138,16 @@ export class OrganizationsService {
     const current = await this.prisma.organization.findUnique({ where: { id }, select: { settings: true } });
     if (!current) throw new NotFoundException('Organization not found');
 
-    const { settings, ldap, saml, notifications, security, ...scalar } = dto;
+    const { settings, ldap, saml, notifications, security, features, ...scalar } = dto;
     const merged: SettingsBlob = { ...((current.settings ?? {}) as SettingsBlob), ...(settings ?? {}) };
 
-    const incoming: Partial<Record<Section, Record<string, unknown> | undefined>> = { ldap, saml, notifications, security };
+    const incoming: Partial<Record<Section, Record<string, unknown> | undefined>> = {
+      ldap,
+      saml,
+      notifications,
+      security,
+      features: features ? validateFeatures(features) : undefined,
+    };
     for (const section of SECTIONS) {
       const patch = incoming[section];
       if (!patch) continue;

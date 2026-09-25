@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
+import { useFeatures } from '@/hooks/use-features';
+import type { FeatureKey } from '@/lib/features';
 import {
   LayoutDashboard,
   Server,
@@ -29,6 +31,8 @@ export interface SidebarItem {
   href: string;
   icon: React.ElementType;
   badge?: number;
+  /** Hidden when this module is switched off in Settings → Features */
+  feature?: FeatureKey;
 }
 
 export interface SidebarSection {
@@ -46,8 +50,8 @@ const sections: SidebarSection[] = [
     title: 'Infrastructure',
     items: [
       { label: 'Assets', href: '/assets', icon: Server },
-      { label: 'Discovery', href: '/discovery', icon: Search },
-      { label: 'IPMI', href: '/ipmi', icon: Cpu },
+      { label: 'Discovery', href: '/discovery', icon: Search, feature: 'discovery' },
+      { label: 'IPMI', href: '/ipmi', icon: Cpu, feature: 'ipmi' },
     ],
   },
   {
@@ -55,16 +59,16 @@ const sections: SidebarSection[] = [
     items: [
       { label: 'Monitoring', href: '/monitoring', icon: Activity },
       { label: 'Alerts', href: '/alerts', icon: Bell },
-      { label: 'Firmware', href: '/firmware', icon: HardDrive },
-      { label: 'KVM', href: '/kvm', icon: Monitor },
-      { label: 'Virtual Media', href: '/virtual-media', icon: Disc },
+      { label: 'Firmware', href: '/firmware', icon: HardDrive, feature: 'firmware' },
+      { label: 'KVM', href: '/kvm', icon: Monitor, feature: 'kvm' },
+      { label: 'Virtual Media', href: '/virtual-media', icon: Disc, feature: 'virtualMedia' },
     ],
   },
   {
     title: 'Virtualization',
     items: [
-      { label: 'VMware', href: '/vmware', icon: Cloud },
-      { label: 'Proxmox', href: '/proxmox', icon: Database },
+      { label: 'VMware', href: '/vmware', icon: Cloud, feature: 'vmware' },
+      { label: 'Proxmox', href: '/proxmox', icon: Database, feature: 'proxmox' },
     ],
   },
   {
@@ -85,6 +89,10 @@ interface SidebarProps {
 
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const pathname = usePathname();
+  const { features } = useFeatures();
+  const visibleSections = sections
+    .map((s) => ({ ...s, items: s.items.filter((i) => !i.feature || features[i.feature]) }))
+    .filter((s) => s.items.length > 0);
 
   const isActive = (href: string) => {
     if (href === '/dashboard') return pathname === '/dashboard';
@@ -115,7 +123,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
 
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto py-2">
-        {sections.map((section, si) => (
+        {visibleSections.map((section, si) => (
           <div key={si} className="mb-1">
             {section.title && !collapsed && (
               <p className="mb-1 px-4 pt-3 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">

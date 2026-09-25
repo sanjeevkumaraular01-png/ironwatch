@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useAssetStats } from '@/hooks/use-assets';
 import { useRecentAlerts } from '@/hooks/use-alerts';
+import { useFeatures } from '@/hooks/use-features';
 import { useQuery } from '@tanstack/react-query';
 import { apiGet } from '@/lib/api';
 import { SeverityBadge } from '@/components/ui/severity-badge';
@@ -48,6 +49,7 @@ interface ActivityItem {
 
 export default function DashboardPage() {
   const router = useRouter();
+  const { isEnabled } = useFeatures();
   const { data: stats, isLoading: statsLoading } = useAssetStats();
   const { data: alertsData, isLoading: alertsLoading } = useRecentAlerts(8);
 
@@ -275,13 +277,15 @@ export default function DashboardPage() {
               <Server className="h-4 w-4 text-blue-500" />
               <span>Manage Assets</span>
             </button>
-            <button
-              onClick={() => router.push('/discovery')}
-              className="flex w-full items-center gap-3 rounded-lg border border-border p-3 text-sm text-foreground hover:bg-accent transition-colors"
-            >
-              <RefreshCw className="h-4 w-4 text-green-500" />
-              <span>Run Discovery Scan</span>
-            </button>
+            {isEnabled('discovery') && (
+              <button
+                onClick={() => router.push('/discovery')}
+                className="flex w-full items-center gap-3 rounded-lg border border-border p-3 text-sm text-foreground hover:bg-accent transition-colors"
+              >
+                <RefreshCw className="h-4 w-4 text-green-500" />
+                <span>Run Discovery Scan</span>
+              </button>
+            )}
             <button
               onClick={() => router.push('/alerts')}
               className="flex w-full items-center gap-3 rounded-lg border border-border p-3 text-sm text-foreground hover:bg-accent transition-colors"
@@ -289,13 +293,15 @@ export default function DashboardPage() {
               <Bell className="h-4 w-4 text-orange-500" />
               <span>View Open Alerts</span>
             </button>
-            <button
-              onClick={() => router.push('/firmware')}
-              className="flex w-full items-center gap-3 rounded-lg border border-border p-3 text-sm text-foreground hover:bg-accent transition-colors"
-            >
-              <Zap className="h-4 w-4 text-purple-500" />
-              <span>Firmware Updates</span>
-            </button>
+            {isEnabled('firmware') && (
+              <button
+                onClick={() => router.push('/firmware')}
+                className="flex w-full items-center gap-3 rounded-lg border border-border p-3 text-sm text-foreground hover:bg-accent transition-colors"
+              >
+                <Zap className="h-4 w-4 text-purple-500" />
+                <span>Firmware Updates</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
