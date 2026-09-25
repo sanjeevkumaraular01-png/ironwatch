@@ -80,7 +80,16 @@ function problems(inv: HwInventory): string[] {
   ];
 }
 
-export function HardwareInventory({ assetId }: { assetId: string }) {
+export function HardwareInventory({
+  assetId,
+  hasRedfish = true,
+  onAddCredential,
+}: {
+  assetId: string;
+  /** false: the server has no Redfish credential, so reading would only fail */
+  hasRedfish?: boolean;
+  onAddCredential?: () => void;
+}) {
   const { data: inv, isLoading } = useInventory(assetId);
   const refresh = useRefreshInventory(assetId);
   const [section, setSection] = useState<Section>('summary');
@@ -100,13 +109,22 @@ export function HardwareInventory({ assetId }: { assetId: string }) {
           IronWatch reads CPUs, memory modules, drives, network ports, power supplies and firmware from the BMC over Redfish.
           It needs a Redfish credential on this server and refreshes by itself every 6 hours.
         </p>
-        <button onClick={doRefresh} disabled={refresh.isPending}
-          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60">
-          <RefreshCw className={`h-4 w-4 ${refresh.isPending ? 'animate-spin' : ''}`} /> Read hardware now
-        </button>
-        <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-          <KeyRound className="h-3.5 w-3.5" /> No Redfish credential yet? Add one on the Credentials tab first.
-        </p>
+        {hasRedfish ? (
+          <button onClick={doRefresh} disabled={refresh.isPending}
+            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60">
+            <RefreshCw className={`h-4 w-4 ${refresh.isPending ? 'animate-spin' : ''}`} /> Read hardware now
+          </button>
+        ) : (
+          <>
+            <p className="mx-auto mt-4 max-w-md rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
+              This server has no Redfish credential yet. Add the BMC&apos;s username and password (for Dell iDRAC usually <span className="font-mono">root</span>, for HPE iLO <span className="font-mono">Administrator</span>), port 443.
+            </p>
+            <button onClick={onAddCredential}
+              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90">
+              <KeyRound className="h-4 w-4" /> Add Redfish credential
+            </button>
+          </>
+        )}
       </div>
     );
   }

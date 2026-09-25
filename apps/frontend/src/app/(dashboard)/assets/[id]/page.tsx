@@ -192,7 +192,11 @@ export default function AssetDetailPage() {
           <OverviewTab asset={asset} />
         </Tabs.Content>
         <Tabs.Content value="hardware" className="mt-5">
-          <HardwareInventory assetId={id} />
+          <HardwareInventory
+            assetId={id}
+            hasRedfish={Array.isArray(savedCreds) && savedCreds.some((c: { type?: string }) => c.type === 'REDFISH')}
+            onAddCredential={() => setActiveTab('credentials')}
+          />
         </Tabs.Content>
         <Tabs.Content value="ipmi" className="mt-5">
           <IpmiTab assetId={id} />
