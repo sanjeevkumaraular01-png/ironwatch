@@ -1,8 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
+import axios from 'axios';
 import * as nodemailer from 'nodemailer';
 import { firstValueFrom } from 'rxjs';
+import { EncryptionUtil } from '../../common/utils/encryption.util';
 
 export interface AlertNotification {
   title: string;
@@ -21,6 +23,57 @@ export interface SlackMessage {
   attachments?: unknown[];
 }
 
+/** WhatsApp through Meta's Cloud API (your own business number) or Twilio (incl. its free sandbox). */
+export interface WhatsAppConfig {
+  provider?: 'meta' | 'twilio';
+  to?: string;
+  // Meta Cloud API
+  phoneNumberId?: string;
+  accessToken?: string;
+  templateName?: string;
+  templateLanguage?: string;
+  // Twilio
+  accountSid?: string;
+  authToken?: string;
+  from?: string;
+}
+
+export interface TelegramChat {
+  id: string;
+  title: string;
+  type: string;
+}
+
+/** Channel config fields that are secrets: encrypted at rest and never sent back to the browser. */
+export const SECRET_CONFIG_KEYS = ['botToken', 'accessToken', 'authToken', 'webhookUrl'] as const;
+const SEALED = 'enc:';
+
+const SEVERITY_ICON: Record<AlertNotification['severity'], string> = { INFO: 'ℹ️', WARNING: '⚠️', CRITICAL: '🚨' };
+
+/** Placeholder values from the .env templates count as "not configured". */
+const isPlaceholder = (v?: string) => !v || /^(CHANGE_ME|your-|your_)/i.test(v) || v === 'your-email@gmail.com';
+
+/** Comma, space or newline separated list. */
+const splitList = (v: unknown) =>
+  String(v ?? '')
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** Readable reason from a failed HTTP call to Telegram, Meta or Twilio. */
+function providerError(err: unknown, provider: string): Error {
+  if (axios.isAxiosError(err)) {
+    const d = err.response?.data as
+      | { description?: string; error?: { message?: string; error_user_msg?: string }; message?: string }
+      | undefined;
+    const reason = d?.description ?? d?.error?.error_user_msg ?? d?.error?.message ?? d?.message ?? err.message;
+    return new Error(`${provider}: ${reason}`);
+  }
+  return new Error(`${provider}: ${err instanceof Error ? err.message : String(err)}`);
+}
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -34,123 +87,242 @@ export class NotificationsService {
   }
 
   private initializeSmtp() {
-    const smtpHost = this.configService.get<string>('smtp.host');
-    if (!smtpHost) {
-      this.logger.warn('SMTP not configured — email notifications disabled');
+    const host = this.configService.get<string>('smtp.host');
+    const user = this.configService.get<string>('smtp.user');
+    const pass = this.configService.get<string>('smtp.password');
+    if (!host || isPlaceholder(user) || isPlaceholder(pass)) {
+      this.logger.warn('SMTP not configured (set SMTP_USER and SMTP_PASSWORD in .env); email alerts disabled');
       return;
     }
 
     this.transporter = nodemailer.createTransport({
-      host: smtpHost,
+      host,
       port: this.configService.get<number>('smtp.port') || 587,
       secure: this.configService.get<boolean>('smtp.secure') || false,
-      auth: {
-        user: this.configService.get<string>('smtp.user'),
-        pass: this.configService.get<string>('smtp.password'),
-      },
+      auth: { user, pass },
     });
 
-    this.logger.log('SMTP transport initialized');
+    this.logger.log(`SMTP ready (${host} as ${user})`);
+  }
+
+  get emailConfigured() {
+    return this.transporter !== null;
+  }
+
+  /** The address alert emails come from, when email is set up. */
+  get emailFrom(): string | null {
+    return this.transporter ? (this.configService.get<string>('smtp.user') ?? null) : null;
   }
 
   async sendEmail(to: string, subject: string, body: string): Promise<boolean> {
     if (!this.transporter) {
-      this.logger.warn(`Email not sent to ${to}: SMTP not configured`);
-      return false;
+      throw new BadRequestException(
+        'Email is not set up on the server yet. Put SMTP_USER and SMTP_PASSWORD (a Gmail App Password) in the backend .env file and restart the backend.',
+      );
     }
+    const recipients = splitList(to);
+    if (!recipients.length) throw new BadRequestException('Email channel has no recipient address');
 
-    try {
-      const fromAddress = this.configService.get<string>('smtp.from') || 'noreply@nexusbmc.local';
+    const user = this.configService.get<string>('smtp.user');
+    const fromEmail = this.configService.get<string>('smtp.fromEmail');
+    const fromName = this.configService.get<string>('smtp.fromName') || 'Webyne IronWatch';
+    // Gmail only sends as the signed-in account (or its verified aliases)
+    const address = fromEmail && !/nexusbmc\.local$/.test(fromEmail) ? fromEmail : user;
 
-      await this.transporter.sendMail({
-        from: fromAddress,
-        to,
-        subject,
-        text: body,
-        html: `<pre style="font-family:sans-serif">${body}</pre>`,
-      });
+    await this.transporter.sendMail({
+      from: `"${fromName}" <${address}>`,
+      to: recipients.join(', '),
+      subject,
+      text: body,
+      html: `<pre style="font-family:system-ui,sans-serif;font-size:14px;white-space:pre-wrap">${escapeHtml(body)}</pre>`,
+    });
 
-      this.logger.log(`Email sent to ${to}: ${subject}`);
-      return true;
-    } catch (err) {
-      this.logger.error(`Failed to send email to ${to}: ${err instanceof Error ? err.message : String(err)}`);
-      throw err;
-    }
+    this.logger.log(`Email sent to ${recipients.join(', ')}: ${subject}`);
+    return true;
   }
 
   async sendSlack(webhookUrl: string, message: SlackMessage): Promise<boolean> {
-    try {
-      await firstValueFrom(
-        this.httpService.post(webhookUrl, message, {
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
-      this.logger.log(`Slack notification sent`);
-      return true;
-    } catch (err) {
-      this.logger.error(`Failed to send Slack notification: ${err instanceof Error ? err.message : String(err)}`);
-      throw err;
-    }
+    if (!webhookUrl) throw new BadRequestException('Slack channel has no webhook URL');
+    await firstValueFrom(this.httpService.post(webhookUrl, message, { headers: { 'Content-Type': 'application/json' } }));
+    this.logger.log('Slack notification sent');
+    return true;
   }
 
   async sendWebhook(url: string, payload: Record<string, unknown>): Promise<boolean> {
+    if (!url) throw new BadRequestException('Webhook channel has no URL');
+    await firstValueFrom(
+      this.httpService.post(url, payload, {
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'Webyne-IronWatch/1.0' },
+      }),
+    );
+    this.logger.log(`Webhook notification sent to ${url}`);
+    return true;
+  }
+
+  // ── Telegram ────────────────────────────────────────────────────────────────
+
+  /** Sends to every chat id in `chatIds` (a person, a group or a channel). */
+  async sendTelegram(botToken: string, chatIds: string, html: string): Promise<boolean> {
+    if (!botToken) throw new BadRequestException('Telegram channel has no bot token');
+    const chats = splitList(chatIds);
+    if (!chats.length) throw new BadRequestException('Telegram channel has no chat id');
+    for (const chat of chats) {
+      try {
+        await axios.post(
+          `https://api.telegram.org/bot${botToken}/sendMessage`,
+          { chat_id: chat, text: html.slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true },
+          { timeout: 15000 },
+        );
+      } catch (err) {
+        const e = providerError(err, 'Telegram');
+        if (/chat not found/i.test(e.message)) {
+          throw new Error(`Telegram: chat ${chat} not found. Open the bot in Telegram and press Start (or add it to the group) first.`);
+        }
+        if (/unauthorized|not found/i.test(e.message)) throw new Error('Telegram: the bot token is wrong. Copy it again from @BotFather.');
+        throw e;
+      }
+    }
+    this.logger.log(`Telegram notification sent to ${chats.length} chat(s)`);
+    return true;
+  }
+
+  /** Chats that recently messaged the bot, so users can pick their chat id instead of hunting for it. */
+  async findTelegramChats(botToken: string): Promise<{ bot: string; chats: TelegramChat[] }> {
+    if (!botToken?.trim()) throw new BadRequestException('Bot token is required');
     try {
-      await firstValueFrom(
-        this.httpService.post(url, payload, {
-          headers: { 'Content-Type': 'application/json', 'User-Agent': 'Webyne-IronWatch/1.0' },
-        }),
-      );
-      this.logger.log(`Webhook notification sent to ${url}`);
-      return true;
+      const base = `https://api.telegram.org/bot${botToken.trim()}`;
+      const me = await axios.get(`${base}/getMe`, { timeout: 10000 });
+      const updates = await axios.get(`${base}/getUpdates`, { params: { limit: 100 }, timeout: 10000 });
+      const chats = new Map<string, TelegramChat>();
+      for (const u of (updates.data?.result ?? []) as Array<Record<string, { chat?: Record<string, unknown> } | undefined>>) {
+        const chat = (u.message ?? u.channel_post ?? u.my_chat_member ?? u.edited_message)?.chat;
+        if (!chat?.id) continue;
+        const name = (chat.title as string) ?? [chat.first_name, chat.last_name].filter(Boolean).join(' ') ?? String(chat.username ?? chat.id);
+        chats.set(String(chat.id), { id: String(chat.id), title: name || String(chat.id), type: String(chat.type ?? 'private') });
+      }
+      return { bot: `@${me.data?.result?.username ?? 'bot'}`, chats: [...chats.values()] };
     } catch (err) {
-      this.logger.error(`Failed to send webhook to ${url}: ${err instanceof Error ? err.message : String(err)}`);
-      throw err;
+      const e = providerError(err, 'Telegram');
+      if (/unauthorized|not found/i.test(e.message)) throw new BadRequestException('Telegram: the bot token is wrong. Copy it again from @BotFather.');
+      if (/webhook/i.test(e.message)) throw new BadRequestException('Telegram: this bot has a webhook set, so chats cannot be listed. Enter the chat id by hand.');
+      throw new BadRequestException(e.message);
     }
   }
 
-  async sendAlert(
-    channel: { type: string; config: Record<string, unknown> },
-    alert: AlertNotification,
-  ): Promise<void> {
-    const severityEmoji = {
-      INFO: 'ℹ️',
-      WARNING: '⚠️',
-      CRITICAL: '🚨',
-    }[alert.severity] || '📢';
+  // ── WhatsApp ────────────────────────────────────────────────────────────────
 
-    const message = [
-      `${severityEmoji} [${alert.severity}] ${alert.title}`,
-      `Asset: ${alert.assetHostname ?? alert.assetId ?? 'N/A'}`,
+  /**
+   * Meta: with `templateName` a pre-approved template is sent, its single body variable {{1}}
+   * filled with the alert (works any time). Without a template a plain text message is sent,
+   * which WhatsApp only delivers within 24 h of the recipient last messaging your number.
+   */
+  async sendWhatsApp(cfg: WhatsAppConfig, text: string): Promise<boolean> {
+    // Numbers may contain spaces (+91 98765 43210), so split only on commas, semicolons and new lines
+    const to = String(cfg.to ?? '')
+      .split(/[,;\n]+/)
+      .map((n) => n.replace(/[^\d]/g, ''))
+      .filter(Boolean);
+    if (!to.length) throw new BadRequestException('WhatsApp channel has no recipient number');
+    const provider = cfg.provider ?? (cfg.accountSid ? 'twilio' : 'meta');
+
+    for (const number of to) {
+      if (provider === 'twilio') {
+        if (!cfg.accountSid || !cfg.authToken || !cfg.from) throw new BadRequestException('WhatsApp (Twilio) needs Account SID, Auth Token and the From number');
+        const from = cfg.from.startsWith('whatsapp:') ? cfg.from : `whatsapp:+${cfg.from.replace(/[^\d]/g, '')}`;
+        try {
+          await axios.post(
+            `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.accountSid)}/Messages.json`,
+            new URLSearchParams({ From: from, To: `whatsapp:+${number}`, Body: text.slice(0, 1500) }).toString(),
+            { auth: { username: cfg.accountSid, password: cfg.authToken }, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 15000 },
+          );
+        } catch (err) {
+          throw providerError(err, 'WhatsApp (Twilio)');
+        }
+        continue;
+      }
+
+      if (!cfg.phoneNumberId || !cfg.accessToken) throw new BadRequestException('WhatsApp (Meta) needs the Phone number ID and an access token');
+      // Template variables may not contain new lines, tabs or more than 4 spaces in a row
+      const oneLine = text.replace(/\s*\n+\s*/g, ' | ').replace(/\s{2,}/g, ' ').slice(0, 1000);
+      const body = cfg.templateName
+        ? {
+            messaging_product: 'whatsapp',
+            to: number,
+            type: 'template',
+            template: {
+              name: cfg.templateName,
+              language: { code: cfg.templateLanguage || 'en' },
+              components: [{ type: 'body', parameters: [{ type: 'text', text: oneLine }] }],
+            },
+          }
+        : { messaging_product: 'whatsapp', to: number, type: 'text', text: { body: text.slice(0, 4000), preview_url: false } };
+      try {
+        await axios.post(`https://graph.facebook.com/v23.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`, body, {
+          headers: { Authorization: `Bearer ${cfg.accessToken}` },
+          timeout: 15000,
+        });
+      } catch (err) {
+        throw providerError(err, 'WhatsApp (Meta)');
+      }
+    }
+    this.logger.log(`WhatsApp notification sent to ${to.length} number(s) via ${provider}`);
+    return true;
+  }
+
+  // ── Channel secrets (bot tokens, access tokens) are stored encrypted ────────
+
+  private get encKey() {
+    return this.configService.get<string>('app.encryptionKey') ?? '';
+  }
+
+  /** Encrypts the secret fields of a channel config before it is saved. */
+  sealConfig(config: Record<string, unknown>): Record<string, unknown> {
+    const out = { ...config };
+    for (const k of SECRET_CONFIG_KEYS) {
+      const v = out[k];
+      if (typeof v === 'string' && v && !v.startsWith(SEALED)) out[k] = SEALED + EncryptionUtil.encrypt(v, this.encKey);
+    }
+    return out;
+  }
+
+  private openConfig(config: Record<string, unknown>): Record<string, unknown> {
+    const out = { ...config };
+    for (const k of SECRET_CONFIG_KEYS) {
+      const v = out[k];
+      if (typeof v === 'string' && v.startsWith(SEALED)) out[k] = EncryptionUtil.decrypt(v.slice(SEALED.length), this.encKey);
+    }
+    return out;
+  }
+
+  // ── Dispatch ────────────────────────────────────────────────────────────────
+
+  /** Sends one alert through a channel; throws with a readable reason when it cannot be delivered. */
+  async sendAlert(channel: { type: string; config: Record<string, unknown> }, alert: AlertNotification): Promise<void> {
+    channel = { ...channel, config: this.openConfig(channel.config ?? {}) };
+    const icon = SEVERITY_ICON[alert.severity] ?? '📢';
+    const lines = [
+      `Server: ${alert.assetHostname ?? alert.assetId ?? 'N/A'}`,
       `Rule: ${alert.ruleName ?? alert.ruleId ?? 'N/A'}`,
       `Message: ${alert.message}`,
-      `Time: ${alert.timestamp.toISOString()}`,
-    ].join('\n');
+      `Time: ${alert.timestamp.toLocaleString('en-IN', { timeZone: process.env.TZ || 'Asia/Kolkata' })}`,
+    ];
+    const plain = [`${icon} [${alert.severity}] ${alert.title}`, ...lines].join('\n');
+    const c = channel.config;
 
     switch (channel.type) {
       case 'EMAIL':
-        await this.sendEmail(
-          (channel.config.to ?? channel.config.email) as string,
-          `Webyne IronWatch Alert: ${alert.title}`,
-          message,
-        );
+        await this.sendEmail((c.to ?? c.email) as string, `[${alert.severity}] ${alert.title} · Webyne IronWatch`, plain);
         break;
 
       case 'SLACK':
-        await this.sendSlack(channel.config.webhookUrl as string, {
-          blocks: [
-            {
-              type: 'section',
-              text: {
-                type: 'mrkdwn',
-                text: `*${severityEmoji} Webyne IronWatch Alert: ${alert.title}*\n${message}`,
-              },
-            },
-          ],
+        await this.sendSlack(c.webhookUrl as string, {
+          text: `${icon} ${alert.title}`,
+          blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `*${icon} Webyne IronWatch: ${alert.title}*\n${lines.join('\n')}` } }],
         });
         break;
 
       case 'WEBHOOK':
-        await this.sendWebhook(channel.config.url as string, {
+        await this.sendWebhook(c.url as string, {
           event: 'alert',
           severity: alert.severity,
           title: alert.title,
@@ -163,8 +335,20 @@ export class NotificationsService {
         });
         break;
 
+      case 'TELEGRAM':
+        await this.sendTelegram(
+          c.botToken as string,
+          c.chatId as string,
+          [`${icon} <b>[${alert.severity}] ${escapeHtml(alert.title)}</b>`, ...lines.map(escapeHtml)].join('\n'),
+        );
+        break;
+
+      case 'WHATSAPP':
+        await this.sendWhatsApp(c as WhatsAppConfig, [`${icon} *[${alert.severity}] ${alert.title}*`, ...lines].join('\n'));
+        break;
+
       default:
-        this.logger.warn(`Unknown channel type: ${channel.type}`);
+        throw new BadRequestException(`Sending through ${channel.type} is not supported`);
     }
   }
 }

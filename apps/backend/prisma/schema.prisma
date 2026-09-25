@@ -935,6 +935,8 @@ enum ChannelType {
   PAGERDUTY
   TEAMS
   OPSGENIE
+  TELEGRAM
+  WHATSAPP
 }
 
 enum FirmwareStatus {

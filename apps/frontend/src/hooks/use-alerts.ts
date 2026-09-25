@@ -5,6 +5,7 @@ import { apiGet, apiPost, apiPatch, apiDelete } from '@/lib/api';
 
 export type AlertSeverity = 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
 export type AlertStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+export type ChannelType = 'EMAIL' | 'SLACK' | 'WEBHOOK' | 'TELEGRAM' | 'WHATSAPP' | 'PAGERDUTY' | 'TEAMS' | 'OPSGENIE';
 
 export interface Alert {
   id: string;
@@ -60,7 +61,7 @@ export interface CreateAlertRuleInput {
 export interface AlertChannel {
   id: string;
   name: string;
-  type: 'EMAIL' | 'SLACK' | 'WEBHOOK' | 'PAGERDUTY';
+  type: ChannelType;
   enabled: boolean;
   config: Record<string, string>;
   createdAt: string;
@@ -175,5 +176,34 @@ export function useDeleteAlertChannel() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['alert-channels'] });
     },
+  });
+}
+
+/** Sends a test message through a saved channel; resolves with the server's verdict. */
+export function useTestAlertChannel() {
+  return useMutation({
+    mutationFn: (id: string) => apiPost<{ success: boolean; message: string }>(`/alerting/channels/${id}/test`),
+  });
+}
+
+/** Whether the server has email (SMTP) set up, and the address it sends from. */
+export function useChannelSetup() {
+  return useQuery({
+    queryKey: ['alert-channel-setup'],
+    queryFn: () => apiGet<{ emailConfigured: boolean; emailFrom: string | null }>('/alerting/channels/setup'),
+    staleTime: 60_000,
+  });
+}
+
+export interface TelegramChat {
+  id: string;
+  title: string;
+  type: string;
+}
+
+/** Chats that recently messaged the bot, so the chat id does not have to be looked up by hand. */
+export function useFindTelegramChats() {
+  return useMutation({
+    mutationFn: (botToken: string) => apiPost<{ bot: string; chats: TelegramChat[] }>('/alerting/telegram/chats', { botToken }),
   });
 }

@@ -9,7 +9,19 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationsService, SECRET_CONFIG_KEYS } from '../notifications/notifications.service';
+
+/** Channel types that can actually deliver (PagerDuty, Teams and Opsgenie are not built yet). */
+const SUPPORTED_CHANNELS: ChannelType[] = ['EMAIL', 'SLACK', 'WEBHOOK', 'TELEGRAM', 'WHATSAPP'];
+
+/** Required config per type; each entry lists accepted names for one field. */
+const REQUIRED_CONFIG: Partial<Record<ChannelType, string[][]>> = {
+  EMAIL: [['to', 'email']],
+  SLACK: [['webhookUrl']],
+  WEBHOOK: [['url']],
+  TELEGRAM: [['botToken'], ['chatId']],
+  WHATSAPP: [['to']],
+};
 
 export type RuleOperator = 'gt' | 'lt' | 'gte' | 'lte' | 'eq' | 'ne';
 
@@ -275,25 +287,43 @@ export class AlertingService {
     isActive: boolean;
     createdAt: Date;
   }) {
+    // Secrets never go back to the browser; it only learns that one is set
+    const config = { ...((c.config ?? {}) as Record<string, unknown>) };
+    for (const k of SECRET_CONFIG_KEYS) if (config[k]) config[k] = '••••••';
     return {
       id: c.id,
       name: c.name,
       type: c.type,
-      config: (c.config ?? {}) as Record<string, unknown>,
+      config,
       enabled: c.isActive,
       createdAt: c.createdAt.toISOString(),
     };
   }
 
   async createChannel(orgId: string, dto: CreateChannelDto, userId: string) {
-    if (!(Object.values(ChannelType) as string[]).includes(dto.type)) {
-      throw new BadRequestException(`Unknown channel type: ${dto.type}`);
+    if (!SUPPORTED_CHANNELS.includes(dto.type)) {
+      throw new BadRequestException(`Unsupported channel type: ${dto.type}. Use ${SUPPORTED_CHANNELS.join(', ')}.`);
     }
+    if (!dto.name?.trim()) throw new BadRequestException('Channel name is required');
+    const config = Object.fromEntries(
+      Object.entries(dto.config ?? {})
+        .filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]),
+    ) as Record<string, unknown>;
+    const missing = (REQUIRED_CONFIG[dto.type] ?? [])
+      .filter((keys) => !keys.some((k) => config[k]))
+      .map((keys) => keys[0]);
+    if (dto.type === 'WHATSAPP') {
+      const twilio = config.provider === 'twilio';
+      for (const k of twilio ? ['accountSid', 'authToken', 'from'] : ['phoneNumberId', 'accessToken']) if (!config[k]) missing.push(k);
+    }
+    if (missing.length) throw new BadRequestException(`Missing for ${dto.type}: ${missing.join(', ')}`);
+
     const channel = await this.prisma.alertChannel.create({
       data: {
-        name: dto.name,
+        name: dto.name.trim(),
         type: dto.type,
-        config: (dto.config ?? {}) as Prisma.InputJsonValue,
+        config: this.notificationsService.sealConfig(config) as Prisma.InputJsonValue,
         organizationId: orgId,
         createdById: userId,
         isActive: dto.enabled ?? true,
@@ -317,35 +347,35 @@ export class AlertingService {
     return { message: 'Channel deleted' };
   }
 
+  channelSetup() {
+    return { emailConfigured: this.notificationsService.emailConfigured, emailFrom: this.notificationsService.emailFrom };
+  }
+
+  findTelegramChats(botToken: string) {
+    return this.notificationsService.findTelegramChats(botToken);
+  }
+
   async testChannel(id: string, orgId: string) {
     const channel = await this.prisma.alertChannel.findFirst({
       where: { id, organizationId: orgId },
     });
     if (!channel) throw new NotFoundException('Channel not found');
 
-    const config = (channel.config ?? {}) as Record<string, unknown>;
     try {
-      if (channel.type === 'EMAIL') {
-        await this.notificationsService.sendEmail(
-          (config.to ?? config.email) as string,
-          'Webyne IronWatch Test Notification',
-          'This is a test notification from Webyne IronWatch.',
-        );
-      } else if (channel.type === 'SLACK') {
-        await this.notificationsService.sendSlack(
-          config.webhookUrl as string,
-          { text: 'Webyne IronWatch test notification' },
-        );
-      } else if (channel.type === 'WEBHOOK') {
-        await this.notificationsService.sendWebhook(
-          config.url as string,
-          { event: 'test', message: 'Webyne IronWatch test notification', timestamp: new Date() },
-        );
-      } else {
-        return { success: false, message: `Test not supported for ${channel.type} yet` };
-      }
+      // Same path as a real alert, so a passing test means real alerts arrive too
+      await this.notificationsService.sendAlert(
+        { type: channel.type, config: (channel.config ?? {}) as Record<string, unknown> },
+        {
+          title: 'Test alert',
+          message: `If you can read this, "${channel.name}" is ready to receive Webyne IronWatch alerts.`,
+          severity: 'INFO',
+          assetHostname: 'test-server',
+          ruleName: 'Channel test',
+          timestamp: new Date(),
+        },
+      );
       await this.prisma.alertChannel.update({ where: { id }, data: { testSentAt: new Date() } });
-      return { success: true, message: `Test notification sent via ${channel.type}` };
+      return { success: true, message: `Test sent through ${channel.name}` };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(`Channel test failed for ${id}: ${msg}`);

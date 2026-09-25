@@ -15,10 +15,13 @@ import {
   useCreateAlertRule,
   useDeleteAlertRule,
   useDeleteAlertChannel,
-  useCreateAlertChannel,
+  useTestAlertChannel,
+  type AlertChannel,
+  type ChannelType,
   type AlertFilters,
   type AlertSeverity,
 } from '@/hooks/use-alerts';
+import { ChannelDialog } from '@/components/alerts/channel-dialog';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageLoader } from '@/components/ui/loading-spinner';
@@ -35,6 +38,9 @@ import {
   Slack,
   Loader2,
   Settings,
+  Send,
+  MessageCircle,
+  Zap,
 } from 'lucide-react';
 
 const SEVERITIES: AlertSeverity[] = ['INFO', 'WARNING', 'ERROR', 'CRITICAL'];
@@ -84,13 +90,17 @@ function describeRule(rule: { condition?: string; metric: string; operator: stri
   return `${metric} ${OPERATOR_SYMBOL[rule.operator] ?? rule.operator} ${rule.threshold}`;
 }
 
-const channelSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  type: z.enum(['EMAIL', 'SLACK', 'WEBHOOK', 'PAGERDUTY']),
-  target: z.string().min(1, 'Target is required'),
-  enabled: z.boolean().default(true),
-});
-type ChannelFormData = z.infer<typeof channelSchema>;
+const CHANNEL_ICON: Partial<Record<ChannelType, typeof Mail>> = { EMAIL: Mail, SLACK: Slack, TELEGRAM: Send, WHATSAPP: MessageCircle };
+
+/** Who a channel reaches, from its non-secret settings. */
+function channelTarget(c: AlertChannel): string {
+  const cfg = c.config ?? {};
+  if (c.type === 'EMAIL') return cfg.to ?? cfg.email ?? '';
+  if (c.type === 'TELEGRAM') return cfg.chatId ? `Chat ${cfg.chatId}` : '';
+  if (c.type === 'WHATSAPP') return [cfg.to, cfg.provider === 'twilio' ? 'via Twilio' : 'via Meta'].filter(Boolean).join(' · ');
+  if (c.type === 'WEBHOOK') return cfg.url ?? '';
+  return '';
+}
 
 export default function AlertsPage() {
   const [activeTab, setActiveTab] = useState('open');
@@ -114,7 +124,7 @@ export default function AlertsPage() {
   const createRule = useCreateAlertRule();
   const deleteRule = useDeleteAlertRule();
   const deleteChannel = useDeleteAlertChannel();
-  const createChannel = useCreateAlertChannel();
+  const testChannel = useTestAlertChannel();
 
   const alerts = alertsData?.items ?? [];
   const rules = rulesData?.items ?? [];
@@ -127,25 +137,14 @@ export default function AlertsPage() {
   const ruleKind = ruleForm.watch('kind');
   const selectedChannels = ruleForm.watch('channels') ?? [];
 
-  const channelForm = useForm<ChannelFormData>({
-    resolver: zodResolver(channelSchema),
-    defaultValues: { type: 'EMAIL', enabled: true },
-  });
-
-  const handleCreateChannel = async (data: ChannelFormData) => {
-    const configKey = data.type === 'EMAIL' ? 'to' : data.type === 'SLACK' ? 'webhookUrl' : data.type === 'PAGERDUTY' ? 'integrationKey' : 'url';
-    try {
-      await createChannel.mutateAsync({ name: data.name, type: data.type, config: { [configKey]: data.target }, enabled: data.enabled });
-      toast.success('Channel created');
-      setChannelDialogOpen(false);
-      channelForm.reset();
-    } catch {
-      toast.error('Failed to create channel');
-    }
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const sendTest = (channel: AlertChannel) => {
+    setTestingId(channel.id);
+    testChannel.mutate(channel.id, {
+      onSuccess: (r) => (r.success ? toast.success(r.message) : toast.error(`Test failed: ${r.message}`, { duration: 10_000 })),
+      onSettled: () => setTestingId(null),
+    });
   };
-
-  const channelType = channelForm.watch('type');
-  const channelTargetLabel = channelType === 'EMAIL' ? 'Email address(es)' : channelType === 'SLACK' ? 'Slack webhook URL' : channelType === 'PAGERDUTY' ? 'Integration key' : 'Webhook URL';
 
   const handleCreateRule = async (data: RuleFormData) => {
     const common = {
@@ -475,23 +474,35 @@ export default function AlertsPage() {
           </div>
 
           {channels.length === 0 ? (
-            <EmptyState icon={Bell} title="No channels configured" description="Add email, Slack, or webhook channels to receive alerts." />
+            <EmptyState icon={Bell} title="No channels configured" description="Add Telegram, WhatsApp, email, Slack or a webhook to receive alerts." />
           ) : (
             <div className="space-y-3">
               {channels.map((channel) => {
-                const ChannelIcon = channel.type === 'EMAIL' ? Mail : channel.type === 'SLACK' ? Slack : Webhook;
+                const ChannelIcon = CHANNEL_ICON[channel.type] ?? Webhook;
+                const target = channelTarget(channel);
                 return (
-                  <div key={channel.id} className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted">
+                  <div key={channel.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
                         <ChannelIcon className="h-4 w-4 text-primary" />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <p className="font-medium text-foreground">{channel.name}</p>
-                        <p className="text-xs text-muted-foreground capitalize">{channel.type.toLowerCase()}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          <span className="capitalize">{channel.type.toLowerCase()}</span>
+                          {target && ` · ${target}`}
+                        </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => sendTest(channel)}
+                        disabled={testingId === channel.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-60"
+                      >
+                        {testingId === channel.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+                        Send test
+                      </button>
                       <span className={`text-xs font-medium ${channel.enabled ? 'text-green-500' : 'text-muted-foreground'}`}>
                         {channel.enabled ? 'Active' : 'Disabled'}
                       </span>
@@ -510,69 +521,7 @@ export default function AlertsPage() {
         </Tabs.Content>
       </Tabs.Root>
 
-      {/* Add Channel dialog */}
-      <Dialog.Root open={channelDialogOpen} onOpenChange={setChannelDialogOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-background/60 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-6 shadow-xl">
-            <div className="mb-5 flex items-center justify-between">
-              <Dialog.Title className="text-base font-semibold text-foreground">Add Notification Channel</Dialog.Title>
-              <Dialog.Close className="rounded-md p-1 text-muted-foreground hover:bg-accent">
-                <X className="h-4 w-4" />
-              </Dialog.Close>
-            </div>
-            <form onSubmit={channelForm.handleSubmit(handleCreateChannel)} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium text-foreground">Name</label>
-                <input
-                  {...channelForm.register('name')}
-                  placeholder="e.g. Ops Team Email"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-                {channelForm.formState.errors.name && (
-                  <p className="text-xs text-red-500">{channelForm.formState.errors.name.message}</p>
-                )}
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium text-foreground">Type</label>
-                <select
-                  {...channelForm.register('type')}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  <option value="EMAIL">Email</option>
-                  <option value="SLACK">Slack</option>
-                  <option value="WEBHOOK">Webhook</option>
-                  <option value="PAGERDUTY">PagerDuty</option>
-                </select>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium text-foreground">{channelTargetLabel}</label>
-                <input
-                  {...channelForm.register('target')}
-                  placeholder={channelType === 'EMAIL' ? 'ops@example.com' : channelType === 'SLACK' ? 'https://hooks.slack.com/…' : channelType === 'PAGERDUTY' ? 'abc123xyz' : 'https://…'}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-                {channelForm.formState.errors.target && (
-                  <p className="text-xs text-red-500">{channelForm.formState.errors.target.message}</p>
-                )}
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <Dialog.Close className="rounded-lg border border-border px-4 py-2 text-sm text-foreground hover:bg-accent">
-                  Cancel
-                </Dialog.Close>
-                <button
-                  type="submit"
-                  disabled={createChannel.isPending}
-                  className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
-                >
-                  {createChannel.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Create Channel
-                </button>
-              </div>
-            </form>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <ChannelDialog open={channelDialogOpen} onOpenChange={setChannelDialogOpen} />
     </div>
   );
 }

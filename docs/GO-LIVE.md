@@ -86,7 +86,12 @@ Assets → select all → **Delete**. (Alert rules "Fan Speed Critical" / "High 
 
 ## 4. Alerts & notifications
 
-1. Alerts → **Channels** → add Email / Slack / Webhook / PagerDuty. Email needs real `SMTP_*` values in `.env` (for Gmail: your address plus a Google App Password).
+1. Alerts → **Channels** → **Add Channel**, then **Send test** on it. Each type shows its own setup steps:
+   - **Telegram** (free, recommended for phones): create a bot with @BotFather, press Start in the bot (or add it to your team group), paste the token and click **Find my chat**.
+   - **WhatsApp**: either **Meta WhatsApp Cloud API** (your own business number plus an approved Utility template such as `server_alert` with body `IronWatch alert: {{1}}`; Meta charges per business-initiated conversation), or **Twilio** (its free sandbox is fine for trying it out: each phone first sends the `join …` code to the sandbox number).
+   - **Email**: set `SMTP_USER` (your Gmail address) and `SMTP_PASSWORD` (a Google **App Password**, not your normal password) in `.env` and restart the backend. The channel dialog says whether email is set up.
+   - **Slack** (incoming webhook URL) and **Webhook** (JSON POST to any URL).
+   Bot tokens, access tokens and webhook URLs are stored encrypted with `ENCRYPTION_KEY`, and the browser never sees them again after you save.
 2. Alerts → **Rules** → **New Rule** → choose *Alert when*:
    - **A server goes offline**: fires when a collection cycle cannot reach the BMC, resolves when it answers again.
    - **A sensor crosses a threshold**: CPU/inlet/exhaust temperature, fan RPM, power, voltage rails, usage.

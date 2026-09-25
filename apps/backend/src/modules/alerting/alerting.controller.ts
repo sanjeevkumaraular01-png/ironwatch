@@ -142,4 +142,17 @@ export class AlertingController {
   testChannel(@Param('id') id: string, @OrganizationId() orgId: string) {
     return this.alertingService.testChannel(id, orgId);
   }
+
+  @Get('channels/setup')
+  @ApiOperation({ summary: 'What the server has set up for channels (e.g. whether email/SMTP works)' })
+  channelSetup() {
+    return this.alertingService.channelSetup();
+  }
+
+  @Post('telegram/chats')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'List chats that messaged a Telegram bot, to pick the chat id' })
+  telegramChats(@Body() body: { botToken?: string }) {
+    return this.alertingService.findTelegramChats(body?.botToken ?? '');
+  }
 }
