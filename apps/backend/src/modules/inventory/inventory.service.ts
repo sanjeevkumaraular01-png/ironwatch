@@ -1,0 +1,191 @@
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { AssetsService } from '../assets/assets.service';
+import { CredentialsService } from '../assets/credentials.service';
+import { RedfishService } from '../redfish/redfish.service';
+import {
+  emptyInventory,
+  HwInventory,
+  normalizeController,
+  normalizeDrive,
+  normalizeFirmware,
+  normalizeMemory,
+  normalizeNic,
+  normalizePowerSupply,
+  normalizeProcessor,
+  normalizeSystem,
+  summarizeMemory,
+} from './inventory.normalizer';
+
+type R = Record<string, unknown>;
+type Get = (path: string) => Promise<R>;
+
+/** Refresh automatically during monitoring when the stored copy is older than this. */
+const STALE_MS = 6 * 3_600_000;
+
+const link = (v: unknown): string | null => {
+  const id = v && typeof v === 'object' ? (v as R)['@odata.id'] : null;
+  return typeof id === 'string' ? id : null;
+};
+
+async function mapLimit<T, U>(items: T[], limit: number, fn: (t: T) => Promise<U>): Promise<U[]> {
+  const out: U[] = [];
+  for (let k = 0; k < items.length; k += limit) {
+    out.push(...(await Promise.all(items.slice(k, k + limit).map(fn))));
+  }
+  return out;
+}
+
+/**
+ * Members of a Redfish collection with their properties. Uses $expand when the BMC supports it
+ * (iDRAC 9, iLO 5+), otherwise reads each member, six at a time.
+ */
+async function members(get: Get, collection: string): Promise<R[]> {
+  try {
+    const expanded = await get(`${collection}?$expand=.($levels=1)`);
+    const list = (expanded.Members as R[] | undefined) ?? [];
+    if (list.length === 0 || list.every((m) => Object.keys(m).length > 2)) return list;
+  } catch {
+    // $expand not supported: fall through to one request per member
+  }
+  const col = await get(collection);
+  const links = ((col.Members as R[] | undefined) ?? []).map(link).filter((l): l is string => !!l);
+  const read = await mapLimit(links, 6, (l) => get(l).catch(() => null));
+  return read.filter((r): r is R => !!r);
+}
+
+@Injectable()
+export class InventoryService {
+  private readonly logger = new Logger(InventoryService.name);
+  private readonly running = new Map<string, Promise<unknown>>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly assets: AssetsService,
+    private readonly credentials: CredentialsService,
+    private readonly redfish: RedfishService,
+  ) {}
+
+  async get(assetId: string, orgId: string) {
+    await this.assets.findOne(assetId, orgId); // org check
+    const row = await this.prisma.hardwareInventory.findUnique({ where: { assetId } });
+    return row ? { ...(row.data as unknown as HwInventory), collectedAt: row.collectedAt, errors: row.errors } : null;
+  }
+
+  /** Reads the whole inventory from the BMC now and stores it. One run per server at a time. */
+  refresh(assetId: string, orgId: string) {
+    const running = this.running.get(assetId);
+    if (running) return running as ReturnType<InventoryService['collect']>;
+    const p = this.collect(assetId, orgId).finally(() => this.running.delete(assetId));
+    this.running.set(assetId, p);
+    return p;
+  }
+
+  /** Called from monitoring: refresh in the background when missing or older than 6 hours. */
+  async refreshIfStale(assetId: string, orgId: string) {
+    const row = await this.prisma.hardwareInventory.findUnique({ where: { assetId }, select: { collectedAt: true } });
+    if (row && Date.now() - row.collectedAt.getTime() < STALE_MS) return;
+    void this.refresh(assetId, orgId).catch((e) => this.logger.debug(`Inventory for ${assetId} failed: ${e instanceof Error ? e.message : e}`));
+  }
+
+  private async collect(assetId: string, orgId: string) {
+    const asset = await this.assets.findOne(assetId, orgId);
+    const creds = await this.credentials.findByAsset(assetId);
+    if (!creds.some((c) => c.type === 'REDFISH')) {
+      throw new BadRequestException('Hardware inventory needs a Redfish credential on this server (Credentials tab).');
+    }
+
+    const get = await this.redfish.openReader(assetId, orgId);
+    const inv = emptyInventory();
+    const errors: Record<string, string> = {};
+    const section = async (name: string, fn: () => Promise<void>) => {
+      try {
+        await fn();
+      } catch (err) {
+        errors[name] = err instanceof Error ? err.message : String(err);
+      }
+    };
+
+    // System (Dell: /Systems/System.Embedded.1, HPE: /Systems/1, OpenBMC: /Systems/system)
+    let systemPath = '/Systems/1';
+    let system: R = {};
+    await section('system', async () => {
+      const systems = await get('/Systems');
+      systemPath = link(((systems.Members as R[]) ?? [])[0]) ?? systemPath;
+      system = await get(systemPath);
+      inv.system = normalizeSystem(system);
+    });
+
+    await section('processors', async () => {
+      const col = link(system.Processors) ?? `${systemPath}/Processors`;
+      inv.processors = (await members(get, col))
+        .filter((p) => !p.ProcessorType || p.ProcessorType === 'CPU')
+        .map(normalizeProcessor);
+    });
+
+    await section('memory', async () => {
+      const col = link(system.Memory) ?? `${systemPath}/Memory`;
+      inv.memory = (await members(get, col)).map(normalizeMemory).sort((a, b) => a.slot.localeCompare(b.slot, undefined, { numeric: true }));
+      inv.memorySummary = summarizeMemory(inv.memory);
+    });
+
+    await section('storage', async () => {
+      const col = link(system.Storage) ?? `${systemPath}/Storage`;
+      for (const s of await members(get, col)) {
+        const inline = Array.isArray(s.StorageControllers) ? (s.StorageControllers as R[]) : [];
+        inline.forEach((c, k) => inv.controllers.push(normalizeController(c, `${String(s.Id ?? 'storage')}-${k}`)));
+        const driveLinks = (Array.isArray(s.Drives) ? (s.Drives as R[]) : []).map(link).filter((l): l is string => !!l);
+        const drives = await mapLimit(driveLinks, 6, (l) => get(l).catch(() => null));
+        drives.filter((d): d is R => !!d).forEach((d) => inv.drives.push(normalizeDrive(d)));
+      }
+    });
+
+    await section('network', async () => {
+      const col = link(system.EthernetInterfaces) ?? `${systemPath}/EthernetInterfaces`;
+      inv.network = (await members(get, col)).map(normalizeNic);
+    });
+
+    await section('power', async () => {
+      const chassis = await get('/Chassis');
+      const chassisPath = link(((chassis.Members as R[]) ?? [])[0]) ?? '/Chassis/1';
+      try {
+        const power = await get(`${chassisPath}/Power`);
+        inv.powerSupplies = ((power.PowerSupplies as R[]) ?? []).map(normalizePowerSupply);
+      } catch {
+        // Newer BMCs: PowerSubsystem/PowerSupplies collection
+        inv.powerSupplies = (await members(get, `${chassisPath}/PowerSubsystem/PowerSupplies`)).map(normalizePowerSupply);
+      }
+    });
+
+    await section('firmware', async () => {
+      inv.firmware = (await members(get, '/UpdateService/FirmwareInventory'))
+        .map(normalizeFirmware)
+        .filter((f): f is NonNullable<typeof f> => !!f)
+        .sort((a, b) => a.name.localeCompare(b.name));
+    });
+
+    if (!inv.system && Object.keys(errors).length >= 6) {
+      throw new BadRequestException(`Could not read the BMC: ${errors.system ?? Object.values(errors)[0]}`);
+    }
+
+    const row = await this.prisma.hardwareInventory.upsert({
+      where: { assetId },
+      create: { assetId, data: inv as unknown as Prisma.InputJsonValue, errors },
+      update: { data: inv as unknown as Prisma.InputJsonValue, errors, collectedAt: new Date() },
+    });
+
+    // Fill in identity fields the user left empty; never overwrite what they typed
+    const s = inv.system;
+    if (s) {
+      const patch: Prisma.AssetUpdateInput = {};
+      if (!asset.serialNumber && s.serialNumber) patch.serialNumber = s.serialNumber;
+      if (!asset.vendor && s.manufacturer) patch.vendor = s.manufacturer;
+      if (!asset.model && s.model) patch.model = s.model;
+      if (s.biosVersion) patch.biosVersion = s.biosVersion;
+      if (Object.keys(patch).length) await this.prisma.asset.update({ where: { id: assetId }, data: patch });
+    }
+
+    return { ...inv, collectedAt: row.collectedAt, errors };
+  }
+}

@@ -37,6 +37,7 @@ import { MetricsModule } from './modules/metrics/metrics.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { EventsModule } from './modules/events/events.module';
 import { SecurityModule } from './modules/security/security.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
 
 @Module({
   imports: [
@@ -101,6 +102,7 @@ import { SecurityModule } from './modules/security/security.module';
     PrismaModule,
     EventsModule,
     SecurityModule,
+    InventoryModule,
 
     // Feature modules
     AuthModule,

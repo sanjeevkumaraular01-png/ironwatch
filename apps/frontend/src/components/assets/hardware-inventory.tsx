@@ -1,0 +1,365 @@
+'use client';
+
+import { useState } from 'react';
+import { formatDistanceToNow } from 'date-fns';
+import { toast } from 'sonner';
+import {
+  Cpu,
+  MemoryStick,
+  HardDrive,
+  Network,
+  PlugZap,
+  CircuitBoard,
+  RefreshCw,
+  AlertTriangle,
+  Server,
+  KeyRound,
+} from 'lucide-react';
+import { useInventory, useRefreshInventory, type HwInventory } from '@/hooks/use-inventory';
+
+type Section = 'summary' | 'memory' | 'processors' | 'storage' | 'network' | 'power' | 'firmware';
+
+const SECTIONS: { key: Section; label: string; icon: typeof Cpu }[] = [
+  { key: 'summary', label: 'Summary', icon: Server },
+  { key: 'memory', label: 'Memory', icon: MemoryStick },
+  { key: 'processors', label: 'Processors', icon: Cpu },
+  { key: 'storage', label: 'Storage', icon: HardDrive },
+  { key: 'network', label: 'Network', icon: Network },
+  { key: 'power', label: 'Power supplies', icon: PlugZap },
+  { key: 'firmware', label: 'Firmware', icon: CircuitBoard },
+];
+
+function HealthBadge({ health, state }: { health: string | null; state?: string | null }) {
+  if (state === 'Absent') return <span className="text-xs text-muted-foreground">Empty</span>;
+  const h = (health ?? '').toLowerCase();
+  const cls =
+    h === 'ok'
+      ? 'bg-green-500/10 text-green-600 dark:text-green-400'
+      : h === 'warning'
+        ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+        : h === 'critical'
+          ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+          : 'bg-muted text-muted-foreground';
+  return <span className={`inline-flex rounded px-1.5 py-0.5 text-[11px] font-medium ${cls}`}>{health ?? 'Unknown'}</span>;
+}
+
+const dash = (v: unknown) => (v === null || v === undefined || v === '' ? '—' : String(v));
+const tb = (gb: number) => (gb >= 1000 ? `${(gb / 1000).toFixed(gb >= 10_000 ? 0 : 1)} TB` : `${gb} GB`);
+const speed = (mbps: number | null) => (!mbps ? '—' : mbps >= 1000 ? `${mbps / 1000} Gb/s` : `${mbps} Mb/s`);
+
+function Table({ head, children }: { head: string[]; children: React.ReactNode }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-border">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
+            {head.map((h) => (
+              <th key={h} className="whitespace-nowrap px-3 py-2 font-medium">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+const td = 'px-3 py-2 align-top';
+const mono = 'font-mono text-xs';
+
+/** Components that are not healthy, across all sections, for the Summary warning list. */
+function problems(inv: HwInventory): string[] {
+  const bad = (h: string | null) => !!h && h.toLowerCase() !== 'ok';
+  return [
+    ...inv.memory.filter((m) => m.populated && bad(m.health)).map((m) => `Memory ${m.slot}: ${m.health}`),
+    ...inv.processors.filter((p) => bad(p.health)).map((p) => `${p.socket ?? p.id}: ${p.health}`),
+    ...inv.drives.filter((d) => bad(d.health)).map((d) => `${d.name ?? d.id}: ${d.health}`),
+    ...inv.drives.filter((d) => d.lifeLeftPercent !== null && d.lifeLeftPercent < 10).map((d) => `${d.name ?? d.id}: ${d.lifeLeftPercent}% life left`),
+    ...inv.powerSupplies.filter((p) => bad(p.health)).map((p) => `${p.name ?? 'Power supply'}: ${p.health}`),
+    ...inv.controllers.filter((c) => bad(c.health)).map((c) => `${c.model ?? c.id}: ${c.health}`),
+  ];
+}
+
+export function HardwareInventory({ assetId }: { assetId: string }) {
+  const { data: inv, isLoading } = useInventory(assetId);
+  const refresh = useRefreshInventory(assetId);
+  const [section, setSection] = useState<Section>('summary');
+  const [showEmpty, setShowEmpty] = useState(true);
+
+  const doRefresh = () =>
+    refresh.mutate(undefined, { onSuccess: () => toast.success('Hardware inventory read from the BMC') });
+
+  if (isLoading) return <div className="h-48 animate-pulse rounded-xl border border-border bg-card" />;
+
+  if (!inv) {
+    return (
+      <div className="rounded-xl border border-border bg-card p-8 text-center">
+        <MemoryStick className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+        <h3 className="font-semibold text-foreground">No hardware inventory yet</h3>
+        <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+          IronWatch reads CPUs, memory modules, drives, network ports, power supplies and firmware from the BMC over Redfish.
+          It needs a Redfish credential on this server and refreshes by itself every 6 hours.
+        </p>
+        <button onClick={doRefresh} disabled={refresh.isPending}
+          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60">
+          <RefreshCw className={`h-4 w-4 ${refresh.isPending ? 'animate-spin' : ''}`} /> Read hardware now
+        </button>
+        <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+          <KeyRound className="h-3.5 w-3.5" /> No Redfish credential yet? Add one on the Credentials tab first.
+        </p>
+      </div>
+    );
+  }
+
+  const s = inv.system;
+  const populated = inv.memory.filter((m) => m.populated);
+  const installedGiB = populated.reduce((n, m) => n + (m.sizeGiB ?? 0), 0);
+  const totalDriveGB = inv.drives.reduce((n, d) => n + (d.capacityGB ?? 0), 0);
+  const issues = problems(inv);
+  const failed = Object.keys(inv.errors ?? {});
+  const counts: Record<Section, number | null> = {
+    summary: null,
+    memory: inv.memory.length,
+    processors: inv.processors.length,
+    storage: inv.drives.length,
+    network: inv.network.length,
+    power: inv.powerSupplies.length,
+    firmware: inv.firmware.length,
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted p-1" role="tablist" aria-label="Hardware sections">
+          {SECTIONS.map(({ key, label, icon: Icon }) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={section === key}
+              onClick={() => setSection(key)}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                section === key ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+              {counts[key] ? <span className="text-xs text-muted-foreground">{counts[key]}</span> : null}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span title={new Date(inv.collectedAt).toLocaleString()}>Read from BMC {formatDistanceToNow(new Date(inv.collectedAt), { addSuffix: true })}</span>
+          <button onClick={doRefresh} disabled={refresh.isPending}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-60">
+            <RefreshCw className={`h-3.5 w-3.5 ${refresh.isPending ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
+      </div>
+
+      {failed.length > 0 && (
+        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+          This BMC did not return: {failed.join(', ')}. The other sections are complete.
+        </p>
+      )}
+
+      {section === 'summary' && (
+        <div className="space-y-4">
+          {issues.length > 0 && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/5 p-4">
+              <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-red-600 dark:text-red-400">
+                <AlertTriangle className="h-4 w-4" /> {issues.length} component{issues.length === 1 ? '' : 's'} need attention
+              </p>
+              <ul className="space-y-0.5 text-sm text-foreground">
+                {issues.map((i) => <li key={i}>• {i}</li>)}
+              </ul>
+            </div>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <SummaryTile icon={Cpu} label="Processors" onClick={() => setSection('processors')}
+              value={inv.processors.length ? `${inv.processors.length} × ${inv.processors[0].model ?? s?.processorModel ?? 'CPU'}` : s?.processorModel ?? '—'}
+              sub={inv.processors.length ? `${inv.processors.reduce((n, p) => n + (p.cores ?? 0), 0)} cores · ${inv.processors.reduce((n, p) => n + (p.threads ?? 0), 0)} threads` : ''} />
+            <SummaryTile icon={MemoryStick} label="Memory" onClick={() => setSection('memory')}
+              value={`${installedGiB || s?.totalMemoryGiB || 0} GB`}
+              sub={`${populated.length} of ${inv.memory.length} slots · ${inv.memorySummary ?? ''}`} />
+            <SummaryTile icon={HardDrive} label="Storage" onClick={() => setSection('storage')}
+              value={inv.drives.length ? `${inv.drives.length} drive${inv.drives.length === 1 ? '' : 's'} · ${tb(totalDriveGB)}` : '—'}
+              sub={inv.controllers.map((c) => c.model).filter(Boolean).join(', ')} />
+            <SummaryTile icon={PlugZap} label="Power supplies" onClick={() => setSection('power')}
+              value={inv.powerSupplies.length ? `${inv.powerSupplies.length} × ${inv.powerSupplies[0].capacityW ?? '?'} W` : '—'}
+              sub={`${inv.powerSupplies.filter((p) => (p.health ?? '').toLowerCase() === 'ok').length} healthy`} />
+          </div>
+
+          <dl className="grid gap-x-8 rounded-xl border border-border bg-card p-4 text-sm sm:grid-cols-2">
+            {[
+              ['Manufacturer', s?.manufacturer],
+              ['Model', s?.model],
+              ['Serial number', s?.serialNumber],
+              ['Product ID / SKU', s?.sku],
+              ['BIOS / System ROM', s?.biosVersion],
+              ['Host name', s?.hostName],
+              ['UUID', s?.uuid],
+              ['Power', s?.powerState],
+            ].map(([k, v]) => (
+              <div key={k as string} className="flex justify-between gap-4 border-b border-border py-2 last:border-0">
+                <dt className="text-muted-foreground">{k}</dt>
+                <dd className="min-w-0 truncate text-right font-medium text-foreground" title={dash(v)}>{dash(v)}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
+      {section === 'memory' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-foreground">
+              <span className="font-semibold">{installedGiB} GB</span> installed in {populated.length} of {inv.memory.length} slots
+              {inv.memorySummary && <span className="text-muted-foreground"> · {inv.memorySummary}</span>}
+            </p>
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} className="accent-primary" />
+              Show empty slots
+            </label>
+          </div>
+          {/* Slot map: one block per slot, like the DIMM layout on the board */}
+          <div className="flex flex-wrap gap-1" aria-hidden>
+            {inv.memory.map((m) => {
+              const h = (m.health ?? '').toLowerCase();
+              const color = !m.populated ? 'border-dashed border-border bg-transparent' : h === 'ok' ? 'bg-green-500/80 border-green-600' : h === 'warning' ? 'bg-amber-500/80 border-amber-600' : h === 'critical' ? 'bg-red-500/80 border-red-600' : 'bg-muted-foreground/40 border-border';
+              return <span key={m.id} title={`${m.slot}: ${m.populated ? `${m.sizeGiB} GB ${m.type ?? ''} ${m.health ?? ''}` : 'empty'}`} className={`h-6 w-3 rounded-sm border ${color}`} />;
+            })}
+          </div>
+          <Table head={['Slot', 'Size', 'Type', 'Speed', 'Module', 'Manufacturer', 'Part number', 'Serial', 'Ranks', 'Health']}>
+            {inv.memory.filter((m) => showEmpty || m.populated).map((m) => (
+              <tr key={m.id} className={m.populated ? '' : 'text-muted-foreground'}>
+                <td className={`${td} whitespace-nowrap font-medium`}>{m.slot}</td>
+                {m.populated ? (
+                  <>
+                    <td className={`${td} whitespace-nowrap`}>{dash(m.sizeGiB)} GB</td>
+                    <td className={td}>{dash(m.type)}</td>
+                    <td className={`${td} whitespace-nowrap`}>{m.speedMTs ? `${m.speedMTs} MT/s` : '—'}</td>
+                    <td className={td}>{dash(m.moduleType)}</td>
+                    <td className={td}>{dash(m.manufacturer)}</td>
+                    <td className={`${td} ${mono}`}>{dash(m.partNumber)}</td>
+                    <td className={`${td} ${mono}`}>{dash(m.serialNumber)}</td>
+                    <td className={td}>{dash(m.rankCount)}</td>
+                    <td className={td}><HealthBadge health={m.health} state={m.state} /></td>
+                  </>
+                ) : (
+                  <td className={td} colSpan={9}>Empty slot</td>
+                )}
+              </tr>
+            ))}
+          </Table>
+        </div>
+      )}
+
+      {section === 'processors' && (
+        <Table head={['Socket', 'Model', 'Cores', 'Threads', 'Max speed', 'Health']}>
+          {inv.processors.map((p) => (
+            <tr key={p.id}>
+              <td className={`${td} font-medium`}>{dash(p.socket)}</td>
+              <td className={td}>{dash(p.model)}</td>
+              <td className={td}>{dash(p.cores)}</td>
+              <td className={td}>{dash(p.threads)}</td>
+              <td className={`${td} whitespace-nowrap`}>{p.maxSpeedMHz ? `${(p.maxSpeedMHz / 1000).toFixed(2)} GHz` : '—'}</td>
+              <td className={td}><HealthBadge health={p.health} state={p.state} /></td>
+            </tr>
+          ))}
+        </Table>
+      )}
+
+      {section === 'storage' && (
+        <div className="space-y-3">
+          {inv.controllers.length > 0 && (
+            <Table head={['Controller', 'Model', 'Firmware', 'Health']}>
+              {inv.controllers.map((c) => (
+                <tr key={c.id}>
+                  <td className={`${td} font-medium`}>{dash(c.name ?? c.id)}</td>
+                  <td className={td}>{dash(c.model)}</td>
+                  <td className={`${td} ${mono}`}>{dash(c.firmware)}</td>
+                  <td className={td}><HealthBadge health={c.health} state={c.state} /></td>
+                </tr>
+              ))}
+            </Table>
+          )}
+          <Table head={['Drive', 'Model', 'Capacity', 'Type', 'Interface', 'Life left', 'Serial', 'Firmware', 'Health']}>
+            {inv.drives.map((d) => (
+              <tr key={d.id}>
+                <td className={`${td} font-medium`}>{dash(d.name ?? d.id)}</td>
+                <td className={td}>{dash(d.model)}</td>
+                <td className={`${td} whitespace-nowrap`}>{d.capacityGB ? tb(d.capacityGB) : '—'}</td>
+                <td className={td}>{dash(d.mediaType)}</td>
+                <td className={td}>{dash(d.protocol)}</td>
+                <td className={td}>{d.lifeLeftPercent !== null ? `${d.lifeLeftPercent}%` : '—'}</td>
+                <td className={`${td} ${mono}`}>{dash(d.serialNumber)}</td>
+                <td className={`${td} ${mono}`}>{dash(d.firmware)}</td>
+                <td className={td}><HealthBadge health={d.health} state={d.state} /></td>
+              </tr>
+            ))}
+          </Table>
+        </div>
+      )}
+
+      {section === 'network' && (
+        <Table head={['Port', 'MAC address', 'Speed', 'Link', 'IPv4', 'Health']}>
+          {inv.network.map((n) => (
+            <tr key={n.id}>
+              <td className={`${td} font-medium`}>{dash(n.name ?? n.id)}</td>
+              <td className={`${td} ${mono}`}>{dash(n.mac)}</td>
+              <td className={`${td} whitespace-nowrap`}>{speed(n.speedMbps)}</td>
+              <td className={td}>
+                <span className={n.linkStatus === 'LinkUp' ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'}>
+                  {n.linkStatus === 'LinkUp' ? 'Up' : n.linkStatus === 'LinkDown' ? 'Down' : dash(n.linkStatus)}
+                </span>
+              </td>
+              <td className={`${td} ${mono}`}>{n.ipv4.join(', ') || '—'}</td>
+              <td className={td}><HealthBadge health={n.health} state={n.state} /></td>
+            </tr>
+          ))}
+        </Table>
+      )}
+
+      {section === 'power' && (
+        <Table head={['Power supply', 'Model', 'Capacity', 'Manufacturer', 'Serial', 'Firmware', 'Health']}>
+          {inv.powerSupplies.map((p, k) => (
+            <tr key={`${p.name}-${k}`}>
+              <td className={`${td} font-medium`}>{dash(p.name)}</td>
+              <td className={td}>{dash(p.model)}</td>
+              <td className={td}>{p.capacityW ? `${p.capacityW} W` : '—'}</td>
+              <td className={td}>{dash(p.manufacturer)}</td>
+              <td className={`${td} ${mono}`}>{dash(p.serialNumber)}</td>
+              <td className={`${td} ${mono}`}>{dash(p.firmware)}</td>
+              <td className={td}><HealthBadge health={p.health} state={p.state} /></td>
+            </tr>
+          ))}
+        </Table>
+      )}
+
+      {section === 'firmware' && (
+        <Table head={['Component', 'Version', 'Updateable']}>
+          {inv.firmware.map((f) => (
+            <tr key={f.name}>
+              <td className={`${td} font-medium`}>{f.name}</td>
+              <td className={`${td} ${mono}`}>{dash(f.version)}</td>
+              <td className={td}>{f.updateable === null ? '—' : f.updateable ? 'Yes' : 'No'}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </div>
+  );
+}
+
+function SummaryTile({ icon: Icon, label, value, sub, onClick }: { icon: typeof Cpu; label: string; value: string; sub: string; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="rounded-xl border border-border bg-card p-4 text-left transition-colors hover:bg-accent/40">
+      <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <Icon className="h-3.5 w-3.5" /> {label}
+      </p>
+      <p className="mt-1.5 truncate text-lg font-semibold text-foreground" title={value}>{value}</p>
+      {sub && <p className="mt-0.5 truncate text-xs text-muted-foreground" title={sub}>{sub}</p>}
+    </button>
+  );
+}

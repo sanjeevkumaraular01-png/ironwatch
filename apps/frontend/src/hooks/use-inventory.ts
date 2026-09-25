@@ -1,0 +1,82 @@
+'use client';
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiGet, apiPost } from '@/lib/api';
+
+interface Health {
+  health: string | null;
+  state: string | null;
+}
+
+export interface HwInventory {
+  collectedAt: string;
+  errors: Record<string, string>;
+  system:
+    | (Health & {
+        manufacturer: string | null;
+        model: string | null;
+        sku: string | null;
+        serialNumber: string | null;
+        uuid: string | null;
+        assetTag: string | null;
+        hostName: string | null;
+        biosVersion: string | null;
+        powerState: string | null;
+        processorCount: number | null;
+        processorModel: string | null;
+        totalMemoryGiB: number | null;
+      })
+    | null;
+  processors: (Health & { id: string; socket: string | null; manufacturer: string | null; model: string | null; cores: number | null; threads: number | null; maxSpeedMHz: number | null })[];
+  memory: (Health & {
+    id: string;
+    slot: string;
+    populated: boolean;
+    sizeGiB: number | null;
+    type: string | null;
+    moduleType: string | null;
+    speedMTs: number | null;
+    manufacturer: string | null;
+    partNumber: string | null;
+    serialNumber: string | null;
+    rankCount: number | null;
+    ecc: string | null;
+  })[];
+  memorySummary: string | null;
+  controllers: (Health & { id: string; name: string | null; model: string | null; firmware: string | null })[];
+  drives: (Health & {
+    id: string;
+    name: string | null;
+    model: string | null;
+    manufacturer: string | null;
+    capacityGB: number | null;
+    mediaType: string | null;
+    protocol: string | null;
+    serialNumber: string | null;
+    firmware: string | null;
+    lifeLeftPercent: number | null;
+  })[];
+  network: (Health & { id: string; name: string | null; mac: string | null; speedMbps: number | null; linkStatus: string | null; ipv4: string[] })[];
+  powerSupplies: (Health & { name: string | null; model: string | null; manufacturer: string | null; capacityW: number | null; serialNumber: string | null; firmware: string | null })[];
+  firmware: { name: string; version: string | null; updateable: boolean | null }[];
+}
+
+export function useInventory(assetId: string) {
+  return useQuery({
+    queryKey: ['inventory', assetId],
+    queryFn: () => apiGet<HwInventory | null>(`/assets/${assetId}/inventory`),
+    enabled: !!assetId,
+    staleTime: 60_000,
+  });
+}
+
+export function useRefreshInventory(assetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiPost<HwInventory>(`/assets/${assetId}/inventory/refresh`),
+    onSuccess: (data) => {
+      qc.setQueryData(['inventory', assetId], data);
+      qc.invalidateQueries({ queryKey: ['asset', assetId] });
+    },
+  });
+}

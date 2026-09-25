@@ -256,6 +256,7 @@ model Asset {
   alertEvents     AlertEvent[]
   mediaMounts     VirtualMediaMount[]
   securityEvents  SecurityEvent[]
+  hardwareInventory HardwareInventory?
   ipmiData        IpmiAsset?
   redfishData     RedfishAsset?
   vmwareHostData  VMwareHost?
@@ -1042,4 +1043,17 @@ model IpIntel {
   fetchedAt   DateTime @default(now())
 
   @@map("ip_intel")
+}
+
+// Last hardware inventory read from the BMC over Redfish (CPUs, DIMMs, drives, NICs, PSUs, firmware)
+model HardwareInventory {
+  id          String   @id @default(cuid())
+  assetId     String   @unique
+  asset       Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  data        Json
+  collectedAt DateTime @default(now())
+  // Sections that could not be read, e.g. { "storage": "404 Not Found" }
+  errors      Json     @default("{}")
+
+  @@map("hardware_inventory")
 }

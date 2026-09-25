@@ -68,6 +68,12 @@ export class RedfishService {
     return { client, baseUrl };
   }
 
+  /** A reusable GET helper bound to one BMC, for callers that read many resources in a row. */
+  async openReader(assetId: string, orgId: string): Promise<(path: string) => Promise<Record<string, unknown>>> {
+    const { client } = await this.buildClient(assetId, orgId);
+    return async (path: string) => (await client.get(path.replace(/^\/redfish\/v1/, ''))).data as Record<string, unknown>;
+  }
+
   private async redfishGet(assetId: string, orgId: string, path: string) {
     const { client } = await this.buildClient(assetId, orgId);
     try {

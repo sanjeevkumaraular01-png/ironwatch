@@ -6,6 +6,7 @@ import * as Tabs from '@radix-ui/react-tabs';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost, apiDelete } from '@/lib/api';
 import { useFeatures } from '@/hooks/use-features';
+import { HardwareInventory } from '@/components/assets/hardware-inventory';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetFirmware, useAssetMetrics, useAssetPowerAction } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
@@ -43,10 +44,12 @@ import {
   Trash2,
   Loader2,
   PlugZap,
+  MemoryStick,
 } from 'lucide-react';
 
 const TABS = [
   { value: 'overview', label: 'Overview', icon: Activity },
+  { value: 'hardware', label: 'Hardware', icon: MemoryStick },
   { value: 'ipmi', label: 'IPMI', icon: Cpu, feature: 'ipmi' as const },
   { value: 'monitoring', label: 'Monitoring', icon: Thermometer },
   { value: 'events', label: 'Events', icon: FileText },
@@ -187,6 +190,9 @@ export default function AssetDetailPage() {
 
         <Tabs.Content value="overview" className="mt-5">
           <OverviewTab asset={asset} />
+        </Tabs.Content>
+        <Tabs.Content value="hardware" className="mt-5">
+          <HardwareInventory assetId={id} />
         </Tabs.Content>
         <Tabs.Content value="ipmi" className="mt-5">
           <IpmiTab assetId={id} />

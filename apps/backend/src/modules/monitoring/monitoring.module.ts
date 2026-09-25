@@ -7,6 +7,7 @@ import { MonitoringScheduler } from './monitoring.scheduler';
 import { AssetsModule } from '../assets/assets.module';
 import { IpmiModule } from '../ipmi/ipmi.module';
 import { RedfishModule } from '../redfish/redfish.module';
+import { InventoryModule } from '../inventory/inventory.module';
 import { AlertingModule } from '../alerting/alerting.module';
 import { ProxmoxModule } from '../proxmox/proxmox.module';
 
@@ -16,6 +17,7 @@ import { ProxmoxModule } from '../proxmox/proxmox.module';
     AssetsModule,
     IpmiModule,
     RedfishModule,
+    InventoryModule,
     AlertingModule,
     ProxmoxModule,
   ],

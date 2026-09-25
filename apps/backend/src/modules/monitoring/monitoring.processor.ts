@@ -10,6 +10,7 @@ import { RedfishService } from '../redfish/redfish.service';
 import { AlertEngineService } from '../alerting/alert-engine.service';
 import { EventsGateway } from '../events/events.gateway';
 import { SecurityService } from '../security/security.service';
+import { InventoryService } from '../inventory/inventory.service';
 import type { RedfishLogEntry } from '../security/bmc-log-parser';
 
 interface CollectJobData {
@@ -61,6 +62,7 @@ export class MonitoringProcessor {
     private readonly alertEngine: AlertEngineService,
     private readonly events: EventsGateway,
     private readonly security: SecurityService,
+    private readonly inventory: InventoryService,
   ) {}
 
   @Process({ name: 'collect', concurrency: 8 })
@@ -180,6 +182,11 @@ export class MonitoringProcessor {
       await this.alertEngine.evaluateAsset(asset.id);
     } catch (err) {
       this.logger.warn(`Alert evaluation failed for ${asset.id}: ${err instanceof Error ? err.message : err}`);
+    }
+
+    // Hardware inventory (CPUs, DIMMs, drives, PSUs, firmware) changes rarely: refresh every 6 h
+    if (hasRedfish && protocolOk) {
+      void this.inventory.refreshIfStale(asset.id, asset.organizationId).catch(() => undefined);
     }
 
     // BMC login history (who tried to log in to iDRAC/iLO, from which IP) feeds attack detection
