@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
-import { RedfishService } from '../redfish/redfish.service';
+import { RedfishService, describeAxiosError } from '../redfish/redfish.service';
 import {
   emptyInventory,
   HwInventory,
@@ -103,7 +103,7 @@ export class InventoryService {
       try {
         await fn();
       } catch (err) {
-        errors[name] = err instanceof Error ? err.message : String(err);
+        errors[name] = describeAxiosError(err, String(err)).message;
       }
     };
 

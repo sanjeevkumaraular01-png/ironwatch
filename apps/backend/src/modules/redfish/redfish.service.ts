@@ -10,8 +10,20 @@ export type RedfishPowerAction = 'On' | 'ForceOff' | 'GracefulShutdown' | 'Force
 
 export function describeAxiosError(err: unknown, fallback: string): { status?: number; message: string } {
   if (axios.isAxiosError(err)) {
-    const data = err.response?.data as { error?: { message?: string } } | undefined;
-    return { status: err.response?.status, message: data?.error?.message || err.message || fallback };
+    const status = err.response?.status;
+    const data = err.response?.data as
+      | { error?: { message?: string; '@Message.ExtendedInfo'?: Array<{ Message?: string; MessageId?: string }> } }
+      | undefined;
+    // Redfish puts the useful text in @Message.ExtendedInfo; "See @Message.ExtendedInfo…" alone says nothing
+    const extended = data?.error?.['@Message.ExtendedInfo']?.map((i) => i.Message || i.MessageId).filter(Boolean).join('; ');
+    const raw = data?.error?.message && !/See @Message\.ExtendedInfo/i.test(data.error.message) ? data.error.message : extended;
+    if (status === 401) {
+      return { status, message: 'The BMC rejected the username or password (HTTP 401). Check the Redfish credential under Credentials.' };
+    }
+    if (status === 403) {
+      return { status, message: `The BMC account is not allowed to do this (HTTP 403)${raw ? `: ${raw}` : ''}. Give it the Operator or Administrator role.` };
+    }
+    return { status, message: raw || err.message || fallback };
   }
   return { message: err instanceof Error ? err.message : fallback };
 }
