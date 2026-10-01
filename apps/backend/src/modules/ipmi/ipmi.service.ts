@@ -74,7 +74,7 @@ export class IpmiService {
       );
     }
 
-    const host = asset.ipmiAddress || asset.ipAddress;
+    const host = (asset.ipmiAddress || asset.ipAddress)?.trim(); // tolerate stray spaces in saved addresses
     if (!host) throw new BadRequestException('Asset has no IPMI/BMC or IP address configured');
 
     // IPMI over LAN is UDP 623, which DC agents do not relay; callers fall back to Redfish

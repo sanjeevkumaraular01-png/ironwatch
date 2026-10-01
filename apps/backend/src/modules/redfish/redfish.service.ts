@@ -48,7 +48,7 @@ export class RedfishService {
 
     if (!cred) throw new NotFoundException('No Redfish credentials found for asset');
 
-    const host = asset.ipmiAddress || asset.ipAddress;
+    const host = (asset.ipmiAddress || asset.ipAddress)?.trim(); // tolerate stray spaces in saved addresses
     if (!host) throw new NotFoundException('Asset has no BMC or IP address configured');
 
     // Private BMCs only through their DC agent: never a direct route from this server

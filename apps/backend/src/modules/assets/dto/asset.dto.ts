@@ -11,6 +11,7 @@ import {
 import { Transform } from 'class-transformer';
 import { AssetStatus, AssetType } from '@prisma/client';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
+import { IsHostOrIp, trimString } from '../../../common/validators/is-host-or-ip';
 
 export class CreateAssetDto {
   @ApiPropertyOptional({ example: 'server-001.lab.local' })
@@ -20,12 +21,16 @@ export class CreateAssetDto {
 
   @ApiPropertyOptional({ example: '192.168.1.100' })
   @IsOptional()
+  @Transform(trimString)
   @IsString()
+  @IsHostOrIp()
   ipAddress?: string;
 
   @ApiPropertyOptional({ example: '192.168.1.200', description: 'IPMI/BMC IP address' })
   @IsOptional()
+  @Transform(trimString)
   @IsString()
+  @IsHostOrIp()
   ipmiAddress?: string;
 
   @ApiPropertyOptional()

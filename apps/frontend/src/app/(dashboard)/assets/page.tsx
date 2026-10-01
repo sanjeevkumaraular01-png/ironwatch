@@ -34,10 +34,19 @@ import {
 const ASSET_STATUSES: AssetStatus[] = ['ONLINE', 'OFFLINE', 'DEGRADED', 'CRITICAL', 'MAINTENANCE', 'UNKNOWN'];
 const ASSET_TYPES: AssetType[] = ['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'UNKNOWN'];
 
+const HOST_HINT = 'Enter only the IP address or host name, e.g. 10.12.14.4 (no https:// or port)';
+/** IPv4/IPv6 address or DNS name, the same rule the API applies. */
+function isHostOrIp(v: string): boolean {
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) return v.split('.').every((o) => Number(o) <= 255);
+  if (v.includes(':')) return /^[0-9a-fA-F:.]+$/.test(v);
+  if (/^[\d.]+$/.test(v)) return false;
+  return v.length <= 253 && v.split('.').every((l) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(l));
+}
+
 const addAssetSchema = z.object({
   hostname: z.string().min(1, 'Hostname is required'),
-  ipAddress: z.string().min(1, 'IP address is required'),
-  ipmiAddress: z.string().optional(),
+  ipAddress: z.string().trim().min(1, 'IP address is required').refine(isHostOrIp, HOST_HINT),
+  ipmiAddress: z.string().trim().optional().refine((v) => !v || isHostOrIp(v), HOST_HINT),
   agentId: z.string().optional(),
   type: z.enum(['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'UNKNOWN']),
   vendor: z.string().optional(),

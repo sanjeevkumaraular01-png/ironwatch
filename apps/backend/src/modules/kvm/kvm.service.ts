@@ -39,7 +39,7 @@ export class KvmService {
   async createSession(assetId: string, orgId: string, userId: string, options: { port?: number } = {}): Promise<KvmSession> {
     const asset = await this.assetsService.findOne(assetId, orgId);
 
-    const host = asset.ipmiAddress || asset.ipAddress;
+    const host = (asset.ipmiAddress || asset.ipAddress)?.trim(); // tolerate stray spaces in saved addresses
     if (!host) throw new NotFoundException('Asset has no BMC or IP address configured for KVM');
 
     const port = options.port && options.port > 0 && options.port < 65536 ? Math.floor(options.port) : 5900;
