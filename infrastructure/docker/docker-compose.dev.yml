@@ -57,6 +57,8 @@ services:
       PGADMIN_DEFAULT_EMAIL: admin@nexusbmc.local
       PGADMIN_DEFAULT_PASSWORD: admin
       PGADMIN_CONFIG_SERVER_MODE: 'False'
+      # pgAdmin 8.x+ rejects reserved domains such as .local in the login email
+      PGADMIN_CONFIG_ALLOW_SPECIAL_EMAIL_DOMAINS: "['local']"
     volumes:
       - dev_pgadmin_data:/var/lib/pgadmin
     ports:
