@@ -1,0 +1,62 @@
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { JwtStrategy } from './jwt.strategy';
+
+const payload = { sub: 'u1', email: 'a@b.c', username: 'a', isSuperAdmin: false, orgId: 'orgA', orgRole: 'MEMBER' as const };
+const req = (org?: string) => ({ headers: org ? { 'x-organization-id': org } : {} }) as never;
+
+describe('JwtStrategy.validate', () => {
+  const user = { findUnique: jest.fn() };
+  const organizationMember = { findFirst: jest.fn() };
+  const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, organizationMember } as never);
+
+  beforeEach(() => {
+    user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: false });
+    organizationMember.findFirst.mockReset();
+  });
+
+  it('uses the organization from the token when no header is sent', async () => {
+    const r = await strategy.validate(req(), payload);
+    expect(r).toMatchObject({ orgId: 'orgA', orgRole: 'MEMBER' });
+    expect(organizationMember.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('rejects an X-Organization-Id the user is not a member of', async () => {
+    organizationMember.findFirst.mockResolvedValue(null);
+    await expect(strategy.validate(req('orgB'), payload)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('switches to another organization with the role from that membership', async () => {
+    organizationMember.findFirst.mockResolvedValue({ role: 'VIEWER' });
+    const r = await strategy.validate(req('orgB'), { ...payload, orgRole: 'OWNER' as never });
+    expect(r).toMatchObject({ orgId: 'orgB', orgRole: 'VIEWER' });
+  });
+
+  it('lets super admins into any organization', async () => {
+    user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: true });
+    organizationMember.findFirst.mockResolvedValue(null);
+    const r = await strategy.validate(req('orgZ'), payload);
+    expect(r.orgId).toBe('orgZ');
+  });
+
+  it('rejects inactive users', async () => {
+    user.findUnique.mockResolvedValue({ id: 'u1', isActive: false });
+    await expect(strategy.validate(req(), payload)).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+});
+
+describe('JwtStrategy session check', () => {
+  const user = { findUnique: jest.fn().mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: false }) };
+  const session = { findUnique: jest.fn() };
+  const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, session, organizationMember: { findFirst: jest.fn() } } as never);
+  const withSession = { ...payload, sessionId: 's1' };
+
+  it('accepts a token whose session is active', async () => {
+    session.findUnique.mockResolvedValue({ isActive: true, expiresAt: new Date(Date.now() + 60_000) });
+    await expect(strategy.validate(req(), withSession)).resolves.toMatchObject({ sessionId: 's1' });
+  });
+
+  it('rejects a token whose session was logged out', async () => {
+    session.findUnique.mockResolvedValue({ isActive: false, expiresAt: new Date(Date.now() + 60_000) });
+    await expect(strategy.validate(req(), withSession)).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+});

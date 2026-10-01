@@ -346,7 +346,23 @@ export class AuthService {
     );
   }
 
-  async logout(userId: string, sessionId?: string, logoutAll = false): Promise<void> {
+  async logout(userId: string, sessionId?: string, logoutAll = false, rawRefreshToken?: string): Promise<void> {
+    // The refresh token of this browser must stop working, or it could mint new access tokens
+    if (rawRefreshToken && !logoutAll) {
+      const candidates = await this.prisma.refreshToken.findMany({
+        where: { userId, isRevoked: false },
+        select: { id: true, tokenHash: true },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      });
+      for (const c of candidates) {
+        if (await argon2.verify(c.tokenHash, rawRefreshToken).catch(() => false)) {
+          await this.prisma.refreshToken.update({ where: { id: c.id }, data: { isRevoked: true } });
+          break;
+        }
+      }
+    }
+
     if (logoutAll) {
       await this.tokenService.revokeAllUserTokens(userId);
       await this.prisma.session.updateMany({

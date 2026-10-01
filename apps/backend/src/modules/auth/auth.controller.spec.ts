@@ -200,24 +200,24 @@ describe('AuthController', () => {
   describe('logout()', () => {
     it('returns a success message', async () => {
       const res = fakeRes();
-      const result = await controller.logout(mockJwtPayload, {}, res as any);
+      const result = await controller.logout(mockJwtPayload, {}, { cookies: { refresh_token: 'rt-1' } } as any, res as any);
 
       expect(result).toEqual({ message: 'Logged out successfully' });
     });
 
     it('calls AuthService.logout with the user id and session id', async () => {
       const res = fakeRes();
-      await controller.logout(mockJwtPayload, {}, res as any);
+      await controller.logout(mockJwtPayload, {}, { cookies: { refresh_token: 'rt-1' } } as any, res as any);
 
-      expect(authServiceMock.logout).toHaveBeenCalledWith('user-1', 'session-1', undefined);
+      expect(authServiceMock.logout).toHaveBeenCalledWith('user-1', 'session-1', undefined, 'rt-1');
     });
 
     it('clears the access_token and refresh_token cookies', async () => {
       const res = fakeRes();
-      await controller.logout(mockJwtPayload, {}, res as any);
+      await controller.logout(mockJwtPayload, {}, { cookies: { refresh_token: 'rt-1' } } as any, res as any);
 
       expect(res.clearCookie).toHaveBeenCalledWith('access_token');
-      expect(res.clearCookie).toHaveBeenCalledWith('refresh_token');
+      expect(res.clearCookie).toHaveBeenCalledWith('refresh_token', { path: '/api/v1/auth' });
     });
   });
 

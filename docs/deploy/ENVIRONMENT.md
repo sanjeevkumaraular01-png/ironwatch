@@ -1,0 +1,68 @@
+# Environment variables (production)
+
+All production settings live in `infrastructure/docker/.env`, created from
+`infrastructure/docker/.env.docker` by `scripts/deploy/deploy.sh`. Keep it mode 600 and never
+commit it (it is git-ignored). After changing a value: `docker compose up -d` (recreates only the
+affected containers). `NEXT_PUBLIC_*` values are baked into the frontend at build time, so changing
+those needs `docker compose build frontend`.
+
+## Required
+
+| Variable | Example | Notes |
+|---|---|---|
+| `DOMAIN` | `ironwatch.example.com` | Main site. DNS A record → VPS. |
+| `API_DOMAIN` | `api.ironwatch.example.com` | Optional API subdomain; must have DNS too if set. |
+| `FRONTEND_URL` | `https://ironwatch.example.com` | CORS origin and links in emails. Comma-separate several. |
+| `BACKEND_PUBLIC_URL` | `https://ironwatch.example.com` | Where BMCs download ISOs/firmware. |
+| `DB_PASSWORD` | 48 hex chars | `openssl rand -hex 24` |
+| `REDIS_PASSWORD` | 48 hex chars | `openssl rand -hex 24` |
+| `JWT_SECRET` | 96 hex chars | `openssl rand -hex 48`. ≥ 32 chars or the backend refuses to start. |
+| `JWT_REFRESH_SECRET` | 96 hex chars | Different from `JWT_SECRET`. |
+| `ENCRYPTION_KEY` | 64 hex chars | `openssl rand -hex 32`. Encrypts stored BMC passwords and alert tokens. **Back it up; changing it makes saved credentials unreadable.** |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | | First admin, created only on an empty database. |
+| `LETSENCRYPT_EMAIL` | `ops@example.com` | Expiry notices from Let's Encrypt. |
+
+## HTTPS
+
+| Variable | Default | Notes |
+|---|---|---|
+| `COMPOSE_PROFILES` | `letsencrypt` | Starts the certbot service. Empty = keep the self-signed certificate. |
+| `HSTS_MAX_AGE` | `0` | Set `31536000` once Let's Encrypt works. |
+| `TLS_COMMON_NAME`, `TLS_SAN` | from `DOMAIN` | Names in the temporary self-signed certificate. |
+| `LETSENCRYPT_STAGING` | empty | `1` to test against the Let's Encrypt staging CA (no rate limits, untrusted cert). |
+| `HTTPS_REDIRECT_SUFFIX` | empty | Only for non-standard ports, e.g. `:8443`. |
+
+## Ports and network
+
+| Variable | Default | Notes |
+|---|---|---|
+| `HTTP_PORT` / `HTTPS_PORT` | `80` / `443` | Published by nginx on all interfaces. |
+| `BACKEND_PORT` / `BACKEND_BIND` | `4000` / `127.0.0.1` | Backend direct port, localhost only. `0.0.0.0` only if LAN BMCs must download media; firewall it then. |
+| `DB_PORT`, `REDIS_PORT` | `5432`, `6379` | Bound to `127.0.0.1` (for SSH tunnels / pg tools). |
+| `DOCKER_SUBNET` | `172.20.0.0/16` | Change if it overlaps a BMC or office network. |
+
+## Behaviour
+
+| Variable | Default | Notes |
+|---|---|---|
+| `MONITORING_INTERVAL_SECONDS` | `300` | How often every server's BMC is polled. |
+| `METRICS_RETENTION_DAYS` | `30` | Sensor history kept. |
+| `REDFISH_VERIFY_SSL` | `false` | Most BMCs use self-signed certificates. |
+| `SECURITY_AUTO_BLOCK` | `true` | Block attacking IPs automatically. |
+| `SECURITY_ALLOWLIST` | empty | Office/VPN IPs or CIDRs never blocked. **Add your own IP.** |
+| `SECURITY_IP_LOOKUP` | `true` | Owner/country lookup of attackers via rdap.org. |
+| `BACKUP_INTERVAL_HOURS` / `BACKUP_KEEP_DAYS` | `24` / `14` | Database dumps in `infrastructure/docker/backups`. |
+| `TZ` | `Asia/Kolkata` | Time zone for backup names and alert times. |
+| `LOG_LEVEL` | `info` | `debug` only while troubleshooting. |
+
+## Email alerts (optional)
+
+| Variable | Example | Notes |
+|---|---|---|
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `smtp.gmail.com` / `587` / `false` | |
+| `SMTP_USER` | `alerts@yourcompany.com` | |
+| `SMTP_PASSWORD` | Gmail **App Password** | Not the normal account password. |
+| `SMTP_FROM_EMAIL` | empty | Empty = send as `SMTP_USER`. |
+
+Telegram, WhatsApp, Slack and webhook channels need no environment variables; they are set up
+under **Alerts → Channels** and their tokens are stored encrypted in the database.

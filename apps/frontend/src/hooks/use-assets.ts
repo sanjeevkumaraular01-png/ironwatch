@@ -146,6 +146,27 @@ export function useAssetSensors(assetId: string) {
   });
 }
 
+export interface SelEntry {
+  id: string;
+  timestamp: string;
+  sensorType: string;
+  sensorName: string;
+  eventDescription: string;
+  eventDirection: string;
+  severity?: string;
+}
+
+/** The BMC's own hardware event log (SEL), read live via IPMI or Redfish. */
+export function useAssetSel(assetId: string) {
+  return useQuery({
+    queryKey: ['asset-sel', assetId],
+    queryFn: () => apiGet<SelEntry[]>(`/ipmi/${assetId}/sel`),
+    enabled: !!assetId,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
 export function useAssetEvents(assetId: string) {
   return useQuery({
     queryKey: ['asset-events', assetId],

@@ -22,22 +22,20 @@ the only thing that changes with real hardware is vendor behaviour.
 
 ## 1a. Docker deployment (recommended)
 
-Run these on a Linux host (or Docker Desktop) that can reach the BMC management network:
+The full production procedure (VPS, domain, Let's Encrypt, firewall, backups) is in
+**[deploy/PRODUCTION.md](deploy/PRODUCTION.md)**. In short, on the server:
 
 ```bash
-cd infrastructure/docker
-cp .env.docker .env
-# edit .env: replace every CHANGE_ME, set FRONTEND_URL and BACKEND_PUBLIC_URL
-docker compose up -d --build
-docker compose logs -f backend
+bash scripts/deploy/vps-setup.sh
+DOMAIN=ironwatch.example.com LETSENCRYPT_EMAIL=ops@example.com bash scripts/deploy/deploy.sh
 ```
 
-- Open `https://<server-ip>/` (or `http://`). nginx serves the UI and forwards `/api`, `/socket.io` and `/kvm/ws` to the backend.
-- **HTTPS:** on first start the `certs` service creates a self-signed certificate in `nginx/certs/` for the names in `TLS_SAN`. Browsers warn once about it. To use a real certificate, put `server.crt` (full chain) and `server.key` in `nginx/certs/` and run `docker compose restart nginx`. When the real certificate is in, uncomment the `return 301` line in `nginx/conf.d/nexusbmc.conf` to force HTTPS.
-- **Backups:** the `db-backup` service writes `backups/nexusbmc-<date>.dump` every 24 h and keeps 14 days (see section 7).
-- On first start the backend syncs the schema. If the database is empty, it also creates the admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. No demo user or sample servers are created unless `SEED_DEMO_DATA=true`.
-- Compose refuses to start while any required secret is missing.
-- Postgres and Redis are published on `127.0.0.1` only. Port 4000 stays open so BMCs can download ISO and firmware images from `BACKEND_PUBLIC_URL`.
+- nginx serves the UI on `https://DOMAIN` and forwards `/api`, `/socket.io`, `/kvm/ws` and `/agent/ws` to the backend. Port 80 only answers Let's Encrypt and redirects to HTTPS.
+- **HTTPS:** a self-signed certificate is used until Let's Encrypt succeeds (`COMPOSE_PROFILES=letsencrypt`). Your own certificate also works: put `server.crt` (full chain) and `server.key` in `nginx/certs/` and drop the `letsencrypt` profile.
+- **Backups:** the `db-backup` service writes `backups/nexusbmc-<date>.dump` every 24 h and keeps 14 days ([deploy/DATABASE.md](deploy/DATABASE.md)).
+- On every start the backend applies database migrations (`prisma migrate deploy`). On an empty database it also creates the admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. No demo user or sample servers are created unless `SEED_DEMO_DATA=true`.
+- The backend refuses to start in production with missing, default or short secrets.
+- Postgres, Redis and the backend port are published on `127.0.0.1` only (`BACKEND_BIND=0.0.0.0` only when LAN BMCs must download ISO/firmware images from port 4000).
 - Back up the `postgres_data` volume and your `.env`. The `ENCRYPTION_KEY` value is required to read the stored BMC passwords.
 
 ## 1b. Bare-metal environment (`apps/backend/.env`), change before exposing to a network

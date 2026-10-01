@@ -1,0 +1,75 @@
+# Webyne IronWatch sites. The nginx image fills in ${...} from the container's
+# environment (DOMAIN, API_DOMAIN, HTTPS_REDIRECT_SUFFIX, HSTS_MAX_AGE; see
+# docker-compose.yml) and writes the result to /etc/nginx/sites/ at start-up.
+# nginx's own variables ($host, $request_uri, ...) are left alone.
+
+# HSTS only over HTTPS. HSTS_MAX_AGE stays 0 while the certificate is self-signed,
+# otherwise browsers would refuse to let anyone click through the warning.
+map $scheme $hsts_header {
+    https   "max-age=${HSTS_MAX_AGE}; includeSubDomains";
+    default "";
+}
+
+# ------------------------------------------------------------
+# HTTP :80 - only Let's Encrypt challenges; everything else goes to HTTPS
+# ------------------------------------------------------------
+server {
+    listen 80 default_server;
+    server_name _;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location = /health {
+        access_log off;
+        default_type text/plain;
+        return 200 "healthy\n";
+    }
+
+    location / {
+        return 301 https://$host${HTTPS_REDIRECT_SUFFIX}$request_uri;
+    }
+}
+
+# ------------------------------------------------------------
+# HTTPS :443 - main site (UI + API on one origin, so no CORS and first-party cookies)
+# Also answers requests by IP address or any unknown name.
+# ------------------------------------------------------------
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name ${DOMAIN};
+
+    ssl_certificate     /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
+    include /etc/nginx/snippets/tls.conf;
+    include /etc/nginx/snippets/security-headers.conf;
+
+    include /etc/nginx/snippets/site-locations.conf;
+}
+
+# ------------------------------------------------------------
+# HTTPS :443 - API subdomain for scripts and integrations (optional)
+# The web UI keeps calling /api/v1 on the main domain.
+# ------------------------------------------------------------
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${API_DOMAIN};
+
+    ssl_certificate     /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
+    include /etc/nginx/snippets/tls.conf;
+    include /etc/nginx/snippets/security-headers.conf;
+
+    include /etc/nginx/snippets/backend-locations.conf;
+
+    location = / {
+        return 302 /api/v1/health;
+    }
+
+    location / {
+        return 404;
+    }
+}

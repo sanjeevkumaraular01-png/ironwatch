@@ -3,7 +3,15 @@ name: nexusbmc
 # Usage (from this directory):
 #   cp .env.docker .env      # then replace every CHANGE_ME value
 #   docker compose up -d --build
-# Open http://<server-ip>/ : nginx serves the UI and forwards /api, /socket.io and /kvm/ws.
+# Open https://<DOMAIN>/ : nginx serves the UI and forwards /api, /socket.io, /kvm/ws and /agent/ws.
+# Full guide: docs/deploy/PRODUCTION.md
+
+# Keep container logs from filling the disk
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
 
 services:
   # ============================================================
@@ -13,6 +21,7 @@ services:
     image: postgres:16-alpine
     container_name: nexusbmc-postgres
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_DB: ${DB_NAME:-nexusbmc}
       POSTGRES_USER: ${DB_USER:-nexusbmc}
@@ -39,6 +48,7 @@ services:
     image: redis:7-alpine
     container_name: nexusbmc-redis
     restart: unless-stopped
+    logging: *logging
     command: >
       redis-server
       --appendonly yes
@@ -70,6 +80,7 @@ services:
     image: nexusbmc-backend:latest
     container_name: nexusbmc-backend
     restart: unless-stopped
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -83,6 +94,7 @@ services:
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      SESSION_SECRET: ${JWT_REFRESH_SECRET}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in .env}
@@ -104,7 +116,7 @@ services:
       SMTP_SECURE: ${SMTP_SECURE:-false}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-nexusbmc@localhost}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
       SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Webyne IronWatch}
       UPLOAD_DIR: /app/apps/backend/uploads
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -116,8 +128,17 @@ services:
       - uploads_data:/app/apps/backend/uploads
       - logs_data:/app/apps/backend/logs
     ports:
-      # Published so BMCs can fetch virtual-media ISOs and firmware images
-      - "${BACKEND_PORT:-4000}:4000"
+      # Localhost only by default: browsers and DC agents go through nginx (HTTPS).
+      # Set BACKEND_BIND=0.0.0.0 only when BMCs on your own network must download
+      # virtual-media ISOs / firmware from BACKEND_PUBLIC_URL, and firewall the port.
+      - "${BACKEND_BIND:-127.0.0.1}:${BACKEND_PORT:-4000}:4000"
+    healthcheck:
+      # Ready = database, Redis, job workers and WebSocket all working
+      test: ["CMD-SHELL", "curl -fs http://localhost:4000/api/v1/health/ready >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 3
     networks:
       - nexusbmc-network
 
@@ -135,6 +156,7 @@ services:
     image: nexusbmc-frontend:latest
     container_name: nexusbmc-frontend
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - backend
     networks:
@@ -147,6 +169,7 @@ services:
     image: postgres:16-alpine
     container_name: nexusbmc-db-backup
     restart: unless-stopped
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -173,19 +196,20 @@ services:
     restart: "no"
     entrypoint: ["/bin/sh", "/certs-init.sh"]
     environment:
-      TLS_COMMON_NAME: ${TLS_COMMON_NAME:-nexusbmc.local}
+      TLS_COMMON_NAME: ${TLS_COMMON_NAME:-${DOMAIN:-nexusbmc.local}}
       TLS_SAN: ${TLS_SAN:-}
     volumes:
       - ./nginx/certs-init.sh:/certs-init.sh:ro
       - ./nginx/certs:/certs
 
   # ============================================================
-  # Reverse Proxy (HTTP :80 and HTTPS :443)
+  # Reverse Proxy (HTTP :80 -> HTTPS :443)
   # ============================================================
   nginx:
-    image: nginx:alpine
+    image: nginx:1.27-alpine
     container_name: nexusbmc-nginx
     restart: unless-stopped
+    logging: *logging
     depends_on:
       certs:
         condition: service_completed_successfully
@@ -193,20 +217,56 @@ services:
         condition: service_started
       backend:
         condition: service_started
+    environment:
+      DOMAIN: ${DOMAIN:-_}
+      API_DOMAIN: ${API_DOMAIN:-api.invalid}
+      # 0 while the certificate is self-signed; 31536000 once Let's Encrypt is in place
+      HSTS_MAX_AGE: ${HSTS_MAX_AGE:-0}
+      # Only for non-standard ports, e.g. ":8443" when HTTPS_PORT=8443
+      HTTPS_REDIRECT_SUFFIX: ${HTTPS_REDIRECT_SUFFIX:-}
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/sites
+    # Reload every 6 h so renewed Let's Encrypt certificates are picked up
+    command: ["/bin/sh", "-c", "mkdir -p /etc/nginx/sites && (while :; do sleep 6h; nginx -s reload; done) & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/templates:/etc/nginx/templates:ro
       - ./nginx/snippets:/etc/nginx/snippets:ro
       - ./nginx/certs:/etc/nginx/certs:ro
+      - certbot_www:/var/www/certbot:ro
       - nginx_logs:/var/log/nginx
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
     healthcheck:
-      test: ["CMD", "nginx", "-t"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null && nginx -t -q"]
       interval: 30s
       timeout: 10s
       retries: 3
+    networks:
+      - nexusbmc-network
+
+  # ============================================================
+  # Let's Encrypt certificate + renewal (COMPOSE_PROFILES=letsencrypt)
+  # ============================================================
+  certbot:
+    image: certbot/certbot:v3.0.1
+    container_name: nexusbmc-certbot
+    profiles: ["letsencrypt"]
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      - nginx
+    entrypoint: ["/bin/sh", "/letsencrypt.sh"]
+    environment:
+      DOMAIN: ${DOMAIN:-}
+      API_DOMAIN: ${API_DOMAIN:-}
+      LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL:-}
+      LETSENCRYPT_STAGING: ${LETSENCRYPT_STAGING:-}
+    volumes:
+      - ./certbot/letsencrypt.sh:/letsencrypt.sh:ro
+      - certbot_conf:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+      - ./nginx/certs:/certs
     networks:
       - nexusbmc-network
 
@@ -220,6 +280,10 @@ volumes:
   logs_data:
     driver: local
   nginx_logs:
+    driver: local
+  certbot_conf:
+    driver: local
+  certbot_www:
     driver: local
 
 networks:

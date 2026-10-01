@@ -6,12 +6,14 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import * as jwt from 'jsonwebtoken';
+import jwt from 'jsonwebtoken';
 import { Server, Socket } from 'socket.io';
+import { PrismaService } from '../../prisma/prisma.service';
 
 interface TokenClaims {
   sub: string;
   orgId?: string;
+  isSuperAdmin?: boolean;
 }
 
 /**
@@ -23,9 +25,12 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer() server: Server;
   private readonly logger = new Logger(EventsGateway.name);
 
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly prisma: PrismaService,
+  ) {}
 
-  handleConnection(client: Socket) {
+  async handleConnection(client: Socket) {
     const token = (client.handshake.auth?.token as string | undefined) || this.bearerFromHeader(client);
     if (!token) {
       client.disconnect(true);
@@ -49,6 +54,18 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!orgId) {
       client.disconnect(true);
       return;
+    }
+
+    // Another organization than the one in the token: only for its members (or super admins)
+    if (orgId !== claims.orgId && !claims.isSuperAdmin) {
+      const member = await this.prisma.organizationMember
+        .findFirst({ where: { userId: claims.sub, organizationId: orgId, isActive: true }, select: { id: true } })
+        .catch(() => null);
+      if (!member) {
+        this.logger.warn(`Rejected socket ${client.id}: user ${claims.sub} is not a member of org ${orgId}`);
+        client.disconnect(true);
+        return;
+      }
     }
 
     client.data.userId = claims.sub;

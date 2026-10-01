@@ -8,7 +8,7 @@ import { apiGet, apiPost, apiDelete, apiPatch } from '@/lib/api';
 import { useAgents, suggestAgent } from '@/hooks/use-agents';
 import { useFeatures } from '@/hooks/use-features';
 import { HardwareInventory } from '@/components/assets/hardware-inventory';
-import { useAsset, useAssetSensors, useAssetEvents, useAssetFirmware, useAssetMetrics, useAssetPowerAction } from '@/hooks/use-assets';
+import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { AssetTypeIcon } from '@/components/assets/asset-type-icon';
@@ -478,6 +478,75 @@ function MetricChart({
   );
 }
 
+/** SEL severity from Redfish (OK/Warning/Critical) or IPMI (no severity: by description). */
+function selSeverity(e: SelEntry): 'INFO' | 'WARNING' | 'CRITICAL' {
+  const s = (e.severity ?? '').toLowerCase();
+  if (s === 'critical') return 'CRITICAL';
+  if (s === 'warning') return 'WARNING';
+  if (!e.severity && /fail|critical|error|lost|non-recoverable/i.test(e.eventDescription)) return 'CRITICAL';
+  return 'INFO';
+}
+
+function SelSection({ assetId }: { assetId: string }) {
+  const { data: sel, isLoading, isError, error, refetch, isFetching } = useAssetSel(assetId);
+  const message = (error as { response?: { data?: { message?: string } } } | null)?.response?.data?.message;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-semibold text-foreground">Hardware event log (SEL)</h2>
+        <span className="text-xs text-muted-foreground">read from the BMC</span>
+        <button
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} /> Refresh
+        </button>
+      </div>
+      {isLoading ? (
+        <div className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">Reading the event log from the BMC…</div>
+      ) : isError ? (
+        <div className="rounded-xl border border-border bg-card p-6 text-center">
+          <p className="text-sm font-medium text-foreground">Could not read the BMC event log</p>
+          <p className="mt-1 text-xs text-muted-foreground">{message ?? 'Add a Redfish or IPMI credential under the Credentials tab.'}</p>
+        </div>
+      ) : !sel?.length ? (
+        <div className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">The BMC event log is empty.</div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-border bg-card">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border bg-muted/40">
+                <th className="px-4 py-3 text-left font-medium text-muted-foreground">Severity</th>
+                <th className="px-4 py-3 text-left font-medium text-muted-foreground">Type</th>
+                <th className="px-4 py-3 text-left font-medium text-muted-foreground">Event</th>
+                <th className="px-4 py-3 text-left font-medium text-muted-foreground">Time</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {sel.map((e) => (
+                <tr key={`${e.id}-${e.timestamp}`} className="hover:bg-accent/30">
+                  <td className="px-4 py-3">
+                    <SeverityBadge severity={selSeverity(e)} />
+                  </td>
+                  <td className="px-4 py-3 text-foreground">{e.sensorType || e.sensorName || '—'}</td>
+                  <td className="px-4 py-3 text-muted-foreground">
+                    {e.eventDescription}
+                    {e.eventDirection && <span className="ml-1 text-xs">({e.eventDirection})</span>}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">
+                    {e.timestamp && !Number.isNaN(Date.parse(e.timestamp)) ? format(new Date(e.timestamp), 'MMM d, HH:mm:ss') : e.timestamp}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function EventsTab({ assetId }: { assetId: string }) {
   const [severityFilter, setSeverityFilter] = useState('');
   const { data: events, isLoading } = useAssetEvents(assetId);
@@ -487,9 +556,11 @@ function EventsTab({ assetId }: { assetId: string }) {
   if (isLoading) return <PageLoader />;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
+      <SelSection assetId={assetId} />
+      <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <h2 className="text-sm font-semibold text-foreground">Event Log</h2>
+        <h2 className="text-sm font-semibold text-foreground">IronWatch events</h2>
         <select
           value={severityFilter}
           onChange={(e) => setSeverityFilter(e.target.value)}
@@ -532,6 +603,7 @@ function EventsTab({ assetId }: { assetId: string }) {
           </table>
         </div>
       )}
+      </div>
     </div>
   );
 }

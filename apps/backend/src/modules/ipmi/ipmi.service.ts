@@ -35,6 +35,8 @@ export interface IpmiSelEntry {
   sensorName: string;
   eventDescription: string;
   eventDirection: string;
+  /** Redfish entries carry OK / Warning / Critical */
+  severity?: string;
 }
 
 interface IpmiTarget {
@@ -236,8 +238,14 @@ export class IpmiService {
   }
 
   async getSelLog(assetId: string, orgId: string): Promise<IpmiSelEntry[]> {
-    const target = await this.getIpmiCredentials(assetId, orgId);
-    const output = await this.runIpmitool(target, ['sel', 'list']);
+    let output: string;
+    try {
+      const target = await this.getIpmiCredentials(assetId, orgId);
+      output = await this.runIpmitool(target, ['sel', 'list']);
+    } catch (err) {
+      if (!(await this.hasRedfish(assetId))) throw err;
+      return this.selViaRedfish(assetId, orgId);
+    }
 
     return output
       .split('\n')
@@ -254,6 +262,31 @@ export class IpmiService {
           eventDirection: parts[6] || '',
         };
       });
+  }
+
+  /** SEL from the BMC's Redfish log service (Managers/.../LogServices/Sel), newest first. */
+  private async selViaRedfish(assetId: string, orgId: string): Promise<IpmiSelEntry[]> {
+    const entries = (await this.redfishService.getEventLogs(assetId, orgId)) as Array<{
+      Id?: string;
+      Created?: string;
+      Name?: string;
+      Message?: string;
+      Severity?: string;
+      SensorType?: string;
+      EntryType?: string;
+    }>;
+    return (Array.isArray(entries) ? entries : [])
+      .map((e) => ({
+        id: e.Id ?? '',
+        timestamp: e.Created ?? '',
+        channel: 'redfish',
+        sensorType: e.SensorType ?? e.EntryType ?? '',
+        sensorName: e.Name ?? '',
+        eventDescription: e.Message ?? '',
+        eventDirection: '',
+        severity: e.Severity,
+      }))
+      .sort((a, b) => (b.timestamp > a.timestamp ? 1 : b.timestamp < a.timestamp ? -1 : 0));
   }
 
   async clearSel(assetId: string, orgId: string): Promise<{ success: boolean; message: string }> {

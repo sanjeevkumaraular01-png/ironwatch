@@ -20,6 +20,9 @@ import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
 
+/** Scope of the refresh-token cookie: the auth endpoints that need it (refresh, logout). */
+const REFRESH_COOKIE_PATH = '/api/v1/auth';
+
 @ApiTags('Authentication')
 @Controller('auth')
 export class AuthController {
@@ -54,7 +57,8 @@ export class AuthController {
         httpOnly: true,
         secure: req.secure, // true behind HTTPS (trust proxy reads X-Forwarded-Proto)
         sameSite: 'strict',
-        path: '/api/v1/auth/refresh',
+        // Sent to /auth/refresh and /auth/logout (which revokes it), nowhere else
+        path: REFRESH_COOKIE_PATH,
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
     }
@@ -118,13 +122,16 @@ export class AuthController {
   @ApiOperation({ summary: 'Logout from current session' })
   async logout(
     @CurrentUser() user: JwtPayload,
-    @Body() body: { logoutAll?: boolean },
+    @Body() body: { logoutAll?: boolean; refreshToken?: string },
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    await this.authService.logout(user.sub, user.sessionId, body.logoutAll);
+    const refreshToken = body?.refreshToken || req.cookies?.refresh_token;
+    await this.authService.logout(user.sub, user.sessionId, body?.logoutAll, refreshToken);
 
     res.clearCookie('access_token');
-    res.clearCookie('refresh_token');
+    res.clearCookie('refresh_token', { path: REFRESH_COOKIE_PATH });
+    res.clearCookie('refresh_token', { path: '/api/v1/auth/refresh' }); // cookies set by older versions
 
     return { message: 'Logged out successfully' };
   }

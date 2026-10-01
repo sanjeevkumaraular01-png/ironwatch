@@ -38,6 +38,8 @@ RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 --ingroup
 
 # Keep the monorepo layout so hoisted packages in /app/node_modules resolve
 COPY --from=builder --chown=nestjs:nodejs /app/package.json ./package.json
+# The first-start seed (prisma/seed.ts, run by ts-node) extends this config
+COPY --from=builder --chown=nestjs:nodejs /app/tsconfig.base.json ./tsconfig.base.json
 COPY --from=builder --chown=nestjs:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=nestjs:nodejs /app/packages/shared ./packages/shared
 COPY --from=builder --chown=nestjs:nodejs /app/apps/backend ./apps/backend

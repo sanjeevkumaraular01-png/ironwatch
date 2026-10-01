@@ -15,7 +15,28 @@ import { TransformInterceptor } from './common/interceptors/transform.intercepto
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { SecurityService } from './modules/security/security.service';
 
+/** In production, refuse to start on missing, default or short secrets instead of running insecurely. */
+function assertProductionSecrets() {
+  if (process.env.NODE_ENV !== 'production') return;
+  const problems: string[] = [];
+  const weak = (name: string, min: number) => {
+    const v = process.env[name] ?? '';
+    if (v.length < min || /change|CHANGE_ME|secret|nexusbmc/i.test(v)) problems.push(`${name} must be a random value of at least ${min} characters`);
+  };
+  weak('JWT_SECRET', 32);
+  weak('JWT_REFRESH_SECRET', 32);
+  if (process.env.JWT_SECRET && process.env.JWT_SECRET === process.env.JWT_REFRESH_SECRET) problems.push('JWT_SECRET and JWT_REFRESH_SECRET must differ');
+  if (!/^[0-9a-f]{64}$/i.test(process.env.ENCRYPTION_KEY ?? '') || /^0+$/.test(process.env.ENCRYPTION_KEY ?? '')) {
+    problems.push('ENCRYPTION_KEY must be 64 hex characters (openssl rand -hex 32)');
+  }
+  if (problems.length) {
+    console.error(`[startup] Refusing to start in production:\n  - ${problems.join('\n  - ')}`);
+    process.exit(1);
+  }
+}
+
 async function bootstrap() {
+  assertProductionSecrets();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   // nginx (Docker network / localhost) terminates HTTPS: trust its X-Forwarded-* headers so

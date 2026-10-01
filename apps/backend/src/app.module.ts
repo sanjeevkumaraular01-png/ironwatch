@@ -15,6 +15,7 @@ import monitoringConfig from './config/monitoring.config';
 
 import { PrismaModule } from './prisma/prisma.module';
 import { AppController } from './app.controller';
+import { HealthService } from './health.service';
 import { AppService } from './app.service';
 
 import { AuthModule } from './modules/auth/auth.module';
@@ -127,6 +128,6 @@ import { AgentsModule } from './modules/agents/agents.module';
     NotificationsModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, HealthService],
 })
 export class AppModule {}
