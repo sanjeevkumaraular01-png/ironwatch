@@ -4,6 +4,7 @@ import { OrgRole } from '@prisma/client';
 import { RedfishService, RedfishPowerAction } from './redfish.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 
 @ApiTags('Redfish')
 @ApiBearerAuth('JWT-auth')
@@ -35,12 +36,14 @@ export class RedfishController {
     return this.redfishService.getSensors(assetId, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_SEL_READ', assetParam: 'assetId' })
   @Get(':assetId/event-logs')
   @ApiOperation({ summary: 'Get event logs via Redfish' })
   getEventLogs(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
     return this.redfishService.getEventLogs(assetId, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_POWER', assetParam: 'assetId', bodyFields: ['action', 'resetType'] })
   @Post(':assetId/power')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Perform power action via Redfish' })

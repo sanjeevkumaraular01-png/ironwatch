@@ -11,11 +11,15 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { PrismaService } from '../../prisma/prisma.service';
 import { probePort } from '../../common/utils/network.util';
 import { normalizeIp } from '../../common/utils/ip.util';
+import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
+import { AuditService } from '../audit/audit.service';
 import { AgentChannel, ControlMessage, parseDataFrame } from './agent-channel';
 
 export const AGENT_WS_PATH = '/agent/ws';
 const HELLO_TIMEOUT_MS = 5000;
 const OPEN_TIMEOUT_MS = 10_000;
+/** WebSocket ping every 30 s; an agent that misses one is treated as gone (half-open TCP). */
+const HEARTBEAT_MS = 30_000;
 
 /** Node's http(s).Agent accepts the socket asynchronously through this callback */
 type ConnectionCallback = (err: Error | null, stream: Duplex) => void;
@@ -32,6 +36,13 @@ interface Connected {
   pendingProbes: Map<number, { resolve: (ok: boolean) => void; timer: NodeJS.Timeout }>;
   nextId: number;
   connectedAt: Date;
+  remoteIp?: string;
+  hostname?: string;
+  /** TCP ports the agent says it may open (its ALLOW_PORTS); empty = not reported */
+  ports: number[];
+  /** Set on every pong / agent ping, cleared at each heartbeat */
+  alive: boolean;
+  closeReason?: string;
 }
 
 /**
@@ -49,6 +60,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly adapterHost: HttpAdapterHost,
     private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
   ) {}
 
   onModuleInit() {
@@ -62,7 +74,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       if (url.pathname !== AGENT_WS_PATH) return;
       this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, req));
     });
-    this.heartbeat = setInterval(() => void this.tick(), 30_000);
+    this.heartbeat = setInterval(() => void this.tick(), HEARTBEAT_MS);
     this.heartbeat.unref?.();
     this.logger.log(`DC agent endpoint listening on ${AGENT_WS_PATH}`);
   }
@@ -82,7 +94,10 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
 
   /** Disconnects an agent (deleted or token rotated). */
   kick(agentId: string, reason: string) {
-    this.agents.get(agentId)?.ws.close(4401, reason);
+    const conn = this.agents.get(agentId);
+    if (!conn) return;
+    conn.closeReason = reason;
+    conn.ws.close(4401, reason);
   }
 
   // ── Connections from agents ────────────────────────────────────────────────
@@ -115,10 +130,15 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       this.handleControl(conn, msg);
     });
 
-    ws.on('close', () => {
+    ws.on('pong', () => {
+      if (conn) conn.alive = true;
+    });
+
+    ws.on('close', (code: number, reasonBuf: Buffer) => {
       clearTimeout(helloTimer);
       if (!conn) return;
       const c = conn;
+      const reason = c.closeReason ?? (reasonBuf?.toString() || (code === 1006 ? 'connection lost' : `closed (${code})`));
       if (this.agents.get(c.agentId) === c) this.agents.delete(c.agentId);
       for (const ch of c.channels.values()) ch.remoteClosed(new Error('DC agent disconnected'));
       for (const p of c.pendingOpens.values()) {
@@ -130,7 +150,16 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
         p.resolve(false);
       }
       void this.prisma.agent.update({ where: { id: c.agentId }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
-      this.logger.log(`DC agent "${c.name}" disconnected`);
+      this.logger.log(`DC agent "${c.name}" disconnected: ${reason}`);
+      void this.audit.log({
+        orgId: c.orgId,
+        action: 'AGENT_DISCONNECTED',
+        resource: 'dc-agent',
+        resourceId: c.agentId,
+        ipAddress: c.remoteIp,
+        status: code === 1000 || code === 1001 ? 'success' : 'failure',
+        metadata: { name: c.name, reason, code, connectedForSec: Math.round((Date.now() - c.connectedAt.getTime()) / 1000) },
+      });
     });
     ws.on('error', () => undefined);
   }
@@ -147,12 +176,20 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
     const agent = await this.prisma.agent.findUnique({ where: { tokenHash: hashAgentToken(hello.token) } });
     if (!agent) {
       this.logger.warn(`Rejected DC agent from ${remoteIp ?? 'unknown address'}: unknown token`);
+      void this.audit.log({
+        action: 'AGENT_REJECTED',
+        resource: 'dc-agent',
+        ipAddress: remoteIp,
+        status: 'failure',
+        metadata: { reason: 'unknown or revoked token', hostname: hello.hostname?.slice(0, 120), version: hello.version?.slice(0, 40) },
+      });
       ws.close(4401, 'unknown agent token');
       return null;
     }
     // One live connection per agent: a reconnect replaces the old one
     this.agents.get(agent.id)?.ws.close(4409, 'replaced by a newer connection');
 
+    const ports = Array.isArray(hello.ports) ? hello.ports.filter((n) => Number.isInteger(n) && n > 0 && n < 65536).slice(0, 64) : [];
     const networks = Array.isArray(hello.networks) ? hello.networks.filter((n) => typeof n === 'string').slice(0, 64) : [];
     await this.prisma.agent.update({
       where: { id: agent.id },
@@ -175,9 +212,21 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       pendingProbes: new Map(),
       nextId: 1,
       connectedAt: new Date(),
+      remoteIp,
+      hostname: hello.hostname?.slice(0, 120),
+      ports,
+      alive: true,
     };
     this.agents.set(agent.id, conn);
-    this.send(conn, { t: 'welcome', agentId: agent.id, name: agent.name });
+    this.send(conn, { t: 'welcome', agentId: agent.id, name: agent.name, heartbeatSec: HEARTBEAT_MS / 1000 });
+    void this.audit.log({
+      orgId: agent.organizationId,
+      action: 'AGENT_CONNECTED',
+      resource: 'dc-agent',
+      resourceId: agent.id,
+      ipAddress: remoteIp,
+      metadata: { name: agent.name, hostname: conn.hostname, version: hello.version?.slice(0, 40), networks, ports },
+    });
     this.logger.log(`DC agent "${agent.name}" connected from ${remoteIp ?? '?'} (${hello.hostname ?? 'unknown host'}), networks: ${networks.join(', ') || 'none'}`);
     return conn;
   }
@@ -209,6 +258,10 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       case 'close':
         conn.channels.get(msg.ch)?.remoteClosed();
         break;
+      case 'ping':
+        conn.alive = true;
+        this.send(conn, { t: 'pong', ts: msg.ts });
+        break;
       case 'probe-result': {
         const p = conn.pendingProbes.get(msg.id);
         if (p) {
@@ -230,7 +283,17 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   private async tick() {
     const ids = [...this.agents.keys()];
     if (ids.length) await this.prisma.agent.updateMany({ where: { id: { in: ids } }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
-    for (const a of this.agents.values()) if (a.ws.readyState === WebSocket.OPEN) a.ws.ping();
+    for (const a of this.agents.values()) {
+      if (!a.alive) {
+        // No pong and no agent ping for a whole interval: the link is dead even if TCP looks open
+        a.closeReason = 'heartbeat timeout (no answer for ' + HEARTBEAT_MS / 1000 + ' s)';
+        this.logger.warn(`DC agent "${a.name}": ${a.closeReason}`);
+        a.ws.terminate();
+        continue;
+      }
+      a.alive = false;
+      if (a.ws.readyState === WebSocket.OPEN) a.ws.ping();
+    }
   }
 
   private require(agentId: string): Connected {
@@ -244,6 +307,11 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   /** Opens a TCP connection to host:port inside the agent's data center. */
   openViaAgent(agentId: string, host: string, port: number): Promise<AgentChannel> {
     const conn = this.require(agentId);
+    if (conn.ports.length && !conn.ports.includes(port)) {
+      return Promise.reject(
+        new Error(`DC agent "${conn.name}" only opens ports ${conn.ports.join(', ')} (its ALLOW_PORTS); ${host}:${port} was refused`),
+      );
+    }
     const ch = conn.nextId++;
     const channel = new AgentChannel(
       ch,
@@ -269,6 +337,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   /** A connected stream to host:port: through the agent when agentId is set, otherwise direct. */
   async connect(agentId: string | null | undefined, host: string, port: number): Promise<Duplex> {
     if (agentId) return this.openViaAgent(agentId, host, port);
+    await assertDirectBmcAllowed(host);
     return new Promise((resolve, reject) => {
       const sock = net.connect({ host, port });
       sock.once('connect', () => {
@@ -280,10 +349,14 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Is host:port reachable (TCP)? Asked from inside the DC when the server has an agent. */
-  probe(agentId: string | null | undefined, host: string, port: number, timeoutMs = 3000): Promise<boolean> {
-    if (!agentId) return probePort(host, port, timeoutMs);
+  async probe(agentId: string | null | undefined, host: string, port: number, timeoutMs = 3000): Promise<boolean> {
+    if (!agentId) {
+      await assertDirectBmcAllowed(host); // throws: private BMCs only through an agent
+      return probePort(host, port, timeoutMs);
+    }
     const conn = this.agents.get(agentId);
-    if (!conn) return Promise.resolve(false);
+    if (!conn) return false;
+    if (conn.ports.length && !conn.ports.includes(port)) return false; // outside the agent's ALLOW_PORTS
     const id = conn.nextId++;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {

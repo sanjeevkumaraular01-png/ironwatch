@@ -4,6 +4,7 @@ import { OrgRole } from '@prisma/client';
 import { InventoryService } from './inventory.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 
 @ApiTags('Assets')
 @ApiBearerAuth('JWT-auth')
@@ -17,6 +18,7 @@ export class InventoryController {
     return this.inventory.get(id, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_INVENTORY_REFRESH', assetParam: 'id' })
   @Post(':id/inventory/refresh')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Read the hardware inventory from the BMC now' })

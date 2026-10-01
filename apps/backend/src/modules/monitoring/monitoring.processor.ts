@@ -4,6 +4,7 @@ import type { Job } from 'bull';
 import { AssetStatus, MetricType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ping } from '../../common/utils/network.util';
+import { isPrivateAddress, privateBmcRequiresAgent } from '../../common/utils/network-policy';
 import { CredentialsService } from '../assets/credentials.service';
 import { IpmiService } from '../ipmi/ipmi.service';
 import { RedfishService } from '../redfish/redfish.service';
@@ -146,7 +147,9 @@ export class MonitoringProcessor {
       reachable = await this.tunnel.probe(asset.agentId, host, 443, 3000);
     } else if (!reachable) {
       const reachableHost = asset.ipAddress || host;
-      reachable = (reachableHost ? await ping(reachableHost, 2000) : null) !== null;
+      // No direct probes into private networks from the cloud server (policy: agents only)
+      const blocked = !!reachableHost && privateBmcRequiresAgent() && isPrivateAddress(reachableHost);
+      reachable = !blocked && (reachableHost ? await ping(reachableHost, 2000) : null) !== null;
     }
 
     if (readings.length > 0) {

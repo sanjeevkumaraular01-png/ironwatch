@@ -1,9 +1,10 @@
-import { Injectable, NotFoundException, InternalServerErrorException, Logger } from '@nestjs/common';
+import { BadGatewayException, Injectable, NotFoundException, InternalServerErrorException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 import * as https from 'https';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
 
 export type RedfishPowerAction = 'On' | 'ForceOff' | 'GracefulShutdown' | 'ForceRestart' | 'GracefulRestart';
 
@@ -13,6 +14,19 @@ export function describeAxiosError(err: unknown, fallback: string): { status?: n
     return { status: err.response?.status, message: data?.error?.message || err.message || fallback };
   }
   return { message: err instanceof Error ? err.message : fallback };
+}
+
+/**
+ * HTTP error for a failed BMC call: the DC agent being offline is 503, a BMC or agent that cannot
+ * be reached (refused, timed out, not allowed) is 502, anything else keeps the old 500.
+ */
+export function bmcHttpError(prefix: string, message: string) {
+  const text = `${prefix}: ${message}`;
+  if (/DC agent .*offline|DC agent disconnected/i.test(message)) return new ServiceUnavailableException(text);
+  if (/ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNRESET|socket hang up|timeout|could not reach|not in this agent|ALLOW_PORTS|ALLOW_NETWORKS/i.test(message)) {
+    return new BadGatewayException(text);
+  }
+  return new InternalServerErrorException(text);
 }
 
 @Injectable()
@@ -36,6 +50,9 @@ export class RedfishService {
 
     const host = asset.ipmiAddress || asset.ipAddress;
     if (!host) throw new NotFoundException('Asset has no BMC or IP address configured');
+
+    // Private BMCs only through their DC agent: never a direct route from this server
+    if (!asset.agentId) await assertDirectBmcAllowed(host);
 
     const password = await this.credentialsService.decryptPassword(cred.id);
     const port = cred.port || 443;
@@ -87,7 +104,7 @@ export class RedfishService {
     } catch (err) {
       const { status, message } = describeAxiosError(err, 'Redfish request failed');
       this.logger.error(`Redfish GET ${path} failed [${status ?? '-'}]: ${message}`);
-      throw new InternalServerErrorException(`Redfish error: ${message}`);
+      throw bmcHttpError('Redfish error', message);
     }
   }
 
@@ -222,7 +239,7 @@ export class RedfishService {
       return { success: true, status: response.status, data: response.data };
     } catch (err) {
       const { message } = describeAxiosError(err, 'Redfish power action failed');
-      throw new InternalServerErrorException(`Redfish power action failed: ${message}`);
+      throw bmcHttpError('Redfish power action failed', message);
     }
   }
 }

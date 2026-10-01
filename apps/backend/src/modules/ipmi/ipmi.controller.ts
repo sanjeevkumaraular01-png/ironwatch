@@ -4,6 +4,7 @@ import { OrgRole } from '@prisma/client';
 import { IpmiService } from './ipmi.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 
 @ApiTags('IPMI')
 @ApiBearerAuth('JWT-auth')
@@ -17,6 +18,7 @@ export class IpmiController {
     return this.ipmiService.getStatus(assetId, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_POWER', assetParam: 'assetId', bodyFields: ['action'] })
   @Post(':assetId/power')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Execute a power action (power_on / power_off / power_cycle / reset)' })
@@ -35,6 +37,7 @@ export class IpmiController {
     return this.ipmiService.getPowerStatus(assetId, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_POWER_ON', assetParam: 'assetId' })
   @Post(':assetId/power/on')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power on asset via IPMI' })
@@ -42,6 +45,7 @@ export class IpmiController {
     return this.ipmiService.powerOn(assetId, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_POWER_OFF', assetParam: 'assetId' })
   @Post(':assetId/power/off')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power off asset via IPMI' })
@@ -49,6 +53,7 @@ export class IpmiController {
     return this.ipmiService.powerOff(assetId, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_POWER_CYCLE', assetParam: 'assetId' })
   @Post(':assetId/power/cycle')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power cycle asset via IPMI' })
@@ -56,6 +61,7 @@ export class IpmiController {
     return this.ipmiService.powerCycle(assetId, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_POWER_RESET', assetParam: 'assetId' })
   @Post(':assetId/power/reset')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power reset asset via IPMI' })
@@ -69,12 +75,14 @@ export class IpmiController {
     return this.ipmiService.getSensors(assetId, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_SEL_READ', assetParam: 'assetId' })
   @Get(':assetId/sel')
   @ApiOperation({ summary: 'Get system event log (SEL) from asset via IPMI' })
   getSelLog(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
     return this.ipmiService.getSelLog(assetId, orgId);
   }
 
+  @AuditBmc({ action: 'BMC_SEL_CLEAR', assetParam: 'assetId' })
   @Delete(':assetId/sel')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Clear the system event log (SEL) on asset via IPMI' })

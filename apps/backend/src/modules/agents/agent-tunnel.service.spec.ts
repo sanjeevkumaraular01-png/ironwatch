@@ -8,11 +8,11 @@ import { dataFrame, parseDataFrame } from './agent-channel';
 const TOKEN = 'iwa_test-token';
 
 /** Minimal agent: same protocol as agent/ironwatch-agent.mjs, relaying to real TCP sockets. */
-function runFakeAgent(url: string, token = TOKEN) {
+function runFakeAgent(url: string, token = TOKEN, ports?: number[]) {
   const ws = new WebSocket(url);
   const socks = new Map<number, net.Socket>();
   const welcomed = new Promise<void>((resolve, reject) => {
-    ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', token, version: 'test', hostname: 'dc1', networks: ['127.0.0.0/8'] })));
+    ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', token, version: 'test', hostname: 'dc1', networks: ['127.0.0.0/8'], ...(ports && { ports }) })));
     ws.on('close', (code) => reject(new Error(`closed ${code}`)));
     ws.on('message', (data: Buffer, isBinary: boolean) => {
       if (isBinary) {
@@ -47,6 +47,7 @@ describe('AgentTunnelService', () => {
   let echoPort: number;
   let wsUrl: string;
   let tunnel: AgentTunnelService;
+  const audit = { log: jest.fn(async () => undefined) };
   const prisma = {
     agent: {
       findUnique: jest.fn(async ({ where }: { where: { tokenHash: string } }) =>
@@ -65,7 +66,7 @@ describe('AgentTunnelService', () => {
     server = http.createServer();
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     wsUrl = `ws://127.0.0.1:${(server.address() as AddressInfo).port}${AGENT_WS_PATH}`;
-    tunnel = new AgentTunnelService({ httpAdapter: { getHttpServer: () => server } } as never, prisma as never);
+    tunnel = new AgentTunnelService({ httpAdapter: { getHttpServer: () => server } } as never, prisma as never, audit as never);
     tunnel.onModuleInit();
   });
 
@@ -101,5 +102,51 @@ describe('AgentTunnelService', () => {
     expect(tunnel.isOnline('agent1')).toBe(false);
     await expect(tunnel.probe('agent1', '127.0.0.1', echoPort)).resolves.toBe(false);
     await expect(tunnel.connect('agent1', '127.0.0.1', echoPort)).rejects.toThrow(/offline/);
+  });
+
+  it('audits rejected, connected and disconnected agents', async () => {
+    audit.log.mockClear();
+    const bad = runFakeAgent(wsUrl, 'iwa_nope');
+    await expect(bad.welcomed).rejects.toThrow();
+    const agent = runFakeAgent(wsUrl);
+    await agent.welcomed;
+    agent.stop();
+    await new Promise((r) => setTimeout(r, 150));
+    const actions = audit.log.mock.calls.map((c) => (c as unknown as [{ action: string }])[0].action);
+    expect(actions).toEqual(expect.arrayContaining(['AGENT_REJECTED', 'AGENT_CONNECTED', 'AGENT_DISCONNECTED']));
+  });
+
+  it('refuses ports outside the agent ALLOW_PORTS', async () => {
+    const agent = runFakeAgent(wsUrl, TOKEN, [443]);
+    await agent.welcomed;
+    await expect(tunnel.connect('agent1', '127.0.0.1', echoPort)).rejects.toThrow(/ALLOW_PORTS/);
+    await expect(tunnel.probe('agent1', '127.0.0.1', echoPort)).resolves.toBe(false);
+    agent.stop();
+    await new Promise((r) => setTimeout(r, 100));
+  });
+
+  it('drops an agent that stops answering heartbeats', async () => {
+    const agent = runFakeAgent(wsUrl);
+    await agent.welcomed;
+    // Simulate a half-open link: the agent no longer answers WebSocket pings
+    (agent.ws as unknown as { pong: () => void }).pong = () => undefined;
+    (agent.ws as unknown as { _receiver: { removeAllListeners: (e: string) => void } })._receiver.removeAllListeners('ping');
+    const t = tunnel as unknown as { tick: () => Promise<void> };
+    await t.tick(); // marks not-alive and pings
+    await new Promise((r) => setTimeout(r, 100));
+    await t.tick(); // no pong arrived: terminate
+    await new Promise((r) => setTimeout(r, 100));
+    expect(tunnel.isOnline('agent1')).toBe(false);
+    agent.stop();
+  });
+
+  it('never connects directly to a private address when policy requires an agent', async () => {
+    process.env.PRIVATE_BMC_REQUIRES_AGENT = 'true';
+    try {
+      await expect(tunnel.connect(null, '10.10.1.50', 443)).rejects.toThrow(/private address/);
+      await expect(tunnel.probe(null, '192.168.1.5', 443)).rejects.toThrow(/DC agent/);
+    } finally {
+      delete process.env.PRIVATE_BMC_REQUIRES_AGENT;
+    }
   });
 });

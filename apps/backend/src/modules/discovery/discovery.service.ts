@@ -1,9 +1,10 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import type { Queue } from 'bull';
 import { DiscoveryProtocol } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
+import { isPrivateAddress, privateBmcRequiresAgent } from '../../common/utils/network-policy';
 
 export interface CreateDiscoveryJobDto {
   name: string;
@@ -23,6 +24,13 @@ export class DiscoveryService {
   ) {}
 
   async createJob(orgId: string, dto: CreateDiscoveryJobDto, userId: string) {
+    // Scanning a private network from the cloud server would mean a direct route to it
+    const base = String(dto.cidrRange ?? '').split('/')[0].trim();
+    if (privateBmcRequiresAgent() && isPrivateAddress(base)) {
+      throw new BadRequestException(
+        `${dto.cidrRange} is a private network. Network discovery runs from this server and private BMC networks are reached only through DC agents; add those servers by IP under Assets and choose their DC agent.`,
+      );
+    }
     const validProtocols = new Set(Object.values(DiscoveryProtocol));
     const protocols = (dto.protocols ?? ['IPMI', 'REDFISH', 'SSH'])
       .map((p) => p.toUpperCase())

@@ -16,6 +16,8 @@ import monitoringConfig from './config/monitoring.config';
 import { PrismaModule } from './prisma/prisma.module';
 import { AppController } from './app.controller';
 import { HealthService } from './health.service';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { BmcAuditInterceptor } from './common/interceptors/bmc-audit.interceptor';
 import { AppService } from './app.service';
 
 import { AuthModule } from './modules/auth/auth.module';
@@ -128,6 +130,11 @@ import { AgentsModule } from './modules/agents/agents.module';
     NotificationsModule,
   ],
   controllers: [AppController],
-  providers: [AppService, HealthService],
+  providers: [
+    AppService,
+    HealthService,
+    // Audit trail for BMC operations (power, SEL, inventory, KVM, DC agents)
+    { provide: APP_INTERCEPTOR, useClass: BmcAuditInterceptor },
+  ],
 })
 export class AppModule {}

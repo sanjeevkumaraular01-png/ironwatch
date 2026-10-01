@@ -6,6 +6,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 
 @ApiTags('KVM')
 @ApiBearerAuth('JWT-auth')
@@ -19,6 +20,7 @@ export class KvmController {
     return this.kvmService.getSessions(orgId);
   }
 
+  @AuditBmc({ action: 'KVM_SESSION_OPEN', assetParam: 'assetId', bodyFields: ['port'] })
   @Post('assets/:assetId/session')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Create a new KVM session for an asset' })
@@ -38,6 +40,7 @@ export class KvmController {
     return this.kvmService.getSession(sessionId);
   }
 
+  @AuditBmc({ action: 'KVM_SESSION_CLOSE', resource: 'kvm-session', idParam: 'sessionId' })
   @Delete('sessions/:sessionId')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Terminate a KVM session' })

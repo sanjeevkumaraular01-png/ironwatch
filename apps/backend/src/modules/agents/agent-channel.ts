@@ -7,8 +7,11 @@ import { Duplex } from 'stream';
  * Each channel is one TCP connection the agent opened inside its data center.
  */
 export type ControlMessage =
-  | { t: 'hello'; token: string; version?: string; hostname?: string; networks?: string[] }
-  | { t: 'welcome'; agentId: string; name: string }
+  | { t: 'hello'; token: string; version?: string; hostname?: string; networks?: string[]; ports?: number[] }
+  | { t: 'welcome'; agentId: string; name: string; heartbeatSec?: number }
+  // Application-level heartbeat from the agent (WebSocket ping/pong covers the other direction)
+  | { t: 'ping'; ts?: number }
+  | { t: 'pong'; ts?: number }
   | { t: 'open'; ch: number; host: string; port: number }
   | { t: 'opened'; ch: number }
   | { t: 'close'; ch: number }

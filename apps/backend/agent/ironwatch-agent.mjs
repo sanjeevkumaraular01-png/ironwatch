@@ -16,12 +16,14 @@
  *   ALLOW_NETWORKS=10.12.12.0/24,10.11.12.0/24 \
  *   node ironwatch-agent.mjs
  *
- * Optional: AGENT_INSECURE_TLS=1 when IronWatch uses a self-signed certificate.
+ * Optional:
+ *   ALLOW_PORTS=443,5900   TCP ports it may open on BMCs (default 443,5900,5901,5902: Redfish + VNC)
+ *   AGENT_INSECURE_TLS=1   only when IronWatch uses a self-signed certificate
  */
 import net from 'node:net';
 import os from 'node:os';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 // ── Configuration (environment variables, or --url / --token / --allow flags) ─────────────────
 const argv = process.argv.slice(2);
@@ -35,6 +37,11 @@ const ALLOW = (flag('allow') ?? process.env.ALLOW_NETWORKS ?? '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
+
+const PORTS = (flag('ports') ?? process.env.ALLOW_PORTS ?? '443,5900,5901,5902')
+  .split(',')
+  .map((s) => Number(s.trim()))
+  .filter((n) => Number.isInteger(n) && n > 0 && n < 65536);
 
 if (process.env.AGENT_INSECURE_TLS === '1') process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
@@ -57,13 +64,27 @@ const nets = ALLOW.map((c) => {
   const mask = Number(bits) === 0 ? 0 : (0xffffffff << (32 - Number(bits))) >>> 0;
   return { net: (toInt(ip) & mask) >>> 0, mask };
 });
-const allowed = (host) => net.isIP(host) === 4 && nets.some((n) => ((toInt(host) & n.mask) >>> 0) === n.net);
+const allowedHost = (host) => net.isIP(host) === 4 && nets.some((n) => ((toInt(host) & n.mask) >>> 0) === n.net);
+const allowedPort = (port) => PORTS.includes(Number(port));
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 // ── Tunnel ─────────────────────────────────────────────────────────────────────────────────────
 let ws = null;
 let backoff = 1000;
+let heartbeatMs = 30_000;
+let lastPong = 0;
+
+// Own heartbeat: if IronWatch stops answering (dead link, server restart behind a proxy),
+// drop the socket and reconnect instead of waiting for TCP to notice.
+setInterval(() => {
+  if (!ws || ws.readyState !== WebSocket.OPEN || !lastPong) return;
+  if (Date.now() - lastPong > heartbeatMs * 3) {
+    reconnect(attempt, `no answer from IronWatch for ${Math.round((Date.now() - lastPong) / 1000)} s`);
+    return;
+  }
+  send({ t: 'ping', ts: Date.now() });
+}, 10_000).unref?.();
 const channels = new Map(); // channel id -> net.Socket
 
 function send(obj) {
@@ -85,9 +106,13 @@ function closeAll(reason) {
 }
 
 function openChannel({ ch, host, port }) {
-  if (!allowed(host)) {
+  if (!allowedHost(host)) {
     log(`refused ${host}:${port} (not in ALLOW_NETWORKS)`);
     return send({ t: 'error', ch, msg: `${host} is not in this agent's ALLOW_NETWORKS` });
+  }
+  if (!allowedPort(port)) {
+    log(`refused ${host}:${port} (port not in ALLOW_PORTS)`);
+    return send({ t: 'error', ch, msg: `port ${port} is not in this agent's ALLOW_PORTS (${PORTS.join(',')})` });
   }
   const sock = net.connect({ host, port });
   sock.setNoDelay(true);
@@ -117,7 +142,7 @@ function openChannel({ ch, host, port }) {
 }
 
 function probe({ id, host, port, timeoutMs }) {
-  if (!allowed(host)) return send({ t: 'probe-result', id, ok: false, msg: 'not allowed' });
+  if (!allowedHost(host) || !allowedPort(port)) return send({ t: 'probe-result', id, ok: false, msg: 'not allowed' });
   const started = Date.now();
   const sock = net.connect({ host, port });
   const done = (ok, msg) => {
@@ -131,9 +156,14 @@ function probe({ id, host, port, timeoutMs }) {
 
 function onControl(msg) {
   switch (msg.t) {
+    case 'pong':
+      lastPong = Date.now();
+      break;
     case 'welcome':
       backoff = 1000;
-      log(`connected to IronWatch as "${msg.name}" (allowed: ${ALLOW.join(', ')})`);
+      lastPong = Date.now();
+      heartbeatMs = Math.max(5, Number(msg.heartbeatSec) || 30) * 1000;
+      log(`connected to IronWatch as "${msg.name}" (networks: ${ALLOW.join(', ')}; ports: ${PORTS.join(',')})`);
       break;
     case 'open':
       openChannel(msg);
@@ -153,44 +183,80 @@ function onControl(msg) {
   }
 }
 
-function connect() {
-  log(`connecting to ${WS_URL} ...`);
-  ws = new WebSocket(WS_URL);
-  ws.binaryType = 'arraybuffer';
+let attempt = 0; // every connection attempt gets a number; events of older attempts are ignored
+let welcomed = false;
 
-  ws.addEventListener('open', () => {
-    send({ t: 'hello', token: TOKEN, version: VERSION, hostname: os.hostname(), networks: ALLOW });
+/** Abandon the current socket, whatever state it is in, and try again after a backoff. */
+function reconnect(gen, reason, delay = backoff) {
+  if (gen !== attempt) return; // a newer attempt is already running
+  attempt++;
+  welcomed = false;
+  lastPong = 0;
+  closeAll();
+  const old = ws;
+  ws = null;
+  try {
+    old?.close();
+  } catch {
+    // ignore
+  }
+  log(`${reason}; reconnecting in ${Math.round(delay / 1000)} s`);
+  setTimeout(connect, delay + Math.floor(Math.random() * 1000)); // jitter: many agents after an outage
+  backoff = Math.min(Math.max(backoff, 1000) * 2, 30_000);
+}
+
+function connect() {
+  const gen = ++attempt;
+  welcomed = false;
+  log(`connecting to ${WS_URL} ...`);
+  const sock = new WebSocket(WS_URL);
+  sock.binaryType = 'arraybuffer';
+  ws = sock;
+
+  // A failed handshake (e.g. HTTP 502 while IronWatch restarts) does not always raise an
+  // event on Node's WebSocket: give up on an attempt that is not welcomed in time.
+  const handshake = setTimeout(() => {
+    if (gen === attempt && !welcomed) reconnect(gen, 'no answer from IronWatch within 15 s');
+  }, 15_000);
+
+  sock.addEventListener('open', () => {
+    if (gen !== attempt) return;
+    send({ t: 'hello', token: TOKEN, version: VERSION, hostname: os.hostname(), networks: ALLOW, ports: PORTS });
   });
 
-  ws.addEventListener('message', (ev) => {
+  sock.addEventListener('message', (ev) => {
+    if (gen !== attempt) return;
     if (typeof ev.data === 'string') {
+      let msg;
       try {
-        onControl(JSON.parse(ev.data));
+        msg = JSON.parse(ev.data);
       } catch {
-        // ignore malformed control messages
+        return; // ignore malformed control messages
       }
+      if (msg.t === 'welcome') {
+        welcomed = true;
+        clearTimeout(handshake);
+      }
+      onControl(msg);
       return;
     }
     const buf = Buffer.from(ev.data);
     if (buf.length < 4) return;
-    const sock = channels.get(buf.readUInt32BE(0));
-    if (sock && !sock.destroyed) sock.write(buf.subarray(4));
+    const s = channels.get(buf.readUInt32BE(0));
+    if (s && !s.destroyed) s.write(buf.subarray(4));
   });
 
-  ws.addEventListener('close', (ev) => {
-    closeAll();
+  sock.addEventListener('close', (ev) => {
+    clearTimeout(handshake);
     if (ev.code === 4401) {
-      log(`IronWatch rejected this agent: ${ev.reason || 'bad token'}. Check AGENT_TOKEN; retrying in 60 s.`);
-      backoff = 60_000;
+      reconnect(gen, `IronWatch rejected this agent: ${ev.reason || 'bad token'}. Check AGENT_TOKEN`, 60_000);
     } else {
-      log(`disconnected (${ev.code}${ev.reason ? `: ${ev.reason}` : ''}); reconnecting in ${Math.round(backoff / 1000)} s`);
+      reconnect(gen, `disconnected (${ev.code}${ev.reason ? `: ${ev.reason}` : ''})`);
     }
-    setTimeout(connect, backoff);
-    backoff = Math.min(backoff * 2, 30_000);
   });
 
-  ws.addEventListener('error', () => {
-    // 'close' follows and schedules the reconnect
+  sock.addEventListener('error', () => {
+    // usually followed by 'close'; the handshake timer covers the cases where it is not
   });
 }
 

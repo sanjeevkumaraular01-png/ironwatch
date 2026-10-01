@@ -45,6 +45,7 @@ those needs `docker compose build frontend`.
 
 | Variable | Default | Notes |
 |---|---|---|
+| `PRIVATE_BMC_REQUIRES_AGENT` | `true` | Private BMC addresses (10.x, 172.16-31.x, 192.168.x, 100.64.x) are reached only through DC agents: no direct connection, probe or discovery scan from the VPS. Set `false` only when IronWatch itself runs inside the BMC network or behind a separately secured VPN. |
 | `MONITORING_INTERVAL_SECONDS` | `300` | How often every server's BMC is polled. |
 | `METRICS_RETENTION_DAYS` | `30` | Sensor history kept. |
 | `REDFISH_VERIFY_SSL` | `false` | Most BMCs use self-signed certificates. |

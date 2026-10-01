@@ -124,6 +124,9 @@ services:
       SECURITY_AUTO_BLOCK: ${SECURITY_AUTO_BLOCK:-true}
       SECURITY_ALLOWLIST: ${SECURITY_ALLOWLIST:-}
       SECURITY_IP_LOOKUP: ${SECURITY_IP_LOOKUP:-true}
+      # Private BMC addresses (10.x, 172.16-31.x, 192.168.x) are reached only through DC agents:
+      # no direct route from this server. false only if IronWatch runs inside the BMC network / a VPN.
+      PRIVATE_BMC_REQUIRES_AGENT: ${PRIVATE_BMC_REQUIRES_AGENT:-true}
     volumes:
       - uploads_data:/app/apps/backend/uploads
       - logs_data:/app/apps/backend/logs

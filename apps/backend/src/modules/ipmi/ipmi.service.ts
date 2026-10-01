@@ -4,6 +4,7 @@ import { promisify } from 'util';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { RedfishService, RedfishPowerAction } from '../redfish/redfish.service';
+import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
 
 const execFileAsync = promisify(execFile);
 
@@ -75,6 +76,12 @@ export class IpmiService {
 
     const host = asset.ipmiAddress || asset.ipAddress;
     if (!host) throw new BadRequestException('Asset has no IPMI/BMC or IP address configured');
+
+    // IPMI over LAN is UDP 623, which DC agents do not relay; callers fall back to Redfish
+    if (asset.agentId) {
+      throw new BadRequestException('IPMI over LAN is not relayed by DC agents. Add a Redfish credential for this server.');
+    }
+    await assertDirectBmcAllowed(host);
 
     return {
       host,

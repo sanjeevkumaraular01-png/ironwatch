@@ -9,6 +9,7 @@ import { AgentsService } from './agents.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Public } from '../../common/decorators/public.decorator';
+import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 
 class CreateAgentDto {
   @ApiProperty({ example: 'Yotta NM1 Mumbai' })
@@ -69,6 +70,7 @@ export class AgentsController {
     return this.agents.list(orgId);
   }
 
+  @AuditBmc({ action: 'AGENT_CREATE', resource: 'dc-agent', bodyFields: ['name', 'location'] })
   @Post()
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Add a DC agent; the response holds its token, shown only once' })
@@ -76,12 +78,14 @@ export class AgentsController {
     return this.agents.create(orgId, dto);
   }
 
+  @AuditBmc({ action: 'AGENT_UPDATE', resource: 'dc-agent', idParam: 'id', bodyFields: ['name', 'location'] })
   @Patch(':id')
   @Roles(OrgRole.ADMIN)
   update(@OrganizationId() orgId: string, @Param('id') id: string, @Body() dto: UpdateAgentDto) {
     return this.agents.update(orgId, id, dto);
   }
 
+  @AuditBmc({ action: 'AGENT_TOKEN_ROTATE', resource: 'dc-agent', idParam: 'id' })
   @Post(':id/rotate-token')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Issue a new token (the running agent must be restarted with it)' })
@@ -89,6 +93,7 @@ export class AgentsController {
     return this.agents.rotateToken(orgId, id);
   }
 
+  @AuditBmc({ action: 'AGENT_DELETE', resource: 'dc-agent', idParam: 'id' })
   @Delete(':id')
   @Roles(OrgRole.ADMIN)
   remove(@OrganizationId() orgId: string, @Param('id') id: string) {

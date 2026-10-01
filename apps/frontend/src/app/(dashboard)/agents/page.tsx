@@ -24,7 +24,8 @@ type Platform = 'linux' | 'docker' | 'windows';
 
 function installCommand(p: Platform, o: { server: string; api: string; token: string; networks: string; insecure: boolean }) {
   const script = `${o.api}/agents/script`;
-  const env = [`IRONWATCH_URL=${o.server}`, `AGENT_TOKEN=${o.token}`, `ALLOW_NETWORKS=${o.networks}`, ...(o.insecure ? ['AGENT_INSECURE_TLS=1'] : [])];
+  // ALLOW_PORTS: Redfish (443) and VNC KVM (5900-5902) only; the agent refuses every other port
+  const env = [`IRONWATCH_URL=${o.server}`, `AGENT_TOKEN=${o.token}`, `ALLOW_NETWORKS=${o.networks}`, 'ALLOW_PORTS=443,5900,5901,5902', ...(o.insecure ? ['AGENT_INSECURE_TLS=1'] : [])];
   if (p === 'linux') {
     return [
       '# Needs Node.js 22+  (Ubuntu/Debian: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs)',
@@ -44,6 +45,17 @@ function installCommand(p: Platform, o: { server: string; api: string; token: st
       'Restart=always',
       'RestartSec=5',
       'DynamicUser=yes',
+      'NoNewPrivileges=yes',
+      'ProtectSystem=strict',
+      'ProtectHome=yes',
+      'PrivateTmp=yes',
+      'PrivateDevices=yes',
+      'ProtectKernelTunables=yes',
+      'ProtectKernelModules=yes',
+      'ProtectControlGroups=yes',
+      'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX',
+      'CapabilityBoundingSet=',
+      'SystemCallArchitectures=native',
       '',
       '[Install]',
       'WantedBy=multi-user.target',
