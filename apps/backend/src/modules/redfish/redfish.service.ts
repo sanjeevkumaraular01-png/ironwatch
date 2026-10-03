@@ -179,17 +179,52 @@ export class RedfishService {
     }
   }
 
+  /**
+   * The hardware event log (SEL). Vendors file it under different log services, so the services on
+   * the system and the manager are listed and the hardware log is picked by name:
+   * Dell iDRAC Managers/…/Sel, HPE iLO Systems/1/IML, OpenBMC Systems/system/EventLog,
+   * Supermicro Systems/1/Log1, Lenovo XCC Systems/1/PlatformLog.
+   */
   async getEventLogs(assetId: string, orgId: string) {
-    // Hardware event log (SEL): Dell /Managers/iDRAC.Embedded.1/LogServices/Sel, most others /Managers/1/...
+    const systemPath = await this.firstMemberPath(assetId, orgId, '/Systems', '/Systems/1');
     const managerPath = await this.firstMemberPath(assetId, orgId, '/Managers', '/Managers/1');
-    try {
-      const log = await this.redfishGet(assetId, orgId, `${managerPath}/LogServices/Sel/Entries`);
-      return log.Members || log;
-    } catch {
-      const systemPath = await this.firstMemberPath(assetId, orgId, '/Systems', '/Systems/1');
-      const log = await this.redfishGet(assetId, orgId, `${systemPath}/LogServices/Log1/Entries`);
-      return log.Members || log;
+
+    const services: string[] = [];
+    for (const base of [systemPath, managerPath]) {
+      try {
+        const col = await this.redfishGet(assetId, orgId, `${base}/LogServices`);
+        for (const m of (col.Members ?? []) as Array<{ '@odata.id'?: string }>) {
+          if (m['@odata.id']) services.push(m['@odata.id'].replace('/redfish/v1', ''));
+        }
+      } catch {
+        // this resource has no LogServices collection
+      }
     }
+
+    const id = (p: string) => p.split('/').filter(Boolean).pop() ?? '';
+    const preference = [/^sel$/i, /^iml$/i, /^eventlog$/i, /^log1$/i, /^platformlog$/i, /^systemeventlog$/i, /sel|event/i];
+    const ranked = preference
+      .map((re) => services.find((s) => re.test(id(s))))
+      .filter((s): s is string => !!s);
+    // Older firmware without a LogServices listing: try the classic locations
+    const candidates = [...new Set([...ranked, `${managerPath}/LogServices/Sel`, `${systemPath}/LogServices/Log1`])];
+
+    let lastError: unknown;
+    for (const svc of candidates) {
+      try {
+        const log = await this.redfishGet(assetId, orgId, `${svc}/Entries`);
+        return log.Members || log;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    // Login, network or agent problems matter more than "no such log"
+    if (lastError && (!services.length || !/ResourceMissing|not found|404/i.test(lastError instanceof Error ? lastError.message : ''))) {
+      throw lastError;
+    }
+    throw new NotFoundException(
+      `This BMC offers no hardware event log over Redfish (log services found: ${services.map(id).join(', ') || 'none'})`,
+    );
   }
 
   /**
