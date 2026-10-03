@@ -369,7 +369,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** https.Agent whose sockets run through the DC agent (TLS is end-to-end to the BMC). */
-  httpsAgentFor(agentId: string): https.Agent {
+  httpsAgentFor(agentId: string, options: { keepAlive?: boolean; maxSockets?: number } = {}): https.Agent {
     const open = (host: string, port: number) => this.openViaAgent(agentId, host, port);
     class TunnelHttpsAgent extends https.Agent {
       override createConnection(options: https.RequestOptions & tls.ConnectionOptions, cb?: ConnectionCallback): Duplex | undefined {
@@ -385,7 +385,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
         return undefined;
       }
     }
-    return new TunnelHttpsAgent({ rejectUnauthorized: false, keepAlive: false });
+    return new TunnelHttpsAgent({ rejectUnauthorized: false, keepAlive: options.keepAlive ?? false, maxSockets: options.maxSockets ?? Infinity });
   }
 
   /** http.Agent for BMCs that serve plain HTTP, through the DC agent. */

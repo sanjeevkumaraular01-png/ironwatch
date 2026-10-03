@@ -127,6 +127,9 @@ services:
       # Private BMC addresses (10.x, 172.16-31.x, 192.168.x) are reached only through DC agents:
       # no direct route from this server. false only if IronWatch runs inside the BMC network / a VPN.
       PRIVATE_BMC_REQUIRES_AGENT: ${PRIVATE_BMC_REQUIRES_AGENT:-true}
+      # Where browsers reach the BMC web console port (nginx :9443 by default)
+      BMC_CONSOLE_PUBLIC_PORT: ${BMC_CONSOLE_PORT:-9443}
+      BMC_CONSOLE_PUBLIC_URL: ${BMC_CONSOLE_PUBLIC_URL:-}
     volumes:
       - uploads_data:/app/apps/backend/uploads
       - logs_data:/app/apps/backend/logs
@@ -240,6 +243,8 @@ services:
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
+      # BMC web consoles (iLO / iDRAC UI through IronWatch)
+      - "${BMC_CONSOLE_PORT:-9443}:9443"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null && nginx -t -q"]
       interval: 30s

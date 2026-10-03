@@ -77,6 +77,7 @@ Node.js 22+, outbound HTTPS to the IronWatch domain, and access to the BMC VLAN 
 | Hardware inventory (CPU, DIMMs, drives, NICs, PSUs, firmware) | Virtual media and firmware upload (the BMC would have to download from IronWatch) |
 | SEL / event log, BMC login history | |
 | KVM console (VNC 5900-5902) | |
+| BMC web console: the iLO / iDRAC / XClarity web UI incl. its HTML5 remote console, on port 9443 (button **Open BMC web console**) | |
 | Reachability monitoring and live status | |
 
 Give every server behind an agent a **Redfish** credential (all current iDRAC, iLO, XCC, OpenBMC).
@@ -105,3 +106,19 @@ The program is served at `/api/v1/agents/script`; the source is
 | Server error (503): `The DC agent for this server is offline` | Agent stopped or its link is down; `systemctl status ironwatch-agent`, `journalctl -u ironwatch-agent`. |
 | Agent never connects behind a proxy | The proxy must pass WebSockets on `/agent/ws` (nginx config included). |
 | Firewall drops | `journalctl -k | grep ironwatch-agent` on the agent machine. |
+
+## BMC web console (port 9443)
+
+**Open BMC web console** opens the BMC's own web interface through IronWatch, also for private
+addresses. IronWatch creates a console session for the logged-in user, the new tab follows a one-time
+link (valid 60 s) to , and every request and WebSocket of that tab is
+relayed through the server's DC agent. Details:
+
+- Sessions end after 30 minutes without activity or 8 hours in total, or when closed.
+- IronWatch's own login cookies are never forwarded to a BMC, and a BMC cannot overwrite them.
+- The BMC pages run on their own origin (port 9443), separate from the IronWatch UI.
+- Opening and closing are audited ( / , with path and request count).
+- Open port 9443/tcp in the VPS firewall (). Without a domain, one BMC console
+  per browser at a time works reliably (BMC cookies are per host); with a domain each BMC can later get
+  its own name.
+

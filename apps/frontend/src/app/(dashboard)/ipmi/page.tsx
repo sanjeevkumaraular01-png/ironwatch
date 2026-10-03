@@ -13,13 +13,13 @@ import {
   Fan,
   RefreshCw,
   ArrowLeft,
-  ExternalLink,
   Monitor,
   MemoryStick,
   FolderOpen,
   Loader2,
   Cpu,
 } from 'lucide-react';
+import { OpenBmcConsoleButton } from '@/components/servers/open-bmc-console';
 import { apiGet, apiPost } from '@/lib/api';
 import { useAssetEvents, useAssetSensors } from '@/hooks/use-assets';
 import { useFeatures } from '@/hooks/use-features';
@@ -29,7 +29,6 @@ import {
   PaneHeader,
   THUMBS_KEY,
   bmcAddress,
-  bmcWebUrl,
   readStore,
   statusLabel,
   type BrowserAsset,
@@ -202,9 +201,7 @@ function QuickLinks({ asset }: { asset: BrowserAsset }) {
           <Monitor className="h-3.5 w-3.5" /> KVM
         </Link>
       )}
-      <a href={bmcWebUrl(asset)} target="_blank" rel="noopener noreferrer" className={`${cls} col-span-2`}>
-        <ExternalLink className="h-3.5 w-3.5" /> Open BMC web UI
-      </a>
+      <OpenBmcConsoleButton assetId={asset.id} className={`${cls} col-span-2 disabled:opacity-60`} label="Open BMC web UI" />
     </div>
   );
 }

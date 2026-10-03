@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { OpenBmcConsoleButton } from '@/components/servers/open-bmc-console';
 import { apiGet, apiPost, apiDelete, apiPatch } from '@/lib/api';
 import { useAgents, suggestAgent } from '@/hooks/use-agents';
 import { useFeatures } from '@/hooks/use-features';
@@ -889,14 +890,10 @@ function KvmTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname:
               <Monitor className="h-4 w-4" />
               Launch KVM Console
             </a>
-            <a
-              href={`https://${ipmiAddress}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent transition-colors"
-            >
-              Open BMC web console
-            </a>
+            <OpenBmcConsoleButton
+              assetId={assetId}
+              className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent transition-colors disabled:opacity-60"
+            />
           </div>
         </div>
       ) : (

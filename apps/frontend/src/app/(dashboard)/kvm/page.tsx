@@ -5,7 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import type RFB from '@novnc/novnc/lib/rfb';
-import { Maximize2, Keyboard, Lock, Unlock, Loader2, KeyRound, ExternalLink, ArrowLeft, ImageOff } from 'lucide-react';
+import { Maximize2, Keyboard, Lock, Unlock, Loader2, KeyRound, ArrowLeft, ImageOff } from 'lucide-react';
+import { OpenBmcConsoleButton } from '@/components/servers/open-bmc-console';
 import { apiGet, apiPost, apiDelete } from '@/lib/api';
 import {
   ServerBrowser,
@@ -13,7 +14,6 @@ import {
   PaneHeader,
   THUMBS_KEY,
   bmcAddress,
-  bmcWebUrl,
   readStore,
   writeStore,
   type BrowserAsset,
@@ -400,14 +400,10 @@ function DetailsPane({
         <button onClick={onConnect} className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:opacity-90">
           <Lock className="h-4 w-4" /> Connect to KVM
         </button>
-        <a
-          href={bmcWebUrl(asset)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-border px-4 py-2.5 text-sm font-medium text-foreground hover:bg-accent"
-        >
-          <ExternalLink className="h-4 w-4" /> Open BMC web console
-        </a>
+        <OpenBmcConsoleButton
+          assetId={asset.id}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-border px-4 py-2.5 text-sm font-medium text-foreground hover:bg-accent disabled:opacity-60"
+        />
       </div>
     </div>
   );

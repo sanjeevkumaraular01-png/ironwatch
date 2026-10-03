@@ -42,6 +42,7 @@ import { EventsModule } from './modules/events/events.module';
 import { SecurityModule } from './modules/security/security.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { AgentsModule } from './modules/agents/agents.module';
+import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
 
 @Module({
   imports: [
@@ -108,6 +109,7 @@ import { AgentsModule } from './modules/agents/agents.module';
     SecurityModule,
     InventoryModule,
     AgentsModule,
+    BmcConsoleModule,
 
     // Feature modules
     AuthModule,
