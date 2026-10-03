@@ -111,14 +111,14 @@ The program is served at `/api/v1/agents/script`; the source is
 
 **Open BMC web console** opens the BMC's own web interface through IronWatch, also for private
 addresses. IronWatch creates a console session for the logged-in user, the new tab follows a one-time
-link (valid 60 s) to , and every request and WebSocket of that tab is
+link (valid 60 s) to `https://<IronWatch host>:9443`, and every request and WebSocket of that tab is
 relayed through the server's DC agent. Details:
 
 - Sessions end after 30 minutes without activity or 8 hours in total, or when closed.
 - IronWatch's own login cookies are never forwarded to a BMC, and a BMC cannot overwrite them.
 - The BMC pages run on their own origin (port 9443), separate from the IronWatch UI.
-- Opening and closing are audited ( / , with path and request count).
-- Open port 9443/tcp in the VPS firewall (). Without a domain, one BMC console
+- Opening and closing are audited (`BMC_CONSOLE_OPEN` / `BMC_CONSOLE_CLOSE`, with path and request count).
+- Open port 9443/tcp in the VPS firewall (`sudo ufw allow 9443/tcp`). Without a domain, one BMC console
   per browser at a time works reliably (BMC cookies are per host); with a domain each BMC can later get
   its own name.
 
