@@ -20,6 +20,13 @@ export function describeAxiosError(err: unknown, fallback: string): { status?: n
     if (status === 401) {
       return { status, message: 'The BMC rejected the username or password (HTTP 401). Check the Redfish credential under Credentials.' };
     }
+    if (status === 503) {
+      return {
+        status,
+        message:
+          "The BMC's Redfish service is not available (HTTP 503). Enable Redfish in the BMC's web interface (network services) or reset the BMC, then test again.",
+      };
+    }
     if (status === 403) {
       return { status, message: `The BMC account is not allowed to do this (HTTP 403)${raw ? `: ${raw}` : ''}. Give it the Operator or Administrator role.` };
     }
@@ -35,7 +42,7 @@ export function describeAxiosError(err: unknown, fallback: string): { status?: n
 export function bmcHttpError(prefix: string, message: string) {
   const text = `${prefix}: ${message}`;
   if (/DC agent .*offline|DC agent disconnected/i.test(message)) return new ServiceUnavailableException(text);
-  if (/ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNRESET|socket hang up|timeout|could not reach|not in this agent|ALLOW_PORTS|ALLOW_NETWORKS/i.test(message)) {
+  if (/ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNRESET|socket hang up|timeout|could not reach|not in this agent|ALLOW_PORTS|ALLOW_NETWORKS|HTTP 503/i.test(message)) {
     return new BadGatewayException(text);
   }
   return new InternalServerErrorException(text);
