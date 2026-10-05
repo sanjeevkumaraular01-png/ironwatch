@@ -8,6 +8,11 @@ import {
   IsOptional,
   IsString,
   ArrayMaxSize,
+  IsDateString,
+  IsInt,
+  Max,
+  Min,
+  ValidateIf,
   Matches,
   MaxLength,
 } from 'class-validator';
@@ -15,6 +20,8 @@ import { Transform } from 'class-transformer';
 import { AssetStatus, AssetType } from '@prisma/client';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { IsHostOrIp, trimString } from '../../../common/validators/is-host-or-ip';
+
+const emptyToNull = ({ value }: { value: unknown }) => (value === '' ? null : typeof value === 'string' ? value.trim() : value);
 
 export class CreateAssetDto {
   @ApiPropertyOptional({ example: 'server-001.lab.local' })
@@ -106,6 +113,36 @@ export class CreateAssetDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @ApiPropertyOptional({ example: 'WEB-000123', description: 'Company asset tag / inventory number' })
+  @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @MaxLength(64)
+  assetTag?: string;
+
+  @ApiPropertyOptional({ example: '2024-03-15', description: 'Purchase date (YYYY-MM-DD); empty clears it' })
+  @IsOptional()
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null)
+  @IsDateString({}, { message: 'purchaseDate must be a date like 2024-03-15' })
+  purchaseDate?: string | null;
+
+  @ApiPropertyOptional({ example: '2029-03-14', description: 'Warranty end date (YYYY-MM-DD); empty clears it' })
+  @IsOptional()
+  @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null)
+  @IsDateString({}, { message: 'warrantyExpiry must be a date like 2029-03-14' })
+  warrantyExpiry?: string | null;
+
+  @ApiPropertyOptional({ example: 2, description: 'Height in rack units (U)' })
+  @IsOptional()
+  @Transform(({ value }) => (value === '' || value === null ? null : typeof value === 'string' ? Number(value.replace(/U$/i, '')) : value))
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  heightU?: number | null;
 
   @ApiPropertyOptional({ type: [String], example: ['Production', 'GPU'] })
   @IsOptional()

@@ -7,6 +7,7 @@ import { RedfishService, describeAxiosError } from '../redfish/redfish.service';
 import {
   emptyInventory,
   HwInventory,
+  normalizeBoard,
   normalizeController,
   normalizeDrive,
   normalizeFirmware,
@@ -15,6 +16,7 @@ import {
   normalizePowerSupply,
   normalizeProcessor,
   normalizeSystem,
+  normalizeVolume,
   summarizeMemory,
 } from './inventory.normalizer';
 
@@ -138,7 +140,31 @@ export class InventoryService {
         const driveLinks = (Array.isArray(s.Drives) ? (s.Drives as R[]) : []).map(link).filter((l): l is string => !!l);
         const drives = await mapLimit(driveLinks, 6, (l) => get(l).catch(() => null));
         drives.filter((d): d is R => !!d).forEach((d) => inv.drives.push(normalizeDrive(d)));
+        // RAID volumes (logical drives) of this controller; not every BMC lists them
+        const volumesLink = link(s.Volumes);
+        if (volumesLink) {
+          const controllerName = (inline[0] && (typeof inline[0].Name === 'string' ? inline[0].Name : null)) ?? (typeof s.Name === 'string' ? s.Name : null);
+          const vols = await members(get, volumesLink).catch(() => [] as R[]);
+          vols.forEach((v) => inv.volumes.push(normalizeVolume(v, controllerName)));
+        }
       }
+    });
+
+    await section('board', async () => {
+      const chassisCol = await get('/Chassis');
+      const chassisLinks = ((chassisCol.Members as R[]) ?? []).map(link).filter((l): l is string => !!l);
+      // Prefer a dedicated baseboard entry when the BMC lists one, else the main chassis
+      const preferred = chassisLinks.find((l) => /baseboard|motherboard|mainboard/i.test(l)) ?? chassisLinks[0];
+      const chassis = preferred ? await get(preferred) : {};
+      let manager: R = {};
+      try {
+        const managers = await get('/Managers');
+        const m = link(((managers.Members as R[]) ?? [])[0]);
+        if (m) manager = await get(m);
+      } catch {
+        // BMC firmware stays unknown
+      }
+      inv.board = normalizeBoard(chassis, manager);
     });
 
     await section('network', async () => {
@@ -165,7 +191,7 @@ export class InventoryService {
         .sort((a, b) => a.name.localeCompare(b.name));
     });
 
-    if (!inv.system && Object.keys(errors).length >= 6) {
+    if (!inv.system && Object.keys(errors).length >= 7) {
       throw new BadRequestException(`Could not read the BMC: ${errors.system ?? Object.values(errors)[0]}`);
     }
 
@@ -183,6 +209,8 @@ export class InventoryService {
       if (!asset.vendor && s.manufacturer) patch.vendor = s.manufacturer;
       if (!asset.model && s.model) patch.model = s.model;
       if (s.biosVersion) patch.biosVersion = s.biosVersion;
+      const tag = s.assetTag ?? inv.board?.assetTag;
+      if (!asset.assetTag && tag && !/^(none|n\/a|unknown|default string|to be filled)/i.test(tag)) patch.assetTag = tag;
       if (Object.keys(patch).length) await this.prisma.asset.update({ where: { id: assetId }, data: patch });
     }
 

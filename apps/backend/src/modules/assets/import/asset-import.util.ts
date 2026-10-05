@@ -18,6 +18,10 @@ export const IMPORT_COLUMNS = [
   { key: 'datacenter', header: 'Datacenter', example: 'WDC-80', help: 'Site or data center name.', aliases: ['dc', 'site', 'location'] },
   { key: 'rack', header: 'Rack', example: 'B-14', help: 'Rack name or number.', aliases: ['rackname', 'rackno'] },
   { key: 'rackUnit', header: 'U', example: '18', help: 'Rack unit position, e.g. 18 or 18-19.', aliases: ['rackunit', 'unit', 'uposition', 'position'] },
+  { key: 'heightU', header: 'Height U', example: '2', help: 'Server height in rack units (for rack utilization).', aliases: ['height', 'heightinu', 'size', 'units'] },
+  { key: 'assetTag', header: 'Asset Tag', example: 'WEB-000123', help: 'Company asset / inventory number.', aliases: ['assetno', 'assetnumber', 'inventoryno', 'inventorynumber'] },
+  { key: 'purchaseDate', header: 'Purchase Date', example: '2024-03-15', help: 'YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY or an Excel date.', aliases: ['purchased', 'purchasedon', 'dateofpurchase', 'invoicedate'] },
+  { key: 'warrantyExpiry', header: 'Warranty Expiry', example: '2029-03-14', help: 'Warranty end date, same formats as Purchase Date.', aliases: ['warranty', 'warrantyend', 'warrantyenddate', 'warrantyuntil', 'supportend'] },
   { key: 'tags', header: 'Tags', example: 'Production, Compute', help: 'Comma-separated labels.', aliases: ['tag', 'labels'] },
   { key: 'reachedVia', header: 'Reached Via', example: '', help: 'DC agent name, or "direct". Empty = the agent whose networks contain the BMC address.', aliases: ['agent', 'dcagent', 'via'] },
 ] as const;
@@ -36,6 +40,10 @@ export interface NormalizedAsset {
   datacenter?: string;
   rack?: string;
   rackUnit?: string;
+  heightU?: number;
+  assetTag?: string;
+  purchaseDate?: string;
+  warrantyExpiry?: string;
   tags: string[];
   agentId?: string | null;
   agentName?: string;
@@ -89,7 +97,9 @@ export async function readSpreadsheet(buffer: Buffer, filename: string): Promise
     if (n <= headerRow) return;
     const values: RawRow['values'] = {};
     for (const [col, key] of columns) {
-      const text = (r.getCell(col).text ?? '').toString().trim();
+      const cell = r.getCell(col);
+      // Excel date cells arrive as Date objects; keep them as YYYY-MM-DD
+      const text = cell.value instanceof Date ? cell.value.toISOString().slice(0, 10) : (cell.text ?? '').toString().trim();
       if (text) values[key] = text;
     }
     // The template's sample rows are named EXAMPLE-...; never import them
@@ -110,6 +120,20 @@ function toType(type: string | undefined, vendor: string | undefined): AssetType
   if (v.startsWith('hp')) return 'ILO';
   if (v.startsWith('dell')) return 'IDRAC';
   return 'SERVER';
+}
+
+/** YYYY-MM-DD from "2024-03-15", "15-03-2024" or "15/03/2024" (day first, as written in India). */
+export function parseDay(s: string | undefined): string | null | undefined {
+  if (!s) return undefined;
+  const t = s.trim();
+  let y: number, m: number, d: number;
+  let mm = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (mm) [y, m, d] = [Number(mm[1]), Number(mm[2]), Number(mm[3])];
+  else if ((mm = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/))) [d, m, y] = [Number(mm[1]), Number(mm[2]), Number(mm[3])];
+  else return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d || y < 1990 || y > 2100) return null;
+  return date.toISOString().slice(0, 10);
 }
 
 const ipToInt = (ip: string) => ip.split('.').reduce((n, p) => n * 256 + Number(p), 0) >>> 0;
@@ -150,6 +174,14 @@ export function checkRows(rows: RawRow[], ctx: ImportContext): CheckedRow[] {
 
     const rackUnit = v.rackUnit?.replace(/^U\s*/i, '');
     if (rackUnit && !/^\d{1,2}(-\d{1,2})?$/.test(rackUnit)) messages.push(`U "${v.rackUnit}" should look like 18 or 18-19`);
+
+    const heightU = v.heightU ? Number(v.heightU.replace(/U$/i, '').trim()) : undefined;
+    if (heightU !== undefined && !(Number.isInteger(heightU) && heightU >= 1 && heightU <= 60)) messages.push(`Height U "${v.heightU}" should be a whole number from 1 to 60`);
+    const purchaseDate = parseDay(v.purchaseDate);
+    if (purchaseDate === null) messages.push(`Purchase Date "${v.purchaseDate}" is not a date (use 2024-03-15 or 15-03-2024)`);
+    const warrantyExpiry = parseDay(v.warrantyExpiry);
+    if (warrantyExpiry === null) messages.push(`Warranty Expiry "${v.warrantyExpiry}" is not a date (use 2029-03-14 or 14-03-2029)`);
+    if (v.assetTag && v.assetTag.length > 64) messages.push('Asset Tag is longer than 64 characters');
 
     const tags = (v.tags ?? '')
       .split(/[,;]/)
@@ -216,6 +248,10 @@ export function checkRows(rows: RawRow[], ctx: ImportContext): CheckedRow[] {
         ...(v.datacenter && { datacenter: v.datacenter.trim() }),
         ...(v.rack && { rack: v.rack.trim() }),
         ...(rackUnit && { rackUnit }),
+        ...(heightU && { heightU }),
+        ...(v.assetTag && { assetTag: v.assetTag.trim() }),
+        ...(purchaseDate && { purchaseDate }),
+        ...(warrantyExpiry && { warrantyExpiry }),
         tags,
         agentId,
         ...(agentName && { agentName }),

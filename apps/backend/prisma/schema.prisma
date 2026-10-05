@@ -3,7 +3,7 @@
 // ============================================================
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
   previewFeatures = ["fullTextSearch"]
 }
 
@@ -17,31 +17,31 @@ datasource db {
 // ============================================================
 
 model User {
-  id                   String    @id @default(cuid())
-  email                String    @unique
-  username             String    @unique
-  passwordHash         String?
-  firstName            String?
-  lastName             String?
-  avatarUrl            String?
-  isActive             Boolean   @default(true)
-  isSuperAdmin         Boolean   @default(false)
-  mfaEnabled           Boolean   @default(false)
-  mfaSecret            String?
-  mfaBackupCodes       String[]  @default([])
-  lastLoginAt          DateTime?
-  lastLoginIp          String?
-  failedLoginAttempts  Int       @default(0)
-  lockedUntil          DateTime?
-  passwordResetToken   String?
-  passwordResetExpiry  DateTime?
-  emailVerified        Boolean   @default(false)
-  emailVerifyToken     String?
-  authProvider         AuthProvider @default(LOCAL)
-  externalId           String?
-  preferences          Json      @default("{}")
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  id                  String       @id @default(cuid())
+  email               String       @unique
+  username            String       @unique
+  passwordHash        String?
+  firstName           String?
+  lastName            String?
+  avatarUrl           String?
+  isActive            Boolean      @default(true)
+  isSuperAdmin        Boolean      @default(false)
+  mfaEnabled          Boolean      @default(false)
+  mfaSecret           String?
+  mfaBackupCodes      String[]     @default([])
+  lastLoginAt         DateTime?
+  lastLoginIp         String?
+  failedLoginAttempts Int          @default(0)
+  lockedUntil         DateTime?
+  passwordResetToken  String?
+  passwordResetExpiry DateTime?
+  emailVerified       Boolean      @default(false)
+  emailVerifyToken    String?
+  authProvider        AuthProvider @default(LOCAL)
+  externalId          String?
+  preferences         Json         @default("{}")
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
 
   // Relations
   memberships          OrganizationMember[]
@@ -61,16 +61,16 @@ model User {
 }
 
 model Session {
-  id          String    @id @default(cuid())
-  userId      String
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  token       String    @unique
-  userAgent   String?
-  ipAddress   String?
-  isActive    Boolean   @default(true)
-  lastSeenAt  DateTime  @default(now())
-  expiresAt   DateTime
-  createdAt   DateTime  @default(now())
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token      String   @unique
+  userAgent  String?
+  ipAddress  String?
+  isActive   Boolean  @default(true)
+  lastSeenAt DateTime @default(now())
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
 
   @@index([userId])
   @@index([token])
@@ -79,16 +79,16 @@ model Session {
 }
 
 model RefreshToken {
-  id          String    @id @default(cuid())
-  userId      String
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tokenHash   String    @unique
-  family      String
-  isRevoked   Boolean   @default(false)
-  userAgent   String?
-  ipAddress   String?
-  expiresAt   DateTime
-  createdAt   DateTime  @default(now())
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  family    String
+  isRevoked Boolean  @default(false)
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 
   @@index([userId])
   @@index([tokenHash])
@@ -101,48 +101,49 @@ model RefreshToken {
 // ============================================================
 
 model Organization {
-  id          String    @id @default(cuid())
+  id          String   @id @default(cuid())
   name        String
-  slug        String    @unique
+  slug        String   @unique
   description String?
   logoUrl     String?
   website     String?
-  isActive    Boolean   @default(true)
-  plan        OrgPlan   @default(FREE)
-  settings    Json      @default("{}")
-  metadata    Json      @default("{}")
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  isActive    Boolean  @default(true)
+  plan        OrgPlan  @default(FREE)
+  settings    Json     @default("{}")
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   // Relations
-  members        OrganizationMember[]
-  teams          Team[]
-  projects       Project[]
-  assets         Asset[]
-  discoveryJobs  DiscoveryJob[]
-  alertRules     AlertRule[]
-  alertChannels  AlertChannel[]
-  vmMedia        VirtualMediaLibrary[]
-  proxmoxClusters ProxmoxCluster[]
-  securityEvents SecurityEvent[]
-  agents         Agent[]
+  members            OrganizationMember[]
+  teams              Team[]
+  projects           Project[]
+  assets             Asset[]
+  discoveryJobs      DiscoveryJob[]
+  alertRules         AlertRule[]
+  alertChannels      AlertChannel[]
+  vmMedia            VirtualMediaLibrary[]
+  proxmoxClusters    ProxmoxCluster[]
+  securityEvents     SecurityEvent[]
+  agents             Agent[]
+  inventorySnapshots InventorySnapshot[]
 
   @@index([slug])
   @@map("organizations")
 }
 
 model OrganizationMember {
-  id             String    @id @default(cuid())
+  id             String   @id @default(cuid())
   organizationId String
   userId         String
-  role           OrgRole   @default(MEMBER)
-  isActive       Boolean   @default(true)
+  role           OrgRole  @default(MEMBER)
+  isActive       Boolean  @default(true)
   invitedById    String?
-  joinedAt       DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  joinedAt       DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   teamMemberships TeamMember[]
 
   @@unique([organizationId, userId])
@@ -152,16 +153,16 @@ model OrganizationMember {
 }
 
 model Team {
-  id             String    @id @default(cuid())
+  id             String   @id @default(cuid())
   organizationId String
   name           String
   description    String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  members        TeamMember[]
-  projects       ProjectTeam[]
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members      TeamMember[]
+  projects     ProjectTeam[]
 
   @@index([organizationId])
   @@map("teams")
@@ -182,18 +183,18 @@ model TeamMember {
 }
 
 model Project {
-  id             String    @id @default(cuid())
+  id             String   @id @default(cuid())
   organizationId String
   name           String
   description    String?
   color          String?
-  isActive       Boolean   @default(true)
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  teams          ProjectTeam[]
-  assets         AssetProject[]
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  teams        ProjectTeam[]
+  assets       AssetProject[]
 
   @@index([organizationId])
   @@map("projects")
@@ -203,8 +204,8 @@ model ProjectTeam {
   projectId String
   teamId    String
 
-  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  team      Team    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team    Team    @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
   @@id([projectId, teamId])
   @@map("project_teams")
@@ -236,6 +237,12 @@ model Asset {
   rack            String?
   rackUnit        String?
   rackPosition    Int?
+  /// Height in rack units (U); used for rack utilization
+  heightU         Int?
+  /// Asset management (entered by people; the BMC does not know these)
+  assetTag        String?
+  purchaseDate    DateTime?
+  warrantyExpiry  DateTime?
   powerWatts      Float?
   notes           String?
   tags            String[]    @default([])
@@ -248,23 +255,23 @@ model Asset {
   updatedAt       DateTime    @updatedAt
 
   // Relations
-  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  credentials     AssetCredential[]
-  projects        AssetProject[]
-  metrics         MetricReading[]
-  eventLogs       EventLog[]
-  firmwareUpdates FirmwareUpdate[]
-  alertEvents     AlertEvent[]
-  mediaMounts     VirtualMediaMount[]
-  securityEvents  SecurityEvent[]
+  organization      Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  credentials       AssetCredential[]
+  projects          AssetProject[]
+  metrics           MetricReading[]
+  eventLogs         EventLog[]
+  firmwareUpdates   FirmwareUpdate[]
+  alertEvents       AlertEvent[]
+  mediaMounts       VirtualMediaMount[]
+  securityEvents    SecurityEvent[]
   hardwareInventory HardwareInventory?
   // DC agent that reaches this server's BMC; null = IronWatch connects directly
-  agentId         String?
-  agent           Agent?      @relation(fields: [agentId], references: [id], onDelete: SetNull)
-  ipmiData        IpmiAsset?
-  redfishData     RedfishAsset?
-  vmwareHostData  VMwareHost?
-  proxmoxNodeData ProxmoxNode?
+  agentId           String?
+  agent             Agent?              @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  ipmiData          IpmiAsset?
+  redfishData       RedfishAsset?
+  vmwareHostData    VMwareHost?
+  proxmoxNodeData   ProxmoxNode?
 
   @@index([organizationId])
   @@index([ipAddress])
@@ -312,18 +319,18 @@ model AssetProject {
 // ============================================================
 
 model IpmiAsset {
-  id              String    @id @default(cuid())
-  assetId         String    @unique
-  asset           Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  bmcVersion      String?
-  powerState      String?
-  bootDevice      String?
-  chassisStatus   Json?
-  lastPowerOnAt   DateTime?
-  lastPowerOffAt  DateTime?
-  lastPollAt      DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id             String    @id @default(cuid())
+  assetId        String    @unique
+  asset          Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  bmcVersion     String?
+  powerState     String?
+  bootDevice     String?
+  chassisStatus  Json?
+  lastPowerOnAt  DateTime?
+  lastPowerOffAt DateTime?
+  lastPollAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   @@map("ipmi_assets")
 }
@@ -333,23 +340,23 @@ model IpmiAsset {
 // ============================================================
 
 model RedfishAsset {
-  id                  String    @id @default(cuid())
-  assetId             String    @unique
-  asset               Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  redfishVersion      String?
-  systemId            String?
-  managerId           String?
-  chassisId           String?
-  powerState          String?
-  healthStatus        String?
-  biosVersion         String?
-  processorSummary    Json?
-  memorySummary       Json?
-  networkInterfaces   Json?
-  storage             Json?
-  lastPollAt          DateTime?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  id                String    @id @default(cuid())
+  assetId           String    @unique
+  asset             Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  redfishVersion    String?
+  systemId          String?
+  managerId         String?
+  chassisId         String?
+  powerState        String?
+  healthStatus      String?
+  biosVersion       String?
+  processorSummary  Json?
+  memorySummary     Json?
+  networkInterfaces Json?
+  storage           Json?
+  lastPollAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   @@map("redfish_assets")
 }
@@ -387,7 +394,7 @@ model VMwareHost {
 }
 
 model VMwareVM {
-  id              String     @id @default(cuid())
+  id              String      @id @default(cuid())
   hostId          String?
   host            VMwareHost? @relation(fields: [hostId], references: [id], onDelete: SetNull)
   vmMoId          String?
@@ -400,15 +407,15 @@ model VMwareVM {
   memoryMB        Int?
   diskGB          Float?
   ipAddress       String?
-  ipAddresses     String[]  @default([])
+  ipAddresses     String[]    @default([])
   toolsStatus     String?
   toolsVersion    String?
-  numSnapshots    Int?      @default(0)
+  numSnapshots    Int?        @default(0)
   overallStatus   String?
   annotation      String?
-  tags            String[]  @default([])
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  tags            String[]    @default([])
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
 
   @@index([hostId])
   @@map("vmware_vms")
@@ -419,17 +426,17 @@ model VMwareVM {
 // ============================================================
 
 model ProxmoxCluster {
-  id             String    @id @default(cuid())
+  id             String       @id @default(cuid())
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   name           String
   apiUrl         String
-  port           Int       @default(8006)
-  verifySsl      Boolean   @default(false)
-  isActive       Boolean   @default(true)
+  port           Int          @default(8006)
+  verifySsl      Boolean      @default(false)
+  isActive       Boolean      @default(true)
   lastSyncAt     DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   nodes ProxmoxNode[]
 
@@ -438,35 +445,35 @@ model ProxmoxCluster {
 }
 
 model ProxmoxNode {
-  id              String         @id @default(cuid())
-  assetId         String         @unique
-  asset           Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  clusterId       String?
-  cluster         ProxmoxCluster? @relation(fields: [clusterId], references: [id], onDelete: SetNull)
-  nodeName        String
-  status          String?
-  cpuCount        Int?
-  cpuUsage        Float?
-  totalMemory     BigInt?
-  usedMemory      BigInt?
-  totalDisk       BigInt?
-  usedDisk        BigInt?
-  pveVersion      String?
-  kernelVersion   String?
-  uptime          BigInt?
-  lastSyncAt      DateTime?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  id            String          @id @default(cuid())
+  assetId       String          @unique
+  asset         Asset           @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  clusterId     String?
+  cluster       ProxmoxCluster? @relation(fields: [clusterId], references: [id], onDelete: SetNull)
+  nodeName      String
+  status        String?
+  cpuCount      Int?
+  cpuUsage      Float?
+  totalMemory   BigInt?
+  usedMemory    BigInt?
+  totalDisk     BigInt?
+  usedDisk      BigInt?
+  pveVersion    String?
+  kernelVersion String?
+  uptime        BigInt?
+  lastSyncAt    DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
 
-  vms             ProxmoxVM[]
+  vms ProxmoxVM[]
 
   @@map("proxmox_nodes")
 }
 
 model ProxmoxVM {
-  id          String      @id @default(cuid())
+  id          String        @id @default(cuid())
   nodeId      String
-  node        ProxmoxNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  node        ProxmoxNode   @relation(fields: [nodeId], references: [id], onDelete: Cascade)
   vmId        Int
   name        String
   vmType      ProxmoxVmType @default(QEMU)
@@ -478,11 +485,11 @@ model ProxmoxVM {
   diskGB      Float?
   ipAddress   String?
   osType      String?
-  tags        String[]    @default([])
-  template    Boolean     @default(false)
+  tags        String[]      @default([])
+  template    Boolean       @default(false)
   uptime      BigInt?
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
 
   @@unique([nodeId, vmId])
   @@index([nodeId])
@@ -494,25 +501,25 @@ model ProxmoxVM {
 // ============================================================
 
 model DiscoveryJob {
-  id              String      @id @default(cuid())
+  id              String              @id @default(cuid())
   organizationId  String
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   createdById     String
-  createdBy       User        @relation(fields: [createdById], references: [id])
+  createdBy       User                @relation(fields: [createdById], references: [id])
   name            String
   cidrRange       String
   protocols       DiscoveryProtocol[] @default([])
-  status          JobStatus   @default(PENDING)
+  status          JobStatus           @default(PENDING)
   scheduleCron    String?
-  isScheduled     Boolean     @default(false)
+  isScheduled     Boolean             @default(false)
   lastRunAt       DateTime?
   nextRunAt       DateTime?
   totalHosts      Int?
   discoveredHosts Int?
   errorMessage    String?
-  options         Json        @default("{}")
-  createdAt       DateTime    @default(now())
-  updatedAt       DateTime    @updatedAt
+  options         Json                @default("{}")
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
 
   results DiscoveryResult[]
 
@@ -522,22 +529,22 @@ model DiscoveryJob {
 }
 
 model DiscoveryResult {
-  id              String           @id @default(cuid())
+  id              String       @id @default(cuid())
   jobId           String
-  job             DiscoveryJob     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  job             DiscoveryJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
   ipAddress       String
   hostname        String?
-  isOnline        Boolean          @default(false)
+  isOnline        Boolean      @default(false)
   responseTimeMs  Int?
   detectedType    AssetType?
   vendor          String?
   model           String?
-  openPorts       Int[]            @default([])
-  protocols       Json             @default("{}")
-  rawData         Json             @default("{}")
+  openPorts       Int[]        @default([])
+  protocols       Json         @default("{}")
+  rawData         Json         @default("{}")
   importedAssetId String?
   processedAt     DateTime?
-  createdAt       DateTime         @default(now())
+  createdAt       DateTime     @default(now())
 
   @@index([jobId])
   @@index([ipAddress])
@@ -572,17 +579,17 @@ model MetricReading {
 // ============================================================
 
 model EventLog {
-  id          String      @id @default(cuid())
-  assetId     String
-  asset       Asset       @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  source      LogSource
-  severity    LogSeverity @default(INFO)
-  eventId     String?
-  message     String
-  details     Json        @default("{}")
-  rawData     Json?
-  occurredAt  DateTime    @default(now())
-  createdAt   DateTime    @default(now())
+  id         String      @id @default(cuid())
+  assetId    String
+  asset      Asset       @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  source     LogSource
+  severity   LogSeverity @default(INFO)
+  eventId    String?
+  message    String
+  details    Json        @default("{}")
+  rawData    Json?
+  occurredAt DateTime    @default(now())
+  createdAt  DateTime    @default(now())
 
   @@index([assetId])
   @@index([source])
@@ -596,27 +603,27 @@ model EventLog {
 // ============================================================
 
 model AlertRule {
-  id              String         @id @default(cuid())
-  organizationId  String
-  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  createdById     String
-  createdBy       User           @relation(fields: [createdById], references: [id])
-  name            String
-  description     String?
-  metricType      MetricType?
-  condition       AlertCondition
-  threshold       Float?
-  thresholdUpper  Float?
-  severity        AlertSeverity  @default(WARNING)
-  isActive        Boolean        @default(true)
-  channelIds      String[]       @default([])
-  assetFilters    Json           @default("{}")
-  cooldownMinutes Int            @default(30)
-  evaluationWindow Int           @default(5)
-  notifyOnResolve Boolean        @default(true)
-  lastEvaluatedAt DateTime?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  id               String         @id @default(cuid())
+  organizationId   String
+  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdById      String
+  createdBy        User           @relation(fields: [createdById], references: [id])
+  name             String
+  description      String?
+  metricType       MetricType?
+  condition        AlertCondition
+  threshold        Float?
+  thresholdUpper   Float?
+  severity         AlertSeverity  @default(WARNING)
+  isActive         Boolean        @default(true)
+  channelIds       String[]       @default([])
+  assetFilters     Json           @default("{}")
+  cooldownMinutes  Int            @default(30)
+  evaluationWindow Int            @default(5)
+  notifyOnResolve  Boolean        @default(true)
+  lastEvaluatedAt  DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
 
   events AlertEvent[]
 
@@ -653,18 +660,18 @@ model AlertEvent {
 }
 
 model AlertChannel {
-  id             String      @id @default(cuid())
+  id             String       @id @default(cuid())
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   createdById    String
-  createdBy      User        @relation(fields: [createdById], references: [id])
+  createdBy      User         @relation(fields: [createdById], references: [id])
   name           String
   type           ChannelType
   config         Json
-  isActive       Boolean     @default(true)
+  isActive       Boolean      @default(true)
   testSentAt     DateTime?
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
   @@map("alert_channels")
@@ -709,7 +716,7 @@ model FirmwareUpdate {
 // ============================================================
 
 model VirtualMediaLibrary {
-  id             String    @id @default(cuid())
+  id             String       @id @default(cuid())
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   name           String
@@ -718,11 +725,11 @@ model VirtualMediaLibrary {
   filePath       String
   fileSize       BigInt
   checksum       String?
-  mediaType      MediaType @default(ISO)
-  isPublic       Boolean   @default(false)
+  mediaType      MediaType    @default(ISO)
+  isPublic       Boolean      @default(false)
   uploadedById   String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   mounts VirtualMediaMount[]
 
@@ -731,17 +738,17 @@ model VirtualMediaLibrary {
 }
 
 model VirtualMediaMount {
-  id          String              @id @default(cuid())
-  mediaId     String
-  media       VirtualMediaLibrary @relation(fields: [mediaId], references: [id], onDelete: Cascade)
-  assetId     String
-  asset       Asset               @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  status      MountStatus         @default(MOUNTING)
-  mountedAt   DateTime?
-  unmountedAt DateTime?
+  id           String              @id @default(cuid())
+  mediaId      String
+  media        VirtualMediaLibrary @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  assetId      String
+  asset        Asset               @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  status       MountStatus         @default(MOUNTING)
+  mountedAt    DateTime?
+  unmountedAt  DateTime?
   errorMessage String?
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
 
   @@index([mediaId])
   @@index([assetId])
@@ -974,7 +981,7 @@ enum MountStatus {
 
 enum SecuritySource {
   IRONWATCH // attempts against this application (login page, API)
-  BMC       // attempts recorded in a server's BMC log (iDRAC, iLO, ...)
+  BMC // attempts recorded in a server's BMC log (iDRAC, iLO, ...)
 }
 
 enum SecurityEventType {
@@ -1087,4 +1094,18 @@ model Agent {
 
   @@index([organizationId])
   @@map("agents")
+}
+
+/// Daily totals of an organization's hardware inventory, for growth forecasts
+model InventorySnapshot {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  takenAt        DateTime     @default(now())
+  day            String // YYYY-MM-DD, one snapshot per organization per day
+  data           Json
+
+  @@unique([organizationId, day])
+  @@index([organizationId, takenAt])
+  @@map("inventory_snapshots")
 }

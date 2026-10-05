@@ -3,7 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { AssetType, CredentialType, OrgRole } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDateString, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import type { Response } from 'express';
 import { AssetImportService } from './asset-import.service';
 import { MAX_IMPORT_ROWS } from './asset-import.util';
@@ -30,6 +30,9 @@ class BulkSetDto {
   @IsOptional() @IsString() @MaxLength(150) model?: string;
   /** DC agent id, or "" for direct */
   @IsOptional() @IsString() agentId?: string;
+  @IsOptional() @IsDateString() purchaseDate?: string;
+  @IsOptional() @IsDateString() warrantyExpiry?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(60) heightU?: number;
 }
 
 class BulkUpdateDto {

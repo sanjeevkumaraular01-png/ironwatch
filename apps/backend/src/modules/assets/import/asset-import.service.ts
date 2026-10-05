@@ -16,7 +16,7 @@ export interface ImportCredential {
 
 export interface BulkUpdate {
   ids: string[];
-  set?: { datacenter?: string; rack?: string; type?: AssetType; vendor?: string; model?: string; agentId?: string | null };
+  set?: { datacenter?: string; rack?: string; type?: AssetType; vendor?: string; model?: string; agentId?: string | null; purchaseDate?: string; warrantyExpiry?: string; heightU?: number };
   addTags?: string[];
   removeTags?: string[];
 }
@@ -143,6 +143,9 @@ export class AssetImportService {
       ...(set.vendor !== undefined && { vendor: clean(set.vendor) }),
       ...(set.model !== undefined && { model: clean(set.model) }),
       ...(set.agentId !== undefined && { agentId: set.agentId || null }),
+      ...(set.purchaseDate && { purchaseDate: new Date(set.purchaseDate) }),
+      ...(set.warrantyExpiry && { warrantyExpiry: new Date(set.warrantyExpiry) }),
+      ...(set.heightU && { heightU: set.heightU }),
     };
 
     const add = (dto.addTags ?? []).map((t) => t.trim()).filter((t) => t && t.length <= 32);

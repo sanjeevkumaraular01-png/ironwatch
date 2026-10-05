@@ -33,6 +33,8 @@ export interface HwProcessor extends HwHealth {
   cores: number | null;
   threads: number | null;
   maxSpeedMHz: number | null;
+  /** e.g. "3rd Gen Xeon Scalable (Ice Lake)", derived from the model name */
+  generation: string | null;
 }
 
 export interface HwMemory extends HwHealth {
@@ -77,6 +79,28 @@ export interface HwNic extends HwHealth {
   speedMbps: number | null;
   linkStatus: string | null;
   ipv4: string[];
+  /** VLAN ids the BMC reports for this port (often none: VLANs usually live in the OS) */
+  vlanIds: number[];
+}
+
+export interface HwVolume extends HwHealth {
+  id: string;
+  name: string | null;
+  raidType: string | null; // RAID0, RAID1, RAID5, ...
+  capacityGB: number | null;
+  driveIds: string[];
+  controller: string | null;
+}
+
+/** Motherboard / chassis identity (the BMC's view of the board). */
+export interface HwBoard {
+  manufacturer: string | null;
+  model: string | null;
+  serialNumber: string | null;
+  partNumber: string | null;
+  assetTag: string | null;
+  bmcFirmware: string | null;
+  bmcModel: string | null;
 }
 
 export interface HwPowerSupply extends HwHealth {
@@ -101,6 +125,8 @@ export interface HwInventory {
   memorySummary: string | null; // "12 × 32 GB DDR4-2933 RDIMM"
   controllers: HwController[];
   drives: HwDrive[];
+  volumes: HwVolume[];
+  board: HwBoard | null;
   network: HwNic[];
   powerSupplies: HwPowerSupply[];
   firmware: HwFirmware[];
@@ -146,6 +172,7 @@ export function normalizeProcessor(r: R): HwProcessor {
     cores: num(r.TotalCores),
     threads: num(r.TotalThreads),
     maxSpeedMHz: num(r.MaxSpeedMHz) ?? num(r.OperatingSpeedMHz),
+    generation: cpuGeneration(str(r.Model), str(r.Manufacturer)),
   };
 }
 
@@ -226,6 +253,11 @@ export function normalizeNic(r: R): HwNic {
     speedMbps: num(r.SpeedMbps),
     linkStatus: str(r.LinkStatus),
     ipv4,
+    vlanIds: (() => {
+      const v = obj(r.VLAN);
+      const id = num(v.VLANId);
+      return v.VLANEnable !== false && id !== null && id > 0 ? [id] : [];
+    })(),
   };
 }
 
@@ -247,6 +279,71 @@ export function normalizeFirmware(r: R): HwFirmware | null {
   return { name, version: str(r.Version), updateable: typeof r.Updateable === 'boolean' ? r.Updateable : null };
 }
 
+const raidFromVolumeType = (t: string | null) =>
+  t === 'Mirrored' ? 'RAID1' : t === 'StripedWithParity' ? 'RAID5' : t === 'NonRedundant' ? 'RAID0' : t === 'SpannedMirrors' ? 'RAID10' : t;
+
+export function normalizeVolume(r: R, controller: string | null): HwVolume {
+  const bytes = num(r.CapacityBytes);
+  const links = obj(r.Links);
+  const drives = Array.isArray(links.Drives) ? (links.Drives as unknown[]) : [];
+  return {
+    ...health(r),
+    id: str(r.Id) ?? str(r.Name) ?? 'Volume',
+    name: str(r.Name) ?? str(r.DisplayName),
+    raidType: str(r.RAIDType) ?? raidFromVolumeType(str(r.VolumeType)),
+    capacityGB: bytes ? Math.round(bytes / 1e9) : null,
+    driveIds: drives
+      .map((d) => str(obj(d)['@odata.id'])?.split('/').filter(Boolean).pop() ?? null)
+      .filter((d): d is string => !!d),
+    controller,
+  };
+}
+
+export function normalizeBoard(chassis: R, manager: R): HwBoard {
+  return {
+    manufacturer: str(chassis.Manufacturer),
+    model: str(chassis.Model),
+    serialNumber: str(chassis.SerialNumber),
+    partNumber: str(chassis.PartNumber),
+    assetTag: str(chassis.AssetTag),
+    bmcFirmware: str(manager.FirmwareVersion),
+    bmcModel: str(manager.Model),
+  };
+}
+
+const ordinal = (n: number) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`;
+
+/** CPU family / generation from the model string (Intel Xeon, AMD EPYC, Arm); null when unknown. */
+export function cpuGeneration(model: string | null, manufacturer: string | null = null): string | null {
+  if (!model) return null;
+  const m = model.replace(/\((R|TM)\)|®|™/gi, ' ').replace(/\s+/g, ' ');
+
+  const epyc = m.match(/EPYC\s*(\d)(\d)(\d)(\d)/i);
+  if (epyc) {
+    const gen = Number(epyc[4]);
+    const names: Record<number, string> = { 1: 'Naples', 2: 'Rome', 3: 'Milan', 4: epyc[1] === '8' ? 'Siena' : 'Genoa', 5: 'Turin' };
+    return `${ordinal(gen)} Gen AMD EPYC${names[gen] ? ` (${names[gen]})` : ''}`;
+  }
+  const xeon6 = m.match(/Xeon\s*6\d{3}([PE])/i);
+  if (xeon6) return xeon6[1].toUpperCase() === 'E' ? 'Xeon 6 (Sierra Forest)' : 'Xeon 6 (Granite Rapids)';
+
+  const scalable = m.match(/Xeon\s*(?:Platinum|Gold|Silver|Bronze)\s*(\d)(\d)\d{2}/i);
+  if (scalable) {
+    const gen = Number(scalable[2]);
+    const names: Record<number, string> = { 1: 'Skylake', 2: 'Cascade Lake', 3: 'Ice Lake', 4: 'Sapphire Rapids', 5: 'Emerald Rapids' };
+    return names[gen] ? `${ordinal(gen)} Gen Xeon Scalable (${names[gen]})` : 'Xeon Scalable';
+  }
+  const e5 = m.match(/Xeon\s*(?:CPU\s*)?E([57])-\d{4}\w?\s*v(\d)/i);
+  if (e5) {
+    const names: Record<string, string> = { '2': 'Ivy Bridge', '3': 'Haswell', '4': 'Broadwell' };
+    return `Xeon E${e5[1]} v${e5[2]}${names[e5[2]] ? ` (${names[e5[2]]})` : ''}`;
+  }
+  if (/Xeon\s*(?:CPU\s*)?E-2\d{3}/i.test(m)) return 'Xeon E-2000';
+  if (/Grace/i.test(m)) return 'NVIDIA Grace (Arm)';
+  if (/Ampere|Altra/i.test(m) || /Ampere/i.test(manufacturer ?? '')) return 'Ampere Altra (Arm)';
+  return null;
+}
+
 export function emptyInventory(): HwInventory {
-  return { system: null, processors: [], memory: [], memorySummary: null, controllers: [], drives: [], network: [], powerSupplies: [], firmware: [] };
+  return { system: null, processors: [], memory: [], memorySummary: null, controllers: [], drives: [], volumes: [], board: null, network: [], powerSupplies: [], firmware: [] };
 }

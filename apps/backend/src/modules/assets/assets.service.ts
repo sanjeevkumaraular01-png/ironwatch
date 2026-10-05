@@ -5,6 +5,12 @@ import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { CreateAssetDto, UpdateAssetDto, AssetFilterDto } from './dto/asset.dto';
 import { AuditService } from '../audit/audit.service';
 
+/** Date-only strings (2024-03-15) from the API become Dates; null clears the field. */
+function withDates<T extends { purchaseDate?: string | null; warrantyExpiry?: string | null }>(dto: T) {
+  const toDate = (v: string | null | undefined) => (v === undefined ? undefined : v === null ? null : new Date(v));
+  return { ...dto, purchaseDate: toDate(dto.purchaseDate), warrantyExpiry: toDate(dto.warrantyExpiry) };
+}
+
 @Injectable()
 export class AssetsService {
   constructor(
@@ -113,7 +119,7 @@ export class AssetsService {
     const resolvedAgentId = await this.resolveAgentId(orgId, agentId);
     const asset = await this.prisma.asset.create({
       data: {
-        ...rest,
+        ...withDates(rest),
         ...(resolvedAgentId && { agentId: resolvedAgentId }),
         assetType: type,
         organizationId: orgId,
@@ -140,7 +146,7 @@ export class AssetsService {
 
     const asset = await this.prisma.asset.update({
       where: { id },
-      data: { ...rest, ...(type && { assetType: type }), ...(resolvedAgentId !== undefined && { agentId: resolvedAgentId }) },
+      data: { ...withDates(rest), ...(type && { assetType: type }), ...(resolvedAgentId !== undefined && { agentId: resolvedAgentId }) },
     });
 
     void this.auditService.log({
