@@ -105,7 +105,10 @@ describe('reports', () => {
   const invs = new Map([[row.id, inventory()]]);
 
   it('builds the four reports', () => {
-    expect(buildReport('servers', [row], invs).rows[0][2]).toBe('2 × Intel(R) Xeon(R) Gold 6338 CPU @ 2.00GHz (64C/128T)');
+    const servers = buildReport('servers', [row], invs);
+    expect(servers.rows[0][2]).toBe('2 × Intel(R) Xeon(R) Gold 6338 CPU @ 2.00GHz (64C/128T)');
+    expect(servers.rows[0]).toHaveLength(servers.columns.length);
+    expect(String(servers.rows[0][5])).toContain('S/N');
     const mem = buildReport('memory', [row], invs);
     expect(mem.rows).toHaveLength(6);
     expect(mem.rows[4][2]).toBe('Empty');

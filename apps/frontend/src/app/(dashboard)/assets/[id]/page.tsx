@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -9,7 +9,7 @@ import { apiGet, apiPost, apiDelete, apiPatch } from '@/lib/api';
 import { useAgents, suggestAgent } from '@/hooks/use-agents';
 import { useFeatures } from '@/hooks/use-features';
 import { HardwareInventory } from '@/components/assets/hardware-inventory';
-import { DatacenterField, RackField, TagsField, EditableField, TypeField, addressCheck } from '@/components/assets/asset-location-fields';
+import { DatacenterField, RackField, TagsField, EditableField, TypeField, WarrantyText, addressCheck } from '@/components/assets/asset-location-fields';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
@@ -65,6 +65,11 @@ export default function AssetDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState('overview');
+  // Links such as /assets/:id?tab=hardware open that tab
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    if (tab && TABS.some((t) => t.value === tab)) setActiveTab(tab);
+  }, []);
   const powerAction = useAssetPowerAction();
   const { isEnabled } = useFeatures();
 
@@ -283,6 +288,10 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
     { label: 'Datacenter', value: <DatacenterField assetId={asset.id} value={asset.datacenter} /> },
     { label: 'Rack', value: <RackField assetId={asset.id} rack={asset.rack} rackUnit={asset.rackUnit} /> },
     { label: 'Tags', value: <TagsField assetId={asset.id} tags={asset.tags} /> },
+    { label: 'Height', value: <EditableField assetId={asset.id} field="heightU" label="Height (U)" inputType="number" value={asset.heightU != null ? String(asset.heightU) : ''} placeholder="2" display={asset.heightU ? `${asset.heightU}U` : undefined} validate={(v) => (/^\d+$/.test(v) && +v >= 1 && +v <= 60 ? null : 'Whole number from 1 to 60')} /> },
+    { label: 'Asset Tag', value: <EditableField assetId={asset.id} field="assetTag" label="Asset tag" value={asset.assetTag} placeholder="WEB-000123" maxLength={64} mono /> },
+    { label: 'Purchase Date', value: <EditableField assetId={asset.id} field="purchaseDate" label="Purchase date" inputType="date" value={asset.purchaseDate?.slice(0, 10)} /> },
+    { label: 'Warranty Expiry', value: <EditableField assetId={asset.id} field="warrantyExpiry" label="Warranty expiry" inputType="date" value={asset.warrantyExpiry?.slice(0, 10)} display={asset.warrantyExpiry ? <WarrantyText date={asset.warrantyExpiry} /> : undefined} /> },
     { label: 'Last Seen', value: (asset.lastSeenAt ?? asset.lastSeen) ? formatDistanceToNow(new Date((asset.lastSeenAt ?? asset.lastSeen) as string), { addSuffix: true }) : '—' },
     { label: 'Created', value: format(new Date(asset.createdAt), 'PPpp') },
     { label: 'Updated', value: format(new Date(asset.updatedAt), 'PPpp') },

@@ -218,6 +218,12 @@ export function HardwareInventory({
               ['Host name', s?.hostName],
               ['UUID', s?.uuid],
               ['Power', s?.powerState],
+              ['Board / chassis', [inv.board?.manufacturer, inv.board?.model].filter(Boolean).join(' ') || null],
+              ['Board serial', inv.board?.serialNumber],
+              ['Board part number', inv.board?.partNumber],
+              ['Asset tag (BMC)', s?.assetTag ?? inv.board?.assetTag],
+              ['BMC firmware', [inv.board?.bmcModel, inv.board?.bmcFirmware].filter(Boolean).join(' ') || null],
+              ['CPU generation', inv.processors.find((p) => p.generation)?.generation],
             ].map(([k, v]) => (
               <div key={k as string} className="flex justify-between gap-4 border-b border-border py-2 last:border-0">
                 <dt className="text-muted-foreground">{k}</dt>
@@ -225,6 +231,9 @@ export function HardwareInventory({
               </div>
             ))}
           </dl>
+          <p className="text-xs text-muted-foreground">
+            The BMC reports hardware, not what the operating system does with it: CPU usage, used/free RAM, disk usage, VLANs and NIC bonding inside the OS are not visible here.
+          </p>
         </div>
       )}
 
@@ -274,11 +283,12 @@ export function HardwareInventory({
       )}
 
       {section === 'processors' && (
-        <Table head={['Socket', 'Model', 'Cores', 'Threads', 'Max speed', 'Health']}>
+        <Table head={['Socket', 'Model', 'Generation', 'Cores', 'Threads', 'Max speed', 'Health']}>
           {inv.processors.map((p) => (
             <tr key={p.id}>
               <td className={`${td} font-medium`}>{dash(p.socket)}</td>
               <td className={td}>{dash(p.model)}</td>
+              <td className={td}>{dash(p.generation ?? null)}</td>
               <td className={td}>{dash(p.cores)}</td>
               <td className={td}>{dash(p.threads)}</td>
               <td className={`${td} whitespace-nowrap`}>{p.maxSpeedMHz ? `${(p.maxSpeedMHz / 1000).toFixed(2)} GHz` : '—'}</td>
@@ -302,10 +312,28 @@ export function HardwareInventory({
               ))}
             </Table>
           )}
-          <Table head={['Drive', 'Model', 'Capacity', 'Type', 'Interface', 'Life left', 'Serial', 'Firmware', 'Health']}>
+          {(inv.volumes ?? []).length > 0 && (
+            <Table head={['RAID volume', 'RAID level', 'Capacity', 'Drives', 'Controller', 'Health']}>
+              {(inv.volumes ?? []).map((v) => (
+                <tr key={v.id}>
+                  <td className={`${td} font-medium`}>{dash(v.name ?? v.id)}</td>
+                  <td className={td}>{dash(v.raidType)}</td>
+                  <td className={`${td} whitespace-nowrap`}>{v.capacityGB ? tb(v.capacityGB) : '—'}</td>
+                  <td className={td}>{v.driveIds.length || '—'}</td>
+                  <td className={td}>{dash(v.controller)}</td>
+                  <td className={td}><HealthBadge health={v.health} state={v.state} /></td>
+                </tr>
+              ))}
+            </Table>
+          )}
+          <Table head={['Drive', 'RAID group', 'Model', 'Capacity', 'Type', 'Interface', 'Life left', 'Serial', 'Firmware', 'Health']}>
             {inv.drives.map((d) => (
               <tr key={d.id}>
                 <td className={`${td} font-medium`}>{dash(d.name ?? d.id)}</td>
+                <td className={td}>
+                  {(inv.volumes ?? []).filter((v) => v.driveIds.includes(d.id)).map((v) => `${v.name ?? v.id}${v.raidType ? ` (${v.raidType})` : ''}`).join(', ') ||
+                    ((inv.volumes ?? []).length ? 'Unassigned' : '—')}
+                </td>
                 <td className={td}>{dash(d.model)}</td>
                 <td className={`${td} whitespace-nowrap`}>{d.capacityGB ? tb(d.capacityGB) : '—'}</td>
                 <td className={td}>{dash(d.mediaType)}</td>
@@ -321,7 +349,7 @@ export function HardwareInventory({
       )}
 
       {section === 'network' && (
-        <Table head={['Port', 'MAC address', 'Speed', 'Link', 'IPv4', 'Health']}>
+        <Table head={['Port', 'MAC address', 'Speed', 'Link', 'IPv4', 'VLAN', 'Health']}>
           {inv.network.map((n) => (
             <tr key={n.id}>
               <td className={`${td} font-medium`}>{dash(n.name ?? n.id)}</td>
@@ -333,6 +361,7 @@ export function HardwareInventory({
                 </span>
               </td>
               <td className={`${td} ${mono}`}>{n.ipv4.join(', ') || '—'}</td>
+              <td className={td}>{n.vlanIds?.length ? n.vlanIds.join(', ') : '—'}</td>
               <td className={td}><HealthBadge health={n.health} state={n.state} /></td>
             </tr>
           ))}

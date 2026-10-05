@@ -23,6 +23,10 @@ export interface Asset {
   datacenter?: string;
   rack?: string;
   rackUnit?: string | number;
+  heightU?: number | null;
+  assetTag?: string | null;
+  purchaseDate?: string | null;
+  warrantyExpiry?: string | null;
   tags: string[];
   lastSeen?: string;
   lastSeenAt?: string;

@@ -19,11 +19,11 @@ const splitTags = (s: string) => s.split(',').map((t) => t.trim()).filter(Boolea
 export function BulkEditDialog({ ids, open, onOpenChange, onDone }: { ids: string[]; open: boolean; onOpenChange: (o: boolean) => void; onDone?: () => void }) {
   const qc = useQueryClient();
   const { data: agents } = useAgents();
-  const [f, setF] = useState({ datacenter: '', rack: '', type: KEEP, vendor: '', model: '', agent: KEEP, addTags: '', removeTags: '' });
+  const [f, setF] = useState({ datacenter: '', rack: '', type: KEEP, vendor: '', model: '', agent: KEEP, heightU: '', purchaseDate: '', warrantyExpiry: '', addTags: '', removeTags: '' });
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (open) setF({ datacenter: '', rack: '', type: KEEP, vendor: '', model: '', agent: KEEP, addTags: '', removeTags: '' });
+    if (open) setF({ datacenter: '', rack: '', type: KEEP, vendor: '', model: '', agent: KEEP, heightU: '', purchaseDate: '', warrantyExpiry: '', addTags: '', removeTags: '' });
   }, [open]);
 
   const set = {
@@ -33,6 +33,9 @@ export function BulkEditDialog({ ids, open, onOpenChange, onDone }: { ids: strin
     ...(f.vendor.trim() && { vendor: f.vendor.trim() }),
     ...(f.model.trim() && { model: f.model.trim() }),
     ...(f.agent !== KEEP && { agentId: f.agent }),
+    ...(/^\d+$/.test(f.heightU) && +f.heightU >= 1 && +f.heightU <= 60 && { heightU: Number(f.heightU) }),
+    ...(f.purchaseDate && { purchaseDate: f.purchaseDate }),
+    ...(f.warrantyExpiry && { warrantyExpiry: f.warrantyExpiry }),
   };
   const addTags = splitTags(f.addTags);
   const removeTags = splitTags(f.removeTags);
@@ -107,6 +110,10 @@ export function BulkEditDialog({ ids, open, onOpenChange, onDone }: { ids: strin
             )}
             {field('bulk-vendor', 'Vendor', <input id="bulk-vendor" value={f.vendor} maxLength={100} onChange={(e) => setF({ ...f, vendor: e.target.value })} placeholder="keep" className={inputCls} />)}
             {field('bulk-model', 'Model', <input id="bulk-model" value={f.model} maxLength={150} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder="keep" className={inputCls} />)}
+            {field('bulk-height', 'Height (U)', <input id="bulk-height" type="number" min={1} max={60} value={f.heightU} onChange={(e) => setF({ ...f, heightU: e.target.value })} placeholder="keep" className={inputCls} />)}
+            <div className="hidden sm:block" />
+            {field('bulk-purchase', 'Purchase date', <input id="bulk-purchase" type="date" value={f.purchaseDate} onChange={(e) => setF({ ...f, purchaseDate: e.target.value })} className={inputCls} />)}
+            {field('bulk-warranty', 'Warranty expiry', <input id="bulk-warranty" type="date" value={f.warrantyExpiry} onChange={(e) => setF({ ...f, warrantyExpiry: e.target.value })} className={inputCls} />)}
             {field('bulk-add-tags', 'Add tags', <input id="bulk-add-tags" value={f.addTags} onChange={(e) => setF({ ...f, addTags: e.target.value })} placeholder="e.g. Production, GPU" className={inputCls} />)}
             {field('bulk-remove-tags', 'Remove tags', <input id="bulk-remove-tags" value={f.removeTags} onChange={(e) => setF({ ...f, removeTags: e.target.value })} placeholder="e.g. Test" className={inputCls} />)}
           </div>

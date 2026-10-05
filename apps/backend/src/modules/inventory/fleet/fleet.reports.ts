@@ -40,7 +40,9 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
         { header: 'CPU', width: 34 },
         { header: 'RAM', width: 24 },
         { header: 'Storage', width: 26 },
-        { header: 'Location', width: 20 },
+        { header: 'Vendor / Model / Serial', width: 26 },
+        { header: 'Firmware', width: 18 },
+        { header: 'Location', width: 18 },
         { header: 'Status', width: 10 },
         { header: 'Health', width: 9 },
       ],
@@ -52,6 +54,8 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
         r.driveCount
           ? `${gb(r.storageGB)} · ${Object.entries(r.drives).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ')}${r.raid.length ? ` · ${r.raid.join(', ')}` : ''}`
           : '—',
+        [[r.vendor, r.model].filter(Boolean).join(' '), r.serialNumber && `S/N ${r.serialNumber}`].filter(Boolean).join('\n') || '—',
+        [r.biosVersion && `BIOS ${r.biosVersion}`, r.bmcFirmware && `BMC ${r.bmcFirmware}`].filter(Boolean).join('\n') || '—',
         location(r),
         r.status,
         r.health,

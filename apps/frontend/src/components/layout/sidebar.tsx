@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   RadioTower,
+  Boxes,
 } from 'lucide-react';
 
 export interface SidebarItem {
@@ -51,6 +52,7 @@ const sections: SidebarSection[] = [
     title: 'Infrastructure',
     items: [
       { label: 'Assets', href: '/assets', icon: Server },
+      { label: 'Inventory', href: '/inventory', icon: Boxes },
       { label: 'DC Agents', href: '/agents', icon: RadioTower },
       { label: 'Discovery', href: '/discovery', icon: Search, feature: 'discovery' },
       { label: 'IPMI', href: '/ipmi', icon: Cpu, feature: 'ipmi' },

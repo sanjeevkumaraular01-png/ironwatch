@@ -27,7 +27,7 @@ export interface HwInventory {
         totalMemoryGiB: number | null;
       })
     | null;
-  processors: (Health & { id: string; socket: string | null; manufacturer: string | null; model: string | null; cores: number | null; threads: number | null; maxSpeedMHz: number | null })[];
+  processors: (Health & { id: string; socket: string | null; manufacturer: string | null; model: string | null; cores: number | null; threads: number | null; maxSpeedMHz: number | null; generation?: string | null })[];
   memory: (Health & {
     id: string;
     slot: string;
@@ -56,9 +56,12 @@ export interface HwInventory {
     firmware: string | null;
     lifeLeftPercent: number | null;
   })[];
-  network: (Health & { id: string; name: string | null; mac: string | null; speedMbps: number | null; linkStatus: string | null; ipv4: string[] })[];
+  network: (Health & { id: string; name: string | null; mac: string | null; speedMbps: number | null; linkStatus: string | null; ipv4: string[]; vlanIds?: number[] })[];
   powerSupplies: (Health & { name: string | null; model: string | null; manufacturer: string | null; capacityW: number | null; serialNumber: string | null; firmware: string | null })[];
   firmware: { name: string; version: string | null; updateable: boolean | null }[];
+  /** RAID volumes (logical drives); older inventories do not have them */
+  volumes?: (Health & { id: string; name: string | null; raidType: string | null; capacityGB: number | null; driveIds: string[]; controller: string | null })[];
+  board?: { manufacturer: string | null; model: string | null; serialNumber: string | null; partNumber: string | null; assetTag: string | null; bmcFirmware: string | null; bmcModel: string | null } | null;
 }
 
 export function useInventory(assetId: string) {

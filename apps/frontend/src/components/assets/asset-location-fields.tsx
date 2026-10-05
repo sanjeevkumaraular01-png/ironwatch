@@ -64,6 +64,8 @@ export function EditableField({
   mono = false,
   required = false,
   validate,
+  inputType = 'text',
+  display,
 }: {
   assetId: string;
   field: string;
@@ -74,6 +76,9 @@ export function EditableField({
   mono?: boolean;
   required?: boolean;
   validate?: (v: string) => string | null;
+  inputType?: 'text' | 'date' | 'number';
+  /** How the saved value is shown (e.g. a date with warranty status) */
+  display?: React.ReactNode;
 }) {
   const save = useSaveAsset(assetId);
   const [editing, setEditing] = useState(false);
@@ -84,7 +89,7 @@ export function EditableField({
   if (!editing) {
     return (
       <div className="flex items-center gap-1.5">
-        <span className={mono ? 'font-mono text-[13px]' : undefined}>{value || '—'}</span>
+        <span className={mono ? 'font-mono text-[13px]' : undefined}>{display ?? (value || '—')}</span>
         <EditButton label={`Edit ${label.toLowerCase()}`} onClick={() => { setDraft(value ?? ''); setEditing(true); }} />
       </div>
     );
@@ -96,13 +101,15 @@ export function EditableField({
         e.preventDefault();
         if (error) return;
         if (trimmed === (value ?? '')) return setEditing(false);
-        save.mutate({ [field]: trimmed }, { onSuccess: () => setEditing(false) });
+        const payload = inputType === 'number' ? (trimmed ? Number(trimmed) : null) : inputType === 'date' ? trimmed || null : trimmed;
+        save.mutate({ [field]: payload }, { onSuccess: () => setEditing(false) });
       }}
     >
       <div className="flex items-center gap-1">
         <input
           id={`asset-${field}`}
           autoFocus
+          type={inputType}
           value={draft}
           maxLength={maxLength}
           onChange={(e) => setDraft(e.target.value)}
@@ -167,6 +174,19 @@ export function TypeField({ assetId, value, children }: { assetId: string; value
         <X className="h-4 w-4" />
       </button>
     </div>
+  );
+}
+
+/** A warranty end date with how long is left (red when expired, amber within 90 days). */
+export function WarrantyText({ date }: { date: string }) {
+  const end = new Date(date);
+  const days = Math.ceil((end.getTime() - Date.now()) / 86_400_000);
+  const label = days < 0 ? `expired ${-days} days ago` : days <= 90 ? `${days} days left` : days <= 365 ? `${Math.round(days / 30)} months left` : `${(days / 365).toFixed(1)} years left`;
+  const color = days < 0 ? 'text-red-600 dark:text-red-400' : days <= 90 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground';
+  return (
+    <span>
+      {date.slice(0, 10)} <span className={`text-xs ${color}`}>({label})</span>
+    </span>
   );
 }
 

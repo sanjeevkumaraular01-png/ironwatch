@@ -80,7 +80,7 @@ async function bootstrap() {
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Organization-Id'],
-    exposedHeaders: ['X-Total-Count', 'X-Page', 'X-Limit'],
+    exposedHeaders: ['X-Total-Count', 'X-Page', 'X-Limit', 'Content-Disposition'],
   });
 
   // API prefix
