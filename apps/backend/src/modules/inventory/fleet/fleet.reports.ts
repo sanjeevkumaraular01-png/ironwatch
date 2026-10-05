@@ -69,19 +69,23 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
     let populated = 0;
     let empty = 0;
     for (const r of rows) {
+      // Only installed modules are listed; empty slots are counted in the totals line
       for (const d of inventories.get(r.id)?.memory ?? []) {
-        if (d.populated) populated++;
-        else empty++;
+        if (!d.populated) {
+          empty++;
+          continue;
+        }
+        populated++;
         out.push([
           r.hostname,
           d.slot,
-          d.populated ? `${d.sizeGiB ?? '?'} GB` : 'Empty',
-          d.populated ? [d.type, d.moduleType].filter(Boolean).join(' ') || '—' : '',
-          d.populated && d.speedMTs ? `${d.speedMTs} MT/s` : '',
+          `${d.sizeGiB ?? '?'} GB`,
+          [d.type, d.moduleType].filter(Boolean).join(' ') || '—',
+          d.speedMTs ? `${d.speedMTs} MT/s` : '',
           d.manufacturer ?? '',
           d.partNumber ?? '',
           d.serialNumber ?? '',
-          d.populated ? d.health ?? '—' : '',
+          d.health ?? '—',
         ]);
       }
     }
@@ -99,7 +103,7 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
         { header: 'Health', width: 8 },
       ],
       rows: out,
-      totals: `${populated} DIMMs installed · ${empty} empty slots · ${Math.round(rows.reduce((s, r) => s + r.ramGiB, 0))} GB total`,
+      totals: `${populated} DIMMs installed · ${Math.round(rows.reduce((s, r) => s + r.ramGiB, 0))} GB total · ${empty} empty slots (not listed)`,
     };
   }
 

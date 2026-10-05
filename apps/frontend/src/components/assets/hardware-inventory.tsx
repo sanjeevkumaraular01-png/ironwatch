@@ -93,7 +93,7 @@ export function HardwareInventory({
   const { data: inv, isLoading } = useInventory(assetId);
   const refresh = useRefreshInventory(assetId);
   const [section, setSection] = useState<Section>('summary');
-  const [showEmpty, setShowEmpty] = useState(true);
+  const [showEmpty, setShowEmpty] = useState(false);
 
   const doRefresh = () =>
     refresh.mutate(undefined, { onSuccess: () => toast.success('Hardware inventory read from the BMC') });

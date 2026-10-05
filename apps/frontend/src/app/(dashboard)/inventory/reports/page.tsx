@@ -21,8 +21,8 @@ const CARDS: Array<{ type: ReportType; title: string; icon: React.ElementType; b
     type: 'memory',
     title: 'RAM inventory',
     icon: MemoryStick,
-    body: 'Every DIMM slot: size, type, speed, manufacturer and part number, with empty slots listed so you can plan upgrades.',
-    rows: 'one row per DIMM slot',
+    body: 'Every installed memory module: slot, size, type, speed, manufacturer, part number, serial and health. Empty slots are counted in the total line.',
+    rows: 'one row per installed DIMM',
   },
   {
     type: 'storage',
