@@ -27,6 +27,8 @@ export const REPORT_TITLES: Record<ReportType, string> = {
 };
 
 const gb = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)} TB` : `${n} GB`);
+/** Host IP, plus the BMC address when it differs, so every report line says which machine it is. */
+const addresses = (r: FleetRow) => [r.ipAddress, r.bmcAddress && r.bmcAddress !== r.ipAddress ? `BMC ${r.bmcAddress}` : null].filter(Boolean).join('\n') || '—';
 const location = (r: FleetRow) => [r.datacenter, r.rack, r.rackUnit ? `U${r.rackUnit}` : null].filter(Boolean).join(' / ') || '—';
 
 /** Builds a report from the fleet rows and (for memory/storage) each server's stored inventory. */
@@ -48,7 +50,7 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
       ],
       rows: rows.map((r) => [
         r.hostname,
-        [r.ipAddress, r.bmcAddress && r.bmcAddress !== r.ipAddress ? `BMC ${r.bmcAddress}` : null].filter(Boolean).join('\n') || '—',
+        addresses(r),
         r.sockets ? `${r.sockets} × ${r.cpuModel ?? 'CPU'}${r.cores ? ` (${r.cores}C/${r.threads}T)` : ''}` : '—',
         r.ramGiB ? `${r.ramGiB} GB${r.ramType ? ` ${r.ramType}` : ''}${r.dimmSlots ? ` · ${r.dimmsPopulated}/${r.dimmSlots} slots` : ''}` : '—',
         r.driveCount
@@ -78,6 +80,7 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
         populated++;
         out.push([
           r.hostname,
+          addresses(r),
           d.slot,
           `${d.sizeGiB ?? '?'} GB`,
           [d.type, d.moduleType].filter(Boolean).join(' ') || '—',
@@ -92,8 +95,9 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
     return {
       title: REPORT_TITLES.memory,
       columns: [
-        { header: 'Server', width: 22 },
-        { header: 'DIMM Slot', width: 18 },
+        { header: 'Server', width: 20 },
+        { header: 'IP / BMC', width: 17 },
+        { header: 'DIMM Slot', width: 16 },
         { header: 'Capacity', width: 10, align: 'right' },
         { header: 'Type', width: 14 },
         { header: 'Speed', width: 11 },
@@ -118,6 +122,7 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
         const groups = volumes.filter((v) => v.driveIds.includes(d.id)).map((v) => `${v.name ?? v.id}${v.raidType ? ` (${v.raidType})` : ''}`);
         out.push([
           r.hostname,
+          addresses(r),
           d.name ?? d.id,
           driveKind(d),
           d.protocol ?? '',
@@ -134,7 +139,8 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
     return {
       title: REPORT_TITLES.storage,
       columns: [
-        { header: 'Server', width: 20 },
+        { header: 'Server', width: 18 },
+        { header: 'IP / BMC', width: 17 },
         { header: 'Drive', width: 14 },
         { header: 'Type', width: 7 },
         { header: 'Protocol', width: 8 },
@@ -155,6 +161,7 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
     title: REPORT_TITLES.assets,
     columns: [
       { header: 'Server', width: 22 },
+      { header: 'IP / BMC', width: 18 },
       { header: 'Asset Tag', width: 14 },
       { header: 'Serial Number', width: 16 },
       { header: 'Vendor / Model', width: 30 },
@@ -165,6 +172,7 @@ export function buildReport(type: ReportType, rows: FleetRow[], inventories: Map
     ],
     rows: rows.map((r) => [
       r.hostname,
+      addresses(r),
       r.assetTag ?? '',
       r.serialNumber ?? '',
       [r.vendor, r.model].filter(Boolean).join(' ') || '—',

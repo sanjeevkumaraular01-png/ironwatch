@@ -111,10 +111,16 @@ describe('reports', () => {
     expect(String(servers.rows[0][5])).toContain('S/N');
     const mem = buildReport('memory', [row], invs);
     expect(mem.rows).toHaveLength(4); // 4 installed DIMMs; the 2 empty slots are not listed
-    expect(mem.rows.every((r) => r[2] !== 'Empty')).toBe(true);
+    expect(mem.rows.every((r) => r[3] !== 'Empty')).toBe(true);
+    expect(mem.rows[0].slice(0, 4)).toEqual(['gpu-node-07', '10.12.14.40\nBMC 10.12.14.4', 'DIMM 1', '32 GB']);
+    for (const t of ['servers', 'memory', 'storage', 'assets'] as const) {
+      const rep = buildReport(t, [row], invs);
+      expect(rep.columns[1].header).toBe('IP / BMC');
+      for (const line of rep.rows) expect(line).toHaveLength(rep.columns.length);
+    }
     expect(mem.totals).toContain('2 empty slots');
     const sto = buildReport('storage', [row], invs);
-    expect(sto.rows.map((r) => r[5])).toEqual(['Boot (RAID1)', 'Unassigned']);
+    expect(sto.rows.map((r) => r[6])).toEqual(['Boot (RAID1)', 'Unassigned']);
     expect(buildReport('assets', [row], invs).rows[0]).toEqual(expect.arrayContaining(['WEB-1', '2024-03-15', '2026-11-01', '≤ 30 days']));
   });
 
