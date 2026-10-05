@@ -124,7 +124,7 @@ export default function AssetDetailPage() {
               <StatusBadge status={asset.status} />
             </div>
             <p className="text-sm text-muted-foreground">
-              {[asset.vendor, asset.model].filter(Boolean).join(' ') || 'Unknown hardware'} &bull; {asset.ipAddress}
+              {(asset.vendor && asset.model?.toLowerCase().startsWith(asset.vendor.toLowerCase()) ? asset.model : [asset.vendor, asset.model].filter(Boolean).join(' ')) || 'Unknown hardware'} &bull; {asset.ipAddress}
               {asset.datacenter && ` • ${asset.datacenter}`}
             </p>
           </div>

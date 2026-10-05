@@ -224,12 +224,14 @@ export function RackField({ assetId, rack, rackUnit }: { assetId: string; rack?:
   const [editing, setEditing] = useState(false);
   const [draftRack, setDraftRack] = useState(rack ?? '');
   const [draftUnit, setDraftUnit] = useState(rackUnit != null ? String(rackUnit) : '');
-  const unitOk = /^(U?\s*\d{1,2}(-\d{1,2})?)?$/i.test(draftUnit.trim());
+  const unitOk = /^(U?\s*\d{1,2}(\s*-\s*\d{1,2})?)?$/i.test(draftUnit.trim());
+  const shown = [rack, rackUnit ? `U${rackUnit}` : null].filter(Boolean).join(' · ');
 
   if (!editing) {
     return (
       <div className="flex items-center gap-1.5">
-        <span>{rack ? `${rack}${rackUnit ? ` · U${rackUnit}` : ''}` : '—'}</span>
+        <span>{shown || '—'}</span>
+        {!rack && rackUnit ? <span className="text-xs text-amber-600 dark:text-amber-400">rack name not set</span> : null}
         <EditButton
           label="Edit rack"
           onClick={() => {
@@ -247,15 +249,22 @@ export function RackField({ assetId, rack, rackUnit }: { assetId: string; rack?:
       onSubmit={(e) => {
         e.preventDefault();
         if (!unitOk) return;
-        save.mutate({ rack: draftRack.trim(), rackUnit: draftUnit.trim().replace(/^U\s*/i, '') }, { onSuccess: () => setEditing(false) });
+        save.mutate({ rack: draftRack.trim(), rackUnit: draftUnit.trim().replace(/^U\s*/i, '').replace(/\s+/g, '') }, { onSuccess: () => setEditing(false) });
       }}
     >
-      <div className="flex items-center gap-1">
-        <input id="asset-rack" autoFocus value={draftRack} maxLength={40} onChange={(e) => setDraftRack(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setEditing(false)} placeholder="Rack, e.g. B-14" aria-label="Rack" className={inputCls} />
-        <input id="asset-rack-unit" value={draftUnit} maxLength={8} onChange={(e) => setDraftUnit(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setEditing(false)} placeholder="U, e.g. 18" aria-label="U position" className={`${inputCls} w-20 shrink-0`} />
+      <div className="flex min-w-0 items-end gap-2">
+        <label htmlFor="asset-rack" className="min-w-0 flex-1 space-y-0.5">
+          <span className="block text-[11px] text-muted-foreground">Rack name</span>
+          <input id="asset-rack" autoFocus value={draftRack} maxLength={40} onChange={(e) => setDraftRack(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setEditing(false)} placeholder="e.g. B-14" className={inputCls} />
+        </label>
+        <label htmlFor="asset-rack-unit" className="w-24 shrink-0 space-y-0.5">
+          <span className="block text-[11px] text-muted-foreground">U position</span>
+          <input id="asset-rack-unit" value={draftUnit} maxLength={8} onChange={(e) => setDraftUnit(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setEditing(false)} placeholder="e.g. 18-19" className={inputCls} />
+        </label>
         <SaveCancel saving={save.isPending} onCancel={() => setEditing(false)} />
       </div>
       {!unitOk && <p className="text-xs text-red-500">U position like 18 or 18-19</p>}
+      {unitOk && !draftRack.trim() && draftUnit.trim() && <p className="text-xs text-amber-600 dark:text-amber-400">Also enter the rack name, otherwise this server is not counted in rack utilization.</p>}
     </form>
   );
 }
