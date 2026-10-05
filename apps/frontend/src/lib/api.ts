@@ -66,6 +66,12 @@ api.interceptors.request.use(
         config.headers['X-Organization-Id'] = orgId;
       }
     }
+    // File uploads: let the browser set multipart/form-data with its boundary
+    // (with the default JSON content type axios would turn the FormData into JSON)
+    if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+      config.headers.setContentType?.(false);
+      delete (config.headers as Record<string, unknown>)['Content-Type'];
+    }
     return config;
   },
   (error) => Promise.reject(error),

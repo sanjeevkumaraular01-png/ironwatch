@@ -1,18 +1,18 @@
 'use client';
 
 import { useState, useCallback, useEffect } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
 import { useAssets, useCreateAsset, useDeleteAsset, type AssetStatus, type AssetType, type AssetFilters } from '@/hooks/use-assets';
-import { apiPatch } from '@/lib/api';
 import { useAgents, suggestAgent, isPrivateIpv4 } from '@/hooks/use-agents';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { AssetTypeIcon, assetTypeLabel } from '@/components/assets/asset-type-icon';
 import { DataCenterLoader } from '@/components/ui/data-center-loader';
+import { ImportAssetsDialog } from '@/components/assets/import-assets-dialog';
+import { BulkEditDialog } from '@/components/assets/bulk-edit-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Select from '@radix-ui/react-select';
@@ -22,13 +22,14 @@ import {
   Plus,
   Server,
   Trash2,
-  Tag,
   ChevronLeft,
   ChevronRight,
   ChevronDown,
   X,
   Check,
   Loader2,
+  FileSpreadsheet,
+  Pencil,
 } from 'lucide-react';
 
 const ASSET_STATUSES: AssetStatus[] = ['ONLINE', 'OFFLINE', 'DEGRADED', 'CRITICAL', 'MAINTENANCE', 'UNKNOWN'];
@@ -109,6 +110,8 @@ export default function AssetsPage() {
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [addOpen, setAddOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
 
   const filters: AssetFilters = {
     page,
@@ -119,7 +122,6 @@ export default function AssetsPage() {
     ...(datacenterFilter && { datacenter: datacenterFilter }),
   };
 
-  const qc = useQueryClient();
   const { data, isLoading, isError, refetch } = useAssets(filters);
   const createAsset = useCreateAsset();
   const deleteAsset = useDeleteAsset();
@@ -159,21 +161,6 @@ export default function AssetsPage() {
     }
   };
 
-  const handleBulkTag = async () => {
-    const input = window.prompt('Enter comma-separated tags to add to selected assets:');
-    if (input === null) return;
-    const newTags = input.split(',').map((t) => t.trim()).filter(Boolean);
-    if (newTags.length === 0) { toast.error('No tags entered'); return; }
-    const ids = Array.from(selectedIds);
-    let failed = 0;
-    for (const id of ids) {
-      try { await apiPatch(`/assets/${id}`, { tags: newTags }); } catch { failed++; }
-    }
-    qc.invalidateQueries({ queryKey: ['assets'] });
-    if (failed === 0) toast.success(`Tagged ${ids.length} assets`);
-    else toast.error(`Failed to tag ${failed} assets`);
-  };
-
   const handleBulkDelete = async () => {
     if (!confirm(`Delete ${selectedIds.size} selected assets?`)) return;
     const ids = Array.from(selectedIds);
@@ -210,6 +197,15 @@ export default function AssetsPage() {
             {data?.total ?? 0} total assets
           </p>
         </div>
+        <div className="flex items-center gap-2">
+        <button
+          onClick={() => setImportOpen(true)}
+          className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent transition-colors"
+        >
+          <FileSpreadsheet className="h-4 w-4" />
+          Import from Excel
+        </button>
+        <ImportAssetsDialog open={importOpen} onOpenChange={setImportOpen} />
         <Dialog.Root open={addOpen} onOpenChange={setAddOpen}>
           <Dialog.Trigger asChild>
             <button className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity">
@@ -274,6 +270,7 @@ export default function AssetsPage() {
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
+        </div>
       </div>
 
       {/* Filters */}
@@ -328,12 +325,13 @@ export default function AssetsPage() {
             Delete
           </button>
           <button
-            onClick={handleBulkTag}
+            onClick={() => setBulkEditOpen(true)}
             className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent transition-colors"
           >
-            <Tag className="h-3.5 w-3.5" />
-            Tag
+            <Pencil className="h-3.5 w-3.5" />
+            Edit
           </button>
+          <BulkEditDialog ids={Array.from(selectedIds)} open={bulkEditOpen} onOpenChange={setBulkEditOpen} />
           <button
             onClick={() => setSelectedIds(new Set())}
             className="ml-auto text-xs text-muted-foreground hover:text-foreground"

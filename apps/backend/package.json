@@ -49,6 +49,7 @@
     "class-validator": "^0.14.1",
     "compression": "^1.7.4",
     "cookie-parser": "^1.4.7",
+    "exceljs": "^4.4.0",
     "express-rate-limit": "^7.4.1",
     "helmet": "^8.0.0",
     "ioredis": "^5.4.1",

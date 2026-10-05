@@ -45,6 +45,131 @@ function SaveCancel({ saving, onCancel }: { saving: boolean; onCancel: () => voi
   );
 }
 
+/** IPv4/IPv6 address or DNS host name (the rule the API applies). */
+export function isHostOrIp(v: string): boolean {
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) return v.split('.').every((o) => Number(o) <= 255);
+  if (v.includes(':')) return /^[0-9a-fA-F:.]+$/.test(v);
+  if (/^[\d.]+$/.test(v)) return false;
+  return v.length <= 253 && v.split('.').every((l) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(l));
+}
+
+/** Any text field of a server, edited in place (hostname, addresses, vendor, model, serial, ...). */
+export function EditableField({
+  assetId,
+  field,
+  value,
+  label,
+  placeholder,
+  maxLength = 100,
+  mono = false,
+  required = false,
+  validate,
+}: {
+  assetId: string;
+  field: string;
+  value?: string | null;
+  label: string;
+  placeholder?: string;
+  maxLength?: number;
+  mono?: boolean;
+  required?: boolean;
+  validate?: (v: string) => string | null;
+}) {
+  const save = useSaveAsset(assetId);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value ?? '');
+  const trimmed = draft.trim();
+  const error = required && !trimmed ? `${label} is required` : trimmed && validate ? validate(trimmed) : null;
+
+  if (!editing) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <span className={mono ? 'font-mono text-[13px]' : undefined}>{value || '—'}</span>
+        <EditButton label={`Edit ${label.toLowerCase()}`} onClick={() => { setDraft(value ?? ''); setEditing(true); }} />
+      </div>
+    );
+  }
+  return (
+    <form
+      className="space-y-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (error) return;
+        if (trimmed === (value ?? '')) return setEditing(false);
+        save.mutate({ [field]: trimmed }, { onSuccess: () => setEditing(false) });
+      }}
+    >
+      <div className="flex items-center gap-1">
+        <input
+          id={`asset-${field}`}
+          autoFocus
+          value={draft}
+          maxLength={maxLength}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
+          placeholder={placeholder}
+          aria-label={label}
+          className={`${inputCls}${mono ? ' font-mono' : ''}`}
+        />
+        <SaveCancel saving={save.isPending} onCancel={() => setEditing(false)} />
+      </div>
+      {error && <p className="text-xs text-red-500">{error}</p>}
+    </form>
+  );
+}
+
+export const addressCheck = (v: string) => (isHostOrIp(v) ? null : 'Enter only the IP or host name, e.g. 10.12.14.4');
+
+const TYPE_OPTIONS = [
+  ['SERVER', 'Server'],
+  ['ILO', 'HPE iLO'],
+  ['IDRAC', 'Dell iDRAC'],
+  ['BMC', 'BMC (IPMI)'],
+  ['OPENBMC', 'OpenBMC'],
+  ['STORAGE', 'Storage'],
+  ['SWITCH', 'Switch'],
+  ['PDU', 'PDU'],
+  ['UPS', 'UPS'],
+  ['VMWARE_HOST', 'VMware host'],
+  ['PROXMOX_NODE', 'Proxmox node'],
+] as const;
+
+/** Server type, changed with a select (saves immediately). */
+export function TypeField({ assetId, value, children }: { assetId: string; value: string; children: React.ReactNode }) {
+  const save = useSaveAsset(assetId);
+  const [editing, setEditing] = useState(false);
+  if (!editing) {
+    return (
+      <div className="flex items-center gap-1.5">
+        {children}
+        <EditButton label="Edit type" onClick={() => setEditing(true)} />
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-1">
+      <select
+        id="asset-type"
+        autoFocus
+        defaultValue={value}
+        disabled={save.isPending}
+        onChange={(e) => save.mutate({ type: e.target.value }, { onSuccess: () => setEditing(false) })}
+        className={inputCls}
+        aria-label="Type"
+      >
+        {TYPE_OPTIONS.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+      <button type="button" onClick={() => setEditing(false)} className={iconBtn} aria-label="Cancel">
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
 /** Datacenter / site name, edited in place. */
 export function DatacenterField({ assetId, value }: { assetId: string; value?: string | null }) {
   const save = useSaveAsset(assetId);

@@ -9,7 +9,7 @@ import { apiGet, apiPost, apiDelete, apiPatch } from '@/lib/api';
 import { useAgents, suggestAgent } from '@/hooks/use-agents';
 import { useFeatures } from '@/hooks/use-features';
 import { HardwareInventory } from '@/components/assets/hardware-inventory';
-import { DatacenterField, RackField, TagsField } from '@/components/assets/asset-location-fields';
+import { DatacenterField, RackField, TagsField, EditableField, TypeField, addressCheck } from '@/components/assets/asset-location-fields';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
@@ -271,15 +271,15 @@ function ReachedVia({ assetId, agentId, bmc }: { assetId: string; agentId: strin
 function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
   if (!asset) return null;
   const fields = [
-    { label: 'Hostname', value: asset.hostname },
-    { label: 'IP Address', value: asset.ipAddress },
-    { label: 'IPMI/BMC Address', value: asset.ipmiAddress || '—' },
+    { label: 'Hostname', value: <EditableField assetId={asset.id} field="hostname" label="Hostname" value={asset.hostname} maxLength={255} required /> },
+    { label: 'IP Address', value: <EditableField assetId={asset.id} field="ipAddress" label="IP address" value={asset.ipAddress} placeholder="10.12.14.40" mono validate={addressCheck} /> },
+    { label: 'IPMI/BMC Address', value: <EditableField assetId={asset.id} field="ipmiAddress" label="BMC address" value={asset.ipmiAddress} placeholder="iLO / iDRAC IP" mono validate={addressCheck} /> },
     { label: 'Reached via', value: <ReachedVia assetId={asset.id} agentId={asset.agentId ?? null} bmc={asset.ipmiAddress || asset.ipAddress} /> },
-    { label: 'Type', value: <AssetTypeIcon type={asset.type} showLabel /> },
+    { label: 'Type', value: <TypeField assetId={asset.id} value={asset.type}><AssetTypeIcon type={asset.type} showLabel /></TypeField> },
     { label: 'Status', value: <StatusBadge status={asset.status} /> },
-    { label: 'Vendor', value: asset.vendor || '—' },
-    { label: 'Model', value: asset.model || '—' },
-    { label: 'Serial Number', value: asset.serialNumber || '—' },
+    { label: 'Vendor', value: <EditableField assetId={asset.id} field="vendor" label="Vendor" value={asset.vendor} placeholder="HPE, Dell, NVIDIA..." /> },
+    { label: 'Model', value: <EditableField assetId={asset.id} field="model" label="Model" value={asset.model} maxLength={150} /> },
+    { label: 'Serial Number', value: <EditableField assetId={asset.id} field="serialNumber" label="Serial number" value={asset.serialNumber} mono /> },
     { label: 'Datacenter', value: <DatacenterField assetId={asset.id} value={asset.datacenter} /> },
     { label: 'Rack', value: <RackField assetId={asset.id} rack={asset.rack} rackUnit={asset.rackUnit} /> },
     { label: 'Tags', value: <TagsField assetId={asset.id} tags={asset.tags} /> },
