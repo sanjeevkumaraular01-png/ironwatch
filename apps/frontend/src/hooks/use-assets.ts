@@ -22,7 +22,7 @@ export interface Asset {
   status: AssetStatus;
   datacenter?: string;
   rack?: string;
-  rackUnit?: number;
+  rackUnit?: string | number;
   tags: string[];
   lastSeen?: string;
   lastSeenAt?: string;
@@ -71,7 +71,7 @@ export interface CreateAssetDto {
   serialNumber?: string;
   datacenter?: string;
   rack?: string;
-  rackUnit?: number;
+  rackUnit?: string | number;
   tags?: string[];
 }
 

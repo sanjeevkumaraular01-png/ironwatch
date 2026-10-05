@@ -7,6 +7,9 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  ArrayMaxSize,
+  Matches,
+  MaxLength,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { AssetStatus, AssetType } from '@prisma/client';
@@ -78,19 +81,25 @@ export class CreateAssetDto {
   @IsString()
   location?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ example: 'WDC-80' })
   @IsOptional()
+  @Transform(trimString)
   @IsString()
+  @MaxLength(60)
   datacenter?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ example: 'B-14', description: 'Rack name or number' })
   @IsOptional()
+  @Transform(trimString)
   @IsString()
+  @MaxLength(40)
   rack?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ example: '18', description: 'Rack unit (U) position, e.g. 18 or 18-19' })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim().replace(/^U\s*/i, '') : value))
   @IsString()
+  @Matches(/^(\d{1,2}(-\d{1,2})?)?$/, { message: 'rackUnit must be a U position like 18 or 18-19' })
   rackUnit?: string;
 
   @ApiPropertyOptional()
@@ -98,9 +107,20 @@ export class CreateAssetDto {
   @IsString()
   notes?: string;
 
-  @ApiPropertyOptional({ type: [String] })
+  @ApiPropertyOptional({ type: [String], example: ['Production', 'GPU'] })
   @IsOptional()
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? value
+          .filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+          .map((t) => t.trim())
+          .filter((t, i, all) => all.findIndex((o) => o.toLowerCase() === t.toLowerCase()) === i) // first spelling wins
+      : value,
+  )
   @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(32, { each: true })
   tags?: string[];
 
   @ApiPropertyOptional()

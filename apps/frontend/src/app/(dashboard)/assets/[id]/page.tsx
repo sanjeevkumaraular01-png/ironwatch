@@ -9,6 +9,7 @@ import { apiGet, apiPost, apiDelete, apiPatch } from '@/lib/api';
 import { useAgents, suggestAgent } from '@/hooks/use-agents';
 import { useFeatures } from '@/hooks/use-features';
 import { HardwareInventory } from '@/components/assets/hardware-inventory';
+import { DatacenterField, RackField, TagsField } from '@/components/assets/asset-location-fields';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
@@ -279,9 +280,9 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
     { label: 'Vendor', value: asset.vendor || '—' },
     { label: 'Model', value: asset.model || '—' },
     { label: 'Serial Number', value: asset.serialNumber || '—' },
-    { label: 'Datacenter', value: asset.datacenter || '—' },
-    { label: 'Rack', value: asset.rack ? `${asset.rack}${asset.rackUnit ? ` U${asset.rackUnit}` : ''}` : '—' },
-    { label: 'Tags', value: asset.tags?.length ? asset.tags.join(', ') : '—' },
+    { label: 'Datacenter', value: <DatacenterField assetId={asset.id} value={asset.datacenter} /> },
+    { label: 'Rack', value: <RackField assetId={asset.id} rack={asset.rack} rackUnit={asset.rackUnit} /> },
+    { label: 'Tags', value: <TagsField assetId={asset.id} tags={asset.tags} /> },
     { label: 'Last Seen', value: (asset.lastSeenAt ?? asset.lastSeen) ? formatDistanceToNow(new Date((asset.lastSeenAt ?? asset.lastSeen) as string), { addSuffix: true }) : '—' },
     { label: 'Created', value: format(new Date(asset.createdAt), 'PPpp') },
     { label: 'Updated', value: format(new Date(asset.updatedAt), 'PPpp') },
