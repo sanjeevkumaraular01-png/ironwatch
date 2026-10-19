@@ -175,9 +175,23 @@ export function HardwareInventory({
       </div>
 
       {failed.length > 0 && (
-        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-          This BMC did not return: {failed.join(', ')}. The other sections are complete.
-        </p>
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+          <p>This BMC did not return: {failed.join(', ')}. The other sections are complete.</p>
+          {/* Same reason for several sections (e.g. one timeout) is shown once */}
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            {Object.entries(
+              failed.reduce<Record<string, string[]>>((m, name) => {
+                const reason = inv.errors?.[name] ?? 'unknown reason';
+                (m[reason] ??= []).push(name);
+                return m;
+              }, {}),
+            ).map(([reason, names]) => (
+              <li key={reason} className="break-words">
+                <span className="font-medium">{names.join(', ')}:</span> {reason}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {section === 'summary' && (

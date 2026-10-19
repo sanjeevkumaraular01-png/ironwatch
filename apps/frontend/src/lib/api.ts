@@ -145,8 +145,8 @@ export const apiGet = async <T>(url: string, params?: Record<string, unknown>): 
   return response.data.data;
 };
 
-export const apiPost = async <T>(url: string, data?: unknown): Promise<T> => {
-  const response = await api.post<ApiResponse<T>>(url, data);
+export const apiPost = async <T>(url: string, data?: unknown, config?: { timeout?: number }): Promise<T> => {
+  const response = await api.post<ApiResponse<T>>(url, data, config);
   return response.data.data;
 };
 

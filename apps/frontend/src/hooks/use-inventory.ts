@@ -76,7 +76,8 @@ export function useInventory(assetId: string) {
 export function useRefreshInventory(assetId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => apiPost<HwInventory>(`/assets/${assetId}/inventory/refresh`),
+    // Old BMCs (iDRAC7/8) can take minutes to answer every section; the server allows up to 5 min
+    mutationFn: () => apiPost<HwInventory>(`/assets/${assetId}/inventory/refresh`, undefined, { timeout: 290_000 }),
     onSuccess: (data) => {
       qc.setQueryData(['inventory', assetId], data);
       qc.invalidateQueries({ queryKey: ['asset', assetId] });

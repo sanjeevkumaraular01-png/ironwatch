@@ -134,10 +134,28 @@ export class RedfishService {
     return { client, baseUrl };
   }
 
-  /** A reusable GET helper bound to one BMC, for callers that read many resources in a row. */
-  async openReader(assetId: string, orgId: string): Promise<(path: string) => Promise<Record<string, unknown>>> {
+  /**
+   * A reusable GET helper bound to one BMC, for callers that read many resources in a row. Older BMCs
+   * (e.g. iDRAC7 on 12G PowerEdge) take 15-40 s to build the system resource, so callers can allow longer
+   * and retry once on a timeout, a dropped connection or a busy BMC (HTTP 500/502/503).
+   */
+  async openReader(assetId: string, orgId: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<(path: string) => Promise<Record<string, unknown>>> {
     const { client } = await this.buildClient(assetId, orgId);
-    return async (path: string) => (await client.get(path.replace(/^\/redfish\/v1/, ''))).data as Record<string, unknown>;
+    if (opts.timeoutMs) client.defaults.timeout = opts.timeoutMs;
+    const retries = opts.retries ?? 0;
+    return async (path: string) => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return (await client.get(path.replace(/^\/redfish\/v1/, ''))).data as Record<string, unknown>;
+        } catch (err) {
+          const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+          const code = axios.isAxiosError(err) ? err.code : undefined;
+          const transient = status === 500 || status === 502 || status === 503 || code === 'ECONNABORTED' || code === 'ETIMEDOUT' || code === 'ECONNRESET';
+          if (!transient || attempt >= retries) throw err;
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      }
+    };
   }
 
   private async redfishGet(assetId: string, orgId: string, path: string) {

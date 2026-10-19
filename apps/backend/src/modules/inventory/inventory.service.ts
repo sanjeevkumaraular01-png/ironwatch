@@ -25,6 +25,8 @@ type Get = (path: string) => Promise<R>;
 
 /** Refresh automatically during monitoring when the stored copy is older than this. */
 const STALE_MS = 6 * 3_600_000;
+/** Per request; iDRAC7 can need 30+ s for /Systems/System.Embedded.1 */
+const INVENTORY_TIMEOUT_MS = 90_000;
 
 const link = (v: unknown): string | null => {
   const id = v && typeof v === 'object' ? (v as R)['@odata.id'] : null;
@@ -98,7 +100,8 @@ export class InventoryService {
       throw new BadRequestException('Hardware inventory needs a Redfish credential on this server (Credentials tab).');
     }
 
-    const get = await this.redfish.openReader(assetId, orgId);
+    // Generous timeout with one retry: old BMCs (iDRAC7/8, iLO 4) are slow to build the system resource
+    const get = await this.redfish.openReader(assetId, orgId, { timeoutMs: INVENTORY_TIMEOUT_MS, retries: 1 });
     const inv = emptyInventory();
     const errors: Record<string, string> = {};
     const section = async (name: string, fn: () => Promise<void>) => {
@@ -190,6 +193,8 @@ export class InventoryService {
         .filter((f): f is NonNullable<typeof f> => !!f)
         .sort((a, b) => a.name.localeCompare(b.name));
     });
+
+    for (const [name, message] of Object.entries(errors)) this.logger.warn(`Inventory ${asset.hostname ?? assetId}: ${name} not read: ${message}`);
 
     if (!inv.system && Object.keys(errors).length >= 7) {
       throw new BadRequestException(`Could not read the BMC: ${errors.system ?? Object.values(errors)[0]}`);
