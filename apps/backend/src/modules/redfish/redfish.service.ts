@@ -8,6 +8,27 @@ import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
 
 export type RedfishPowerAction = 'On' | 'ForceOff' | 'GracefulShutdown' | 'ForceRestart' | 'GracefulRestart';
 
+/**
+ * Plain-language reason for a connection that never got an HTTP answer. The original error text stays at
+ * the end so callers (and bmcHttpError) still see the code.
+ */
+export function networkHint(code: string | undefined, message: string): string | null {
+  const target = message.match(/(\d{1,3}(?:\.\d{1,3}){3}|[\w.-]+):(\d+)/);
+  const where = target ? `${target[1]} port ${target[2]}` : 'the BMC address';
+  const tail = ` (${message})`;
+  const c = code ?? message.match(/\b(E[A-Z]+)\b/)?.[1];
+  if (c === 'ECONNREFUSED') {
+    return `Nothing at ${where} accepts Redfish connections: the IPMI/BMC Address is probably wrong (a router or another machine), or HTTPS is turned off on the BMC. Check the address on the Overview tab${tail}`;
+  }
+  if (c === 'ETIMEDOUT' || c === 'ECONNABORTED' || c === 'EHOSTUNREACH' || c === 'ENETUNREACH') {
+    return `No answer from ${where}: the BMC is powered off or unplugged, the address is wrong, or it is on a private network that IronWatch cannot reach directly (choose its DC agent under "Reached via")${tail}`;
+  }
+  if (c === 'ENOTFOUND' || c === 'EAI_AGAIN') {
+    return `The BMC host name could not be resolved. Enter the BMC's IP address instead${tail}`;
+  }
+  return null;
+}
+
 export function describeAxiosError(err: unknown, fallback: string): { status?: number; message: string } {
   if (axios.isAxiosError(err)) {
     const status = err.response?.status;
@@ -29,6 +50,10 @@ export function describeAxiosError(err: unknown, fallback: string): { status?: n
     }
     if (status === 403) {
       return { status, message: `The BMC account is not allowed to do this (HTTP 403)${raw ? `: ${raw}` : ''}. Give it the Operator or Administrator role.` };
+    }
+    if (!err.response) {
+      const hint = networkHint(err.code, err.message);
+      if (hint) return { message: hint };
     }
     return { status, message: raw || err.message || fallback };
   }
