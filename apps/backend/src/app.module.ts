@@ -41,6 +41,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { EventsModule } from './modules/events/events.module';
 import { SecurityModule } from './modules/security/security.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { ClientAccessModule } from './modules/client-access/client-access.module';
 import { AgentsModule } from './modules/agents/agents.module';
 import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
 
@@ -108,6 +109,7 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     EventsModule,
     SecurityModule,
     InventoryModule,
+    ClientAccessModule,
     AgentsModule,
     BmcConsoleModule,
 

@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { RedfishService, describeAxiosError } from '../redfish/redfish.service';
+import { diffInventory } from './inventory.history';
 import {
   emptyInventory,
   HwInventory,
@@ -84,6 +85,38 @@ export class InventoryService {
     const p = this.collect(assetId, orgId).finally(() => this.running.delete(assetId));
     this.running.set(assetId, p);
     return p;
+  }
+
+  /** Hardware changes of one server, newest first (the first read is the baseline). */
+  async history(assetId: string, orgId: string) {
+    await this.assets.findOne(assetId, orgId); // org check
+    return this.prisma.hardwareInventoryRevision.findMany({
+      where: { assetId },
+      orderBy: { collectedAt: 'desc' },
+      take: 200,
+      select: { id: true, collectedAt: true, baseline: true, changes: true },
+    });
+  }
+
+  /** The whole inventory as it was read at one point in the history. */
+  async revision(assetId: string, revisionId: string, orgId: string) {
+    await this.assets.findOne(assetId, orgId);
+    const rev = await this.prisma.hardwareInventoryRevision.findFirst({ where: { id: revisionId, assetId } });
+    if (!rev) throw new NotFoundException('History entry not found');
+    return rev;
+  }
+
+  /** Saves a history entry for the first read of a server and for every read that found different hardware. */
+  private async recordHistory(assetId: string, previous: { data: Prisma.JsonValue; errors: Prisma.JsonValue } | null, inv: HwInventory, errors: Record<string, string>) {
+    const changes = previous
+      ? diffInventory(previous.data as Partial<HwInventory>, inv, previous.errors as Record<string, unknown>, errors)
+      : [];
+    const hasHistory = (await this.prisma.hardwareInventoryRevision.count({ where: { assetId } })) > 0;
+    if (hasHistory && changes.length === 0) return;
+    await this.prisma.hardwareInventoryRevision.create({
+      data: { assetId, baseline: !hasHistory, changes: changes as unknown as Prisma.InputJsonValue, data: inv as unknown as Prisma.InputJsonValue },
+    });
+    if (changes.length) this.logger.log(`Hardware changed on ${assetId}: ${changes.map((c) => `${c.component} ${c.item} ${c.action}`).join('; ')}`);
   }
 
   /** Called from monitoring: refresh in the background when missing or older than 6 hours. */
@@ -200,11 +233,13 @@ export class InventoryService {
       throw new BadRequestException(`Could not read the BMC: ${errors.system ?? Object.values(errors)[0]}`);
     }
 
+    const previous = await this.prisma.hardwareInventory.findUnique({ where: { assetId }, select: { data: true, errors: true } });
     const row = await this.prisma.hardwareInventory.upsert({
       where: { assetId },
       create: { assetId, data: inv as unknown as Prisma.InputJsonValue, errors },
       update: { data: inv as unknown as Prisma.InputJsonValue, errors, collectedAt: new Date() },
     });
+    await this.recordHistory(assetId, previous, inv, errors).catch((e) => this.logger.warn(`Inventory history for ${assetId} not saved: ${e instanceof Error ? e.message : e}`));
 
     // Fill in identity fields the user left empty; never overwrite what they typed
     const s = inv.system;

@@ -31,6 +31,8 @@ export const FEATURE_DEFAULTS = {
   ipmi: true,
   firmware: true,
   kvm: true,
+  // Opening the BMC's own web interface through IronWatch (off: KVM only)
+  bmcWebConsole: false,
   virtualMedia: false,
   vmware: false,
   proxmox: false,

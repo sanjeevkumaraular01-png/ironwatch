@@ -9,6 +9,7 @@ import { apiGet, apiPost, apiDelete, apiPatch } from '@/lib/api';
 import { useAgents, suggestAgent } from '@/hooks/use-agents';
 import { useFeatures } from '@/hooks/use-features';
 import { HardwareInventory } from '@/components/assets/hardware-inventory';
+import { ClientAccessCard } from '@/components/assets/client-access-card';
 import { DatacenterField, RackField, TagsField, EditableField, TypeField, WarrantyText, addressCheck } from '@/components/assets/asset-location-fields';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -222,7 +223,10 @@ export default function AssetDetailPage() {
           <CredentialsTab asset={asset} />
         </Tabs.Content>
         <Tabs.Content value="kvm" className="mt-5">
-          <KvmTab assetId={id} hostname={asset.hostname} ipmiAddress={asset.ipmiAddress} />
+          <div className="space-y-5">
+            <KvmTab assetId={id} hostname={asset.hostname} ipmiAddress={asset.ipmiAddress} />
+            {asset.ipmiAddress && <ClientAccessCard assetId={id} />}
+          </div>
         </Tabs.Content>
       </Tabs.Root>
     </div>

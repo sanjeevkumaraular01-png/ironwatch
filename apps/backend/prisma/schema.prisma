@@ -255,23 +255,25 @@ model Asset {
   updatedAt       DateTime    @updatedAt
 
   // Relations
-  organization      Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  credentials       AssetCredential[]
-  projects          AssetProject[]
-  metrics           MetricReading[]
-  eventLogs         EventLog[]
-  firmwareUpdates   FirmwareUpdate[]
-  alertEvents       AlertEvent[]
-  mediaMounts       VirtualMediaMount[]
-  securityEvents    SecurityEvent[]
-  hardwareInventory HardwareInventory?
+  organization       Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  credentials        AssetCredential[]
+  projects           AssetProject[]
+  metrics            MetricReading[]
+  eventLogs          EventLog[]
+  firmwareUpdates    FirmwareUpdate[]
+  alertEvents        AlertEvent[]
+  mediaMounts        VirtualMediaMount[]
+  securityEvents     SecurityEvent[]
+  hardwareInventory  HardwareInventory?
+  inventoryRevisions HardwareInventoryRevision[]
+  clientAccess       BmcClientAccess[]
   // DC agent that reaches this server's BMC; null = IronWatch connects directly
-  agentId           String?
-  agent             Agent?              @relation(fields: [agentId], references: [id], onDelete: SetNull)
-  ipmiData          IpmiAsset?
-  redfishData       RedfishAsset?
-  vmwareHostData    VMwareHost?
-  proxmoxNodeData   ProxmoxNode?
+  agentId            String?
+  agent              Agent?                      @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  ipmiData           IpmiAsset?
+  redfishData        RedfishAsset?
+  vmwareHostData     VMwareHost?
+  proxmoxNodeData    ProxmoxNode?
 
   @@index([organizationId])
   @@index([ipAddress])
@@ -1069,6 +1071,50 @@ model HardwareInventory {
   errors      Json     @default("{}")
 
   @@map("hardware_inventory")
+}
+
+// One entry per inventory read that found hardware different from the read before (plus the first
+// read), so the parts a server had earlier stay on record after DIMMs, drives or PSUs are swapped.
+model HardwareInventoryRevision {
+  id          String   @id @default(cuid())
+  assetId     String
+  asset       Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  collectedAt DateTime @default(now())
+  // First read of this server: the starting point, not a change
+  baseline    Boolean  @default(false)
+  // [{ component, action, item, before, after }]
+  changes     Json     @default("[]")
+  // The whole inventory as read at that moment
+  data        Json
+
+  @@index([assetId, collectedAt])
+  @@map("hardware_inventory_revisions")
+}
+
+// A short-lived user created inside the BMC (iDRAC, iLO) for a customer; IronWatch removes it again
+// when it expires. The password is never stored.
+model BmcClientAccess {
+  id             String    @id @default(cuid())
+  organizationId String
+  assetId        String
+  asset          Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  createdById    String?
+  username       String
+  // Redfish account resource, e.g. /redfish/v1/AccountService/Accounts/3
+  accountUri     String
+  // "slot": a fixed account slot was filled (Dell iDRAC); "created": POSTed as a new account
+  method         String
+  role           String
+  expiresAt      DateTime
+  // ACTIVE | REMOVED | REMOVE_FAILED
+  status         String    @default("ACTIVE")
+  removedAt      DateTime?
+  lastError      String?
+  createdAt      DateTime  @default(now())
+
+  @@index([status, expiresAt])
+  @@index([assetId, createdAt])
+  @@map("bmc_client_access")
 }
 
 // A small program running inside a data center (Yotta, CtrlS, NTT, ...). It dials OUT to IronWatch

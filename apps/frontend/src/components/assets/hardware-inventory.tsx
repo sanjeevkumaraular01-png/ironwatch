@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { formatDistanceToNow } from 'date-fns';
+import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import {
   Cpu,
@@ -14,10 +14,11 @@ import {
   AlertTriangle,
   Server,
   KeyRound,
+  History,
 } from 'lucide-react';
-import { useInventory, useRefreshInventory, type HwInventory } from '@/hooks/use-inventory';
+import { useInventory, useInventoryHistory, useRefreshInventory, type HwInventory, type InventoryChange } from '@/hooks/use-inventory';
 
-type Section = 'summary' | 'memory' | 'processors' | 'storage' | 'network' | 'power' | 'firmware';
+type Section = 'summary' | 'memory' | 'processors' | 'storage' | 'network' | 'power' | 'firmware' | 'history';
 
 const SECTIONS: { key: Section; label: string; icon: typeof Cpu }[] = [
   { key: 'summary', label: 'Summary', icon: Server },
@@ -27,6 +28,7 @@ const SECTIONS: { key: Section; label: string; icon: typeof Cpu }[] = [
   { key: 'network', label: 'Network', icon: Network },
   { key: 'power', label: 'Power supplies', icon: PlugZap },
   { key: 'firmware', label: 'Firmware', icon: CircuitBoard },
+  { key: 'history', label: 'History', icon: History },
 ];
 
 function HealthBadge({ health, state }: { health: string | null; state?: string | null }) {
@@ -143,6 +145,7 @@ export function HardwareInventory({
     network: inv.network.length,
     power: inv.powerSupplies.length,
     firmware: inv.firmware.length,
+    history: null,
   };
 
   return (
@@ -409,7 +412,64 @@ export function HardwareInventory({
           ))}
         </Table>
       )}
+
+      {section === 'history' && <HardwareHistory assetId={assetId} />}
     </div>
+  );
+}
+
+const ACTION_STYLE: Record<InventoryChange['action'], string> = {
+  added: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+  removed: 'bg-red-500/10 text-red-700 dark:text-red-400',
+  replaced: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+  changed: 'bg-blue-500/10 text-blue-700 dark:text-blue-400',
+};
+
+/** What was fitted in this server before: every read that found different parts, newest first. */
+function HardwareHistory({ assetId }: { assetId: string }) {
+  const { data, isLoading } = useInventoryHistory(assetId);
+  if (isLoading) return <p className="py-8 text-center text-sm text-muted-foreground">Loading history…</p>;
+  if (!data?.length) {
+    return (
+      <p className="rounded-xl border border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
+        No history yet. The next hardware read becomes the starting point; after that every DIMM, drive, power supply, CPU or
+        network card that is added, removed or swapped, and every firmware update, is recorded here.
+      </p>
+    );
+  }
+  return (
+    <ol className="space-y-3">
+      {data.map((rev) => (
+        <li key={rev.id} className="rounded-xl border border-border bg-card p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-sm font-semibold text-foreground">
+              {format(new Date(rev.collectedAt), 'dd MMM yyyy, HH:mm')}
+              <span className="ml-2 text-xs font-normal text-muted-foreground">{formatDistanceToNow(new Date(rev.collectedAt), { addSuffix: true })}</span>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {rev.baseline ? 'First read: starting point' : `${rev.changes.length} change${rev.changes.length === 1 ? '' : 's'}`}
+            </p>
+          </div>
+          {rev.changes.length > 0 && (
+            <ul className="mt-3 divide-y divide-border">
+              {rev.changes.map((c, i) => (
+                <li key={i} className="flex flex-wrap items-start gap-x-3 gap-y-1 py-2 text-sm">
+                  <span className={`w-20 shrink-0 rounded-full px-2 py-0.5 text-center text-xs font-medium capitalize ${ACTION_STYLE[c.action]}`}>{c.action}</span>
+                  <span className="w-40 shrink-0 font-medium text-foreground">
+                    {c.component} · {c.item}
+                  </span>
+                  <span className="min-w-0 flex-1 text-muted-foreground">
+                    {c.before && <span className={c.after ? 'line-through decoration-red-500/60' : ''}>{c.before}</span>}
+                    {c.before && c.after && <span className="mx-1.5">→</span>}
+                    {c.after && <span className="text-foreground">{c.after}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      ))}
+    </ol>
   );
 }
 

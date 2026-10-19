@@ -9,6 +9,7 @@ export const FEATURES = {
   ipmi: { label: 'IPMI', description: 'IPMI power control and sensor pages', routes: ['/ipmi'], default: true },
   firmware: { label: 'Firmware', description: 'BMC and BIOS firmware updates', routes: ['/firmware'], default: true },
   kvm: { label: 'KVM console', description: 'Remote keyboard, video and mouse', routes: ['/kvm'], default: true },
+  bmcWebConsole: { label: 'BMC web console', description: "Open the BMC's own web interface (iDRAC, iLO) through IronWatch", routes: [], default: false },
   virtualMedia: { label: 'Virtual Media', description: 'Mount ISO images on servers', routes: ['/virtual-media'], default: false },
   vmware: { label: 'VMware', description: 'ESXi hosts and virtual machines', routes: ['/vmware'], default: false },
   proxmox: { label: 'Proxmox', description: 'Proxmox clusters, nodes and VMs', routes: ['/proxmox'], default: false },

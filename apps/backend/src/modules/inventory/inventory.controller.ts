@@ -18,6 +18,18 @@ export class InventoryController {
     return this.inventory.get(id, orgId);
   }
 
+  @Get(':id/inventory/history')
+  @ApiOperation({ summary: 'Hardware changes over time: DIMMs, drives, PSUs, CPUs, NICs added, removed or replaced; firmware updates' })
+  history(@Param('id') id: string, @OrganizationId() orgId: string) {
+    return this.inventory.history(id, orgId);
+  }
+
+  @Get(':id/inventory/history/:revisionId')
+  @ApiOperation({ summary: 'The whole hardware inventory as it was at one history entry' })
+  revision(@Param('id') id: string, @Param('revisionId') revisionId: string, @OrganizationId() orgId: string) {
+    return this.inventory.revision(id, revisionId, orgId);
+  }
+
   @AuditBmc({ action: 'BMC_INVENTORY_REFRESH', assetParam: 'id' })
   @Post(':id/inventory/refresh')
   @Roles(OrgRole.MEMBER)

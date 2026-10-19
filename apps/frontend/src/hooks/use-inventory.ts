@@ -81,6 +81,33 @@ export function useRefreshInventory(assetId: string) {
     onSuccess: (data) => {
       qc.setQueryData(['inventory', assetId], data);
       qc.invalidateQueries({ queryKey: ['asset', assetId] });
+      qc.invalidateQueries({ queryKey: ['inventory-history', assetId] });
     },
+  });
+}
+
+/** One hardware difference found between two reads of the same server. */
+export interface InventoryChange {
+  component: 'Memory' | 'Processor' | 'Drive' | 'Power supply' | 'Network' | 'Firmware' | 'Board';
+  action: 'added' | 'removed' | 'replaced' | 'changed';
+  item: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface InventoryRevision {
+  id: string;
+  collectedAt: string;
+  /** The first read of this server: the starting point */
+  baseline: boolean;
+  changes: InventoryChange[];
+}
+
+export function useInventoryHistory(assetId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['inventory-history', assetId],
+    queryFn: () => apiGet<InventoryRevision[]>(`/assets/${assetId}/inventory/history`),
+    enabled: !!assetId && enabled,
+    staleTime: 60_000,
   });
 }

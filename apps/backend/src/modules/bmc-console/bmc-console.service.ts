@@ -1,10 +1,12 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import * as https from 'https';
 import { AssetsService } from '../assets/assets.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { AuditService } from '../audit/audit.service';
 import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
+import { PrismaService } from '../../prisma/prisma.service';
+import { FEATURE_DEFAULTS } from '../organizations/organizations.service';
 
 /** A session ends after this long without a request, or after MAX_MS in total. */
 const IDLE_MS = 30 * 60_000;
@@ -46,6 +48,7 @@ export class BmcConsoleService implements OnModuleDestroy {
     private readonly assets: AssetsService,
     private readonly tunnel: AgentTunnelService,
     private readonly audit: AuditService,
+    private readonly prisma: PrismaService,
   ) {
     this.sweeper.unref?.();
   }
@@ -65,6 +68,12 @@ export class BmcConsoleService implements OnModuleDestroy {
   }
 
   async open(assetId: string, orgId: string, userId: string, ipAddress?: string) {
+    // Off unless the organization switched it on (Settings → Features): KVM stays the way in
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+    const features = ((org?.settings as { features?: Record<string, boolean> } | null)?.features ?? {}) as Record<string, boolean>;
+    if (!(features.bmcWebConsole ?? FEATURE_DEFAULTS.bmcWebConsole)) {
+      throw new ForbiddenException('The BMC web console is turned off for this organization. Use the KVM console, or switch it on under Settings → Features.');
+    }
     const asset = await this.assets.findOne(assetId, orgId);
     const host = (asset.ipmiAddress || asset.ipAddress)?.trim();
     if (!host) throw new BadRequestException('This server has no BMC address');

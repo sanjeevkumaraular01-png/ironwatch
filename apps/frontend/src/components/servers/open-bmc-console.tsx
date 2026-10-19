@@ -5,6 +5,7 @@ import { ExternalLink, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AxiosError } from 'axios';
 import { apiPost } from '@/lib/api';
+import { useFeatures } from '@/hooks/use-features';
 
 /**
  * Opens the BMC's own web interface (iLO, iDRAC, XClarity, OpenBMC) through IronWatch, so it
@@ -36,6 +37,9 @@ export async function openBmcConsole(assetId: string) {
 
 export function OpenBmcConsoleButton({ assetId, className, label = 'Open BMC web console' }: { assetId: string; className?: string; label?: string }) {
   const [busy, setBusy] = useState(false);
+  const { isEnabled } = useFeatures();
+  // Off by default (Settings → Features → BMC web console): clients get KVM only
+  if (!isEnabled('bmcWebConsole')) return null;
   return (
     <button
       type="button"

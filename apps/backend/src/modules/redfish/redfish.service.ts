@@ -158,6 +158,13 @@ export class RedfishService {
     };
   }
 
+  /** HTTP client bound to one BMC for writes such as account management; callers handle Axios errors. */
+  async openClient(assetId: string, orgId: string, timeoutMs = 60_000): Promise<AxiosInstance> {
+    const { client } = await this.buildClient(assetId, orgId);
+    client.defaults.timeout = timeoutMs;
+    return client;
+  }
+
   private async redfishGet(assetId: string, orgId: string, path: string) {
     const { client } = await this.buildClient(assetId, orgId);
     try {
