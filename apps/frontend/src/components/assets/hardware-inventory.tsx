@@ -131,7 +131,7 @@ export function HardwareInventory({
 
   const s = inv.system;
   const populated = inv.memory.filter((m) => m.populated);
-  const installedGiB = populated.reduce((n, m) => n + (m.sizeGiB ?? 0), 0);
+  const installedGiB = Math.round(populated.reduce((n, m) => n + (m.sizeGiB ?? 0), 0) * 10) / 10;
   const totalDriveGB = inv.drives.reduce((n, d) => n + (d.capacityGB ?? 0), 0);
   const issues = problems(inv);
   const failed = Object.keys(inv.errors ?? {});

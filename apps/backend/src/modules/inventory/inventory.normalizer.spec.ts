@@ -1,4 +1,4 @@
-import { normalizeDrive, normalizeMemory, normalizeNic, normalizeSystem, summarizeMemory } from './inventory.normalizer';
+import { dimmGiB, normalizeDrive, normalizeMemory, normalizeNic, normalizeSystem, summarizeMemory } from './inventory.normalizer';
 
 describe('inventory normalizer', () => {
   it('reads an HPE iLO DIMM and an empty iLO slot', () => {
@@ -78,5 +78,21 @@ describe('inventory normalizer', () => {
       speedMbps: 25000,
       ipv4: ['10.0.0.5'],
     });
+  });
+});
+
+describe('DIMM sizes', () => {
+  it('snaps BMC capacities to the module size sold (iDRAC7 reports ~15,600 MiB for 16 GB)', () => {
+    expect(dimmGiB(15667)).toBe(16);
+    expect(dimmGiB(16384)).toBe(16);
+    expect(dimmGiB(32768)).toBe(32);
+    expect(dimmGiB(24576)).toBe(24);
+    expect(dimmGiB(20480)).toBe(20); // not a module size: kept as reported
+  });
+
+  it('fills the module type from the part number when the BMC leaves it out', () => {
+    const d = normalizeMemory({ Id: 'A1', DeviceLocator: 'DIMM A1', CapacityMiB: 15667, MemoryDeviceType: 'DDR3', PartNumber: 'M393B2G70BH0-YK0', Status: { State: 'Enabled', Health: 'OK' } });
+    expect(d.sizeGiB).toBe(16);
+    expect(d.moduleType).toBe('RDIMM');
   });
 });

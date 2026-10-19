@@ -155,7 +155,7 @@ export function toFleetRow(a: AssetLike, inv: Partial<HwInventory> | null, inven
   for (const ps of inv?.powerSupplies ?? []) check(ps.name ?? 'PSU', ps.health, ps.state !== 'Absent');
   if (!inv) health = 'Unknown';
 
-  const ramFromDimms = populated.reduce((s, d) => s + (d.sizeGiB ?? 0), 0);
+  const ramFromDimms = round(populated.reduce((s, d) => s + (d.sizeGiB ?? 0), 0));
   const first = cpus[0];
   const typeCounts = new Map<string, number>();
   for (const d of populated) if (d.type) typeCounts.set(d.type, (typeCounts.get(d.type) ?? 0) + 1);

@@ -176,6 +176,30 @@ export function normalizeProcessor(r: R): HwProcessor {
   };
 }
 
+/** Sizes memory modules are sold in (GiB), including the DDR5 non-binary ones. */
+const DIMM_SIZES_GIB = [0.5, 1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512];
+
+/**
+ * DIMM size in GiB. Some BMCs (e.g. iDRAC7) report capacity in decimal-ish units, so a 16 GB module
+ * arrives as ~15,600 MiB; a value within 7% of a standard module size is that size.
+ */
+export function dimmGiB(capacityMiB: number): number {
+  const raw = capacityMiB / 1024;
+  const nearest = DIMM_SIZES_GIB.reduce((best, s) => (Math.abs(s - raw) < Math.abs(best - raw) ? s : best));
+  return Math.abs(nearest - raw) / nearest <= 0.07 ? nearest : round1(raw);
+}
+
+/** Module type from the part number when the BMC leaves BaseModuleType out (Samsung M393 = RDIMM, ...). */
+function moduleTypeFromPart(part: string | null): string | null {
+  if (!part) return null;
+  const p = part.trim().toUpperCase();
+  if (/^M39[23]/.test(p) || /^HM[TA]\w{4}R/.test(p) || /^MT\d+[KJ]SF.*R/.test(p)) return 'RDIMM';
+  if (/^M386/.test(p) || /^HM[TA]\w{4}L/.test(p)) return 'LRDIMM';
+  if (/^M391/.test(p)) return 'UDIMM (ECC)';
+  if (/^M378/.test(p)) return 'UDIMM';
+  return null;
+}
+
 export function normalizeMemory(r: R): HwMemory {
   const loc = obj(r.MemoryLocation);
   const capacityMiB = num(r.CapacityMiB) ?? (num(r.SizeMB) ?? null);
@@ -191,9 +215,9 @@ export function normalizeMemory(r: R): HwMemory {
     id: str(r.Id) ?? str(r.Name) ?? 'DIMM',
     slot: str(r.DeviceLocator) ?? locText ?? str(r.Name) ?? str(r.Id) ?? 'DIMM',
     populated,
-    sizeGiB: capacityMiB ? round1(capacityMiB / 1024) : null,
+    sizeGiB: capacityMiB ? dimmGiB(capacityMiB) : null,
     type: str(r.MemoryDeviceType),
-    moduleType: str(r.BaseModuleType),
+    moduleType: str(r.BaseModuleType) ?? moduleTypeFromPart(str(r.PartNumber)),
     speedMTs: num(r.OperatingSpeedMhz) ?? num(r.OperatingSpeedMHz) ?? allowed,
     manufacturer: str(r.Manufacturer),
     partNumber: str(r.PartNumber),
