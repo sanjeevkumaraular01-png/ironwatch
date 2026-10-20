@@ -113,7 +113,8 @@ export class RedfishService {
       httpsAgent: asset.agentId ? this.tunnel.httpsAgentFor(asset.agentId) : new https.Agent({ rejectUnauthorized: false }),
       ...(asset.agentId && { httpAgent: this.tunnel.httpAgentFor(asset.agentId) }),
       proxy: false,
-      timeout: 15000,
+      // iDRAC7/8 can take 20-40 s to build /Systems; shorter limits made power state and power actions fail
+      timeout: 45000,
       headers: { 'Content-Type': 'application/json' },
     });
 

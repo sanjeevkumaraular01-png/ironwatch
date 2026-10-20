@@ -49,7 +49,8 @@ const api: AxiosInstance = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 30000,
+  // Slow BMCs (iDRAC7) need up to 45 s for a Redfish read behind the API
+  timeout: 60000,
 });
 
 // Request interceptor - attach auth token
