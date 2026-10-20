@@ -42,3 +42,13 @@ declare module '@novnc/novnc/lib/util/logging' {
   export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'none';
   export function initLogging(level?: LogLevel): void;
 }
+
+declare module '@novnc/novnc/lib/encodings' {
+  export const encodings: {
+    encodingRaw: number;
+    encodingCopyRect: number;
+    encodingHextile: number;
+    pseudoEncodingDesktopSize: number;
+    [name: string]: number;
+  };
+}

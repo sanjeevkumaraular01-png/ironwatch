@@ -51,6 +51,9 @@ export default function KvmPage() {
   const [statusText, setStatusText] = useState('');
   const [needsPassword, setNeedsPassword] = useState(false);
   const [password, setPassword] = useState('');
+  // Offer only Hextile/Raw: older BMC VNC servers (Dell iDRAC7) accept the handshake but send no video
+  // when a client lists modern encodings (Tight, ZRLE, Fence, ContinuousUpdates ...)
+  const [compat, setCompat] = useState(false);
   const [session, setSession] = useState<KvmSession | null>(null);
 
   const panelRef = useRef<HTMLDivElement>(null);
@@ -120,16 +123,17 @@ export default function KvmPage() {
     };
   }, []);
 
-  const connect = async (target: BrowserAsset | null = selectedAsset, vncPort = port) => {
+  const connect = async (target: BrowserAsset | null = selectedAsset, vncPort = port, compatMode = compat) => {
     if (!target || !screenRef.current) return;
     setState('connecting');
     setStatusText('Opening KVM session…');
     try {
       const s = await apiPost<KvmSession>(`/kvm/assets/${target.id}/session`, { port: vncPort });
       setSession(s);
-      const [{ default: RFBClass }, { initLogging }] = await Promise.all([
+      const [{ default: RFBClass }, { initLogging }, { encodings }] = await Promise.all([
         import('@novnc/novnc/lib/rfb'),
         import('@novnc/novnc/lib/util/logging'),
+        import('@novnc/novnc/lib/encodings'),
       ]);
       // noVNC writes connection failures with console.error, which opens the Next.js dev
       // error overlay; the reason is already shown in the status bar below the console.
@@ -137,6 +141,13 @@ export default function KvmPage() {
       const rfb = new RFBClass(screenRef.current, `${wsBase()}${s.wsPath}`, {
         credentials: password ? { password } : undefined,
       });
+      if (compatMode) {
+        const r = rfb as unknown as { _sendEncodings: () => void; _sock: unknown };
+        const messages = (RFBClass as unknown as { messages: { clientEncodings: (sock: unknown, encs: number[]) => void } }).messages;
+        r._sendEncodings = function (this: { _sock: unknown }) {
+          messages.clientEncodings(this._sock, [encodings.encodingHextile, encodings.encodingRaw, encodings.pseudoEncodingDesktopSize]);
+        };
+      }
       rfb.scaleViewport = true;
       rfb.resizeSession = false;
       rfb.background = '#000';
@@ -187,6 +198,7 @@ export default function KvmPage() {
     if (rfbRef.current) void disconnect();
     setSelectedAsset(asset);
     setPort(isDell(asset) ? 5901 : 5900);
+    setCompat(isDell(asset));
     setState('idle');
     setStatusText('');
   };
@@ -198,8 +210,9 @@ export default function KvmPage() {
       if (rfbRef.current) void disconnect();
       setSelectedAsset(asset);
       setPort(vncPort);
+      setCompat(isDell(asset));
     }
-    void connect(asset, selectedAsset?.id === asset.id ? port : vncPort);
+    void connect(asset, selectedAsset?.id === asset.id ? port : vncPort, selectedAsset?.id === asset.id ? compat : isDell(asset));
   };
 
   // Opened from a server's page as /kvm?asset=<id>: preselect that server once the list loads
@@ -323,6 +336,8 @@ export default function KvmPage() {
               setPort={setPort}
               password={password}
               setPassword={setPassword}
+              compat={compat}
+              setCompat={setCompat}
               error={error}
               onConnect={() => void connect()}
             />
@@ -342,6 +357,8 @@ function DetailsPane({
   setPort,
   password,
   setPassword,
+  compat,
+  setCompat,
   error,
   onConnect,
 }: {
@@ -350,6 +367,8 @@ function DetailsPane({
   setPort: (n: number) => void;
   password: string;
   setPassword: (s: string) => void;
+  compat: boolean;
+  setCompat: (v: boolean) => void;
   error: string;
   onConnect: () => void;
 }) {
@@ -389,6 +408,13 @@ function DetailsPane({
           />
         </label>
       </div>
+
+      <label htmlFor="kvm-compat" className="flex items-start gap-2 text-xs text-muted-foreground">
+        <input id="kvm-compat" type="checkbox" checked={compat} onChange={(e) => setCompat(e.target.checked)} className="mt-0.5 accent-primary" />
+        <span>
+          <span className="font-medium text-foreground">Compatibility mode</span> for older BMCs (Dell iDRAC7/8): use this when the console connects but stays black.
+        </span>
+      </label>
 
       {error && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">{error}</p>}
       {isDell(asset) && (
