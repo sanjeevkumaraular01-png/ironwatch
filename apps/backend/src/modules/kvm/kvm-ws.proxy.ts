@@ -61,15 +61,24 @@ export class KvmWsProxy implements OnModuleInit {
     let tcp: Duplex | null = null;
     let closed = false;
     const early: Buffer[] = []; // browser frames that arrive before the target connection is up
+    // Traffic counters: a BMC that sends only a few hundred bytes after the handshake is sending no video
+    const stats = { fromBmc: 0, fromBrowser: 0, started: Date.now() };
+    const report = (when: string) =>
+      this.logger.log(`KVM session ${sessionId} ${when}: BMC sent ${stats.fromBmc} bytes, browser sent ${stats.fromBrowser} bytes in ${Math.round((Date.now() - stats.started) / 1000)} s`);
+    const probe = setTimeout(() => report('after 20 s'), 20_000);
+    probe.unref?.();
     const shutdown = (code: number, reason: string) => {
       if (closed) return;
       closed = true;
+      clearTimeout(probe);
+      report(`closed (${reason})`);
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close(code, reason.slice(0, 120));
       tcp?.destroy();
     };
 
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
+      stats.fromBrowser += buf.length;
       if (!tcp) early.push(buf);
       else if (!tcp.destroyed) tcp.write(buf);
     });
@@ -84,6 +93,7 @@ export class KvmWsProxy implements OnModuleInit {
         if (stream instanceof net.Socket) stream.setNoDelay(true);
         this.logger.log(`KVM session ${sessionId}: bridged to ${session.host}:${session.port}${session.agentId ? ' via DC agent' : ''}`);
         stream.on('data', (chunk: Buffer) => {
+          stats.fromBmc += chunk.length;
           if (ws.readyState === WebSocket.OPEN) ws.send(chunk, { binary: true });
         });
         stream.on('error', (err) => {

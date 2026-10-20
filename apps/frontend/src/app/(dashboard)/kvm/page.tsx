@@ -143,7 +143,9 @@ export default function KvmPage() {
       rfb.addEventListener('connect', () => {
         setState('connected');
         setNeedsPassword(false);
-        setStatusText(`Connected to ${s.host}:${s.port}`);
+        // Screen size the BMC announced: 0×0 or a tiny size usually means it has no video from the server
+        const fb = rfb as unknown as { _fbWidth?: number; _fbHeight?: number };
+        setStatusText(`Connected to ${s.host}:${s.port}${fb._fbWidth ? ` · screen ${fb._fbWidth}×${fb._fbHeight}` : ''}`);
       });
       rfb.addEventListener('disconnect', (e: Event) => {
         const detail = (e as CustomEvent<{ clean: boolean }>).detail;
