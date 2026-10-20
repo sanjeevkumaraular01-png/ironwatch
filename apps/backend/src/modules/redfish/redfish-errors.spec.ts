@@ -1,6 +1,6 @@
 import { AxiosError } from 'axios';
 import { BadGatewayException } from '@nestjs/common';
-import { bmcHttpError, describeAxiosError, networkHint } from './redfish.service';
+import { bmcHttpError, describeAxiosError, networkHint, pickResetType } from './redfish.service';
 
 describe('BMC connection errors', () => {
   it('explains a refused connection and keeps the original error', () => {
@@ -20,5 +20,22 @@ describe('BMC connection errors', () => {
 
   it('leaves other errors alone', () => {
     expect(networkHint(undefined, 'Request failed with status code 500')).toBeNull();
+  });
+});
+
+describe('Redfish power and error details', () => {
+  it('shows the ExtendedInfo reason behind iDRAC7 "general error" replies', () => {
+    const err = new AxiosError('Request failed with status code 400', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 400,
+      data: { error: { message: 'A general error has occurred. See ExtendedInfo for more information', '@Message.ExtendedInfo': [{ Message: 'Server is already powered ON.' }] } },
+    } as never);
+    expect(describeAxiosError(err, 'failed').message).toBe('Server is already powered ON.');
+  });
+
+  it('picks a reset type the BMC offers', () => {
+    expect(pickResetType('ForceRestart', ['On', 'ForceOff', 'GracefulRestart', 'PushPowerButton', 'Nmi'])).toBe('GracefulRestart');
+    expect(pickResetType('GracefulShutdown', ['On', 'ForceOff', 'PushPowerButton'])).toBe('PushPowerButton');
+    expect(pickResetType('On', ['On', 'ForceOff'])).toBe('On');
+    expect(pickResetType('ForceRestart', undefined)).toBe('ForceRestart');
   });
 });

@@ -169,7 +169,8 @@ export class IpmiService {
       if (!(await this.hasRedfish(assetId))) throw ipmiErr;
       this.logger.log(`IPMI ${action} unavailable for ${assetId}, using Redfish ${redfishAction}`);
       const result = await this.redfishService.powerAction(assetId, orgId, redfishAction);
-      return { success: result.success, message: `Sent ${redfishAction} via Redfish`, source: 'redfish' };
+      const note = (result as { message?: string; resetType?: string });
+      return { success: result.success, message: note.message ?? `Sent ${note.resetType ?? redfishAction} via Redfish`, source: 'redfish' };
     }
   }
 

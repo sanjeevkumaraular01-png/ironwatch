@@ -85,8 +85,8 @@ export default function AssetDetailPage() {
   const handlePower = async (action: 'on' | 'off' | 'cycle' | 'reset') => {
     if (action === 'off' && !confirm('Power off this server?')) return;
     try {
-      await powerAction.mutateAsync({ assetId: id, action });
-      toast.success(`Power ${action} command sent to ${asset?.hostname}`);
+      const res = await powerAction.mutateAsync({ assetId: id, action });
+      toast.success(/already/i.test(res?.message ?? '') ? res.message : `Power ${action} command sent to ${asset?.hostname}`);
     } catch {
       // The app-wide mutation handler already shows the server's reason; a second toast only repeats it
     }

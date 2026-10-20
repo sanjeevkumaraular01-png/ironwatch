@@ -37,7 +37,9 @@ export function describeAxiosError(err: unknown, fallback: string): { status?: n
       | undefined;
     // Redfish puts the useful text in @Message.ExtendedInfo; "See @Message.ExtendedInfo…" alone says nothing
     const extended = data?.error?.['@Message.ExtendedInfo']?.map((i) => i.Message || i.MessageId).filter(Boolean).join('; ');
-    const raw = data?.error?.message && !/See @Message\.ExtendedInfo/i.test(data.error.message) ? data.error.message : extended;
+    // iDRAC7/8 say "A general error has occurred. See ExtendedInfo for more information": the reason is in ExtendedInfo
+    const generic = !data?.error?.message || /See (@Message\.)?ExtendedInfo/i.test(data.error.message);
+    const raw = generic ? extended || data?.error?.message : data!.error!.message;
     if (status === 401) {
       return { status, message: 'The BMC rejected the username or password (HTTP 401). Check the Redfish credential under Credentials.' };
     }
@@ -58,6 +60,20 @@ export function describeAxiosError(err: unknown, fallback: string): { status?: n
     return { status, message: raw || err.message || fallback };
   }
   return { message: err instanceof Error ? err.message : fallback };
+}
+
+/** Closest reset type the BMC offers for the asked action (old iDRAC7 firmware lacks ForceRestart, for one). */
+const RESET_FALLBACKS: Record<RedfishPowerAction, string[]> = {
+  On: ['On', 'PushPowerButton'],
+  ForceOff: ['ForceOff', 'GracefulShutdown', 'PushPowerButton'],
+  GracefulShutdown: ['GracefulShutdown', 'PushPowerButton', 'ForceOff'],
+  ForceRestart: ['ForceRestart', 'PowerCycle', 'GracefulRestart'],
+  GracefulRestart: ['GracefulRestart', 'ForceRestart', 'PowerCycle'],
+};
+
+export function pickResetType(action: RedfishPowerAction, allowed: string[] | undefined): string {
+  if (!allowed?.length) return action;
+  return RESET_FALLBACKS[action].find((t) => allowed.includes(t)) ?? action;
 }
 
 /**
@@ -338,10 +354,19 @@ export class RedfishService {
     const systemPath = await this.firstMemberPath(assetId, orgId, '/Systems', '/Systems/1');
     const { client } = await this.buildClient(assetId, orgId);
     try {
-      const response = await client.post(`${systemPath}/Actions/ComputerSystem.Reset`, {
-        ResetType: action,
-      });
-      return { success: true, status: response.status, data: response.data };
+      // Which reset types this BMC accepts, and whether the server is already in the asked state
+      const system = (await client.get(systemPath).catch(() => null))?.data as
+        | { PowerState?: string; Actions?: Record<string, { target?: string; 'ResetType@Redfish.AllowableValues'?: string[] }> }
+        | undefined;
+      const power = system?.PowerState;
+      if (action === 'On' && power === 'On') return { success: true, status: 200, message: 'The server is already powered on' };
+      if ((action === 'ForceOff' || action === 'GracefulShutdown') && power === 'Off') return { success: true, status: 200, message: 'The server is already powered off' };
+      const reset = system?.Actions?.['#ComputerSystem.Reset'];
+      const resetType = pickResetType(action, reset?.['ResetType@Redfish.AllowableValues']);
+      const target = reset?.target ? reset.target.replace(/^\/redfish\/v1/, '') : `${systemPath}/Actions/ComputerSystem.Reset`;
+      if (resetType !== action) this.logger.log(`${assetId}: BMC does not offer ${action}; sending ${resetType}`);
+      const response = await client.post(target, { ResetType: resetType });
+      return { success: true, status: response.status, data: response.data, resetType };
     } catch (err) {
       const { message } = describeAxiosError(err, 'Redfish power action failed');
       throw bmcHttpError('Redfish power action failed', message);
