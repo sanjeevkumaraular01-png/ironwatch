@@ -54,7 +54,7 @@ const left = (until: string, now: number) => {
  * Gives a customer a 5-minute login to this server's BMC (iDRAC / iLO): IronWatch creates the user in
  * the BMC, shows the password once, and removes the user again when the time is up.
  */
-export function ClientAccessCard({ assetId }: { assetId: string }) {
+export function ClientAccessCard({ assetId, bmcAddress }: { assetId: string; bmcAddress?: string }) {
   const qc = useQueryClient();
   const [created, setCreated] = useState<Created | null>(null);
   const [copied, setCopied] = useState(false);
@@ -170,7 +170,19 @@ export function ClientAccessCard({ assetId }: { assetId: string }) {
               )}
             </>
           ) : (
-            <p className="mt-2 text-xs text-muted-foreground">The password was shown when the login was created. Create a new login to get a new password.</p>
+            <>
+              {bmcAddress && (
+                <dl className="mt-3 grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[8rem_1fr]">
+                  <dt className="text-muted-foreground">Login URL</dt>
+                  <dd className="font-mono text-foreground">https://{bmcAddress}</dd>
+                  <dt className="text-muted-foreground">Username</dt>
+                  <dd className="font-mono text-foreground">{active.username}</dd>
+                </dl>
+              )}
+              <p className="mt-2 text-xs text-muted-foreground">
+                The password was shown only when this login was created and is not kept. If you did not copy it, press End now and create a new login.
+              </p>
+            </>
           )}
         </div>
       )}

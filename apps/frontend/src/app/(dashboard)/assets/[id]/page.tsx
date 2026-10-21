@@ -225,7 +225,7 @@ export default function AssetDetailPage() {
         <Tabs.Content value="kvm" className="mt-5">
           <div className="space-y-5">
             <KvmTab assetId={id} hostname={asset.hostname} ipmiAddress={asset.ipmiAddress} />
-            {asset.ipmiAddress && <ClientAccessCard assetId={id} />}
+            {asset.ipmiAddress && <ClientAccessCard assetId={id} bmcAddress={asset.ipmiAddress} />}
           </div>
         </Tabs.Content>
       </Tabs.Root>
