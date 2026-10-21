@@ -63,8 +63,11 @@ export class KvmWsProxy implements OnModuleInit {
     const early: Buffer[] = []; // browser frames that arrive before the target connection is up
     // Traffic counters: a BMC that sends only a few hundred bytes after the handshake is sending no video
     const stats = { fromBmc: 0, fromBrowser: 0, started: Date.now() };
-    const report = (when: string) =>
-      this.logger.log(`KVM session ${sessionId} ${when}: BMC sent ${stats.fromBmc} bytes, browser sent ${stats.fromBrowser} bytes in ${Math.round((Date.now() - stats.started) / 1000)} s`);
+    const head: Buffer[] = []; // first bytes from the BMC: a refusal carries its reason as text
+    const report = (when: string) => {
+      const text = stats.fromBmc < 400 ? Buffer.concat(head).toString('latin1').replace(/[^ -~]+/g, ' ').trim() : '';
+      this.logger.log(`KVM session ${sessionId} ${when}: BMC sent ${stats.fromBmc} bytes, browser sent ${stats.fromBrowser} bytes in ${Math.round((Date.now() - stats.started) / 1000)} s${text ? ` [BMC said: ${text}]` : ''}`);
+    };
     const probe = setTimeout(() => report('after 20 s'), 20_000);
     probe.unref?.();
     const shutdown = (code: number, reason: string) => {
@@ -93,6 +96,7 @@ export class KvmWsProxy implements OnModuleInit {
         if (stream instanceof net.Socket) stream.setNoDelay(true);
         this.logger.log(`KVM session ${sessionId}: bridged to ${session.host}:${session.port}${session.agentId ? ' via DC agent' : ''}`);
         stream.on('data', (chunk: Buffer) => {
+          if (stats.fromBmc < 400) head.push(chunk.subarray(0, 400 - stats.fromBmc));
           stats.fromBmc += chunk.length;
           if (ws.readyState === WebSocket.OPEN) ws.send(chunk, { binary: true });
         });

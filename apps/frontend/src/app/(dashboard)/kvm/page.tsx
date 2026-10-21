@@ -158,9 +158,15 @@ export default function KvmPage() {
         const fb = rfb as unknown as { _fbWidth?: number; _fbHeight?: number };
         setStatusText(`Connected to ${s.host}:${s.port}${fb._fbWidth ? ` · screen ${fb._fbWidth}×${fb._fbHeight}` : ''}`);
       });
+      let refusal: string | null = null; // the BMC's own reason, kept when the disconnect follows
       rfb.addEventListener('disconnect', (e: Event) => {
         const detail = (e as CustomEvent<{ clean: boolean }>).detail;
         rfbRef.current = null;
+        if (refusal) {
+          setState('error');
+          setStatusText(refusal);
+          return;
+        }
         setState(detail?.clean ? 'idle' : 'error');
         setStatusText(detail?.clean ? 'Disconnected' : `Connection to ${s.host}:${s.port} failed or was dropped`);
       });
@@ -171,7 +177,8 @@ export default function KvmPage() {
       rfb.addEventListener('securityfailure', (e: Event) => {
         const detail = (e as CustomEvent<{ status: number; reason?: string }>).detail;
         setState('error');
-        setStatusText(`Security handshake failed: ${detail?.reason || `status ${detail?.status}`}`);
+        refusal = `The BMC refused the console: ${detail?.reason || `status ${detail?.status}`}${/session|busy|use|max/i.test(detail?.reason ?? '') ? ' (its single VNC session is still taken; wait a minute or close other consoles, then connect again)' : ''}`;
+        setStatusText(refusal);
       });
       rfbRef.current = rfb;
       setStatusText(`Connecting to ${s.host}:${s.port}…`);
