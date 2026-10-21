@@ -129,8 +129,12 @@ export class ClientAccessService {
 
   /** Dell iDRAC has 16 fixed account slots (fill an empty one); iLO, OpenBMC and others create accounts with POST. */
   private async addAccount(client: AxiosInstance, username: string, password: string): Promise<{ accountUri: string; method: 'slot' | 'created' }> {
-    const service = (await client.get('/AccountService')).data as R;
-    const collection = rel(link(service.Accounts) ?? '/redfish/v1/AccountService/Accounts');
+    // Where the accounts live comes from the service root: /AccountService on most BMCs, but
+    // /Managers/iDRAC.Embedded.1/AccountService on iDRAC7/8 (Redfish 1.4)
+    const root = (await client.get('/')).data as R;
+    const servicePath = rel(link(root.AccountService) ?? '/redfish/v1/AccountService');
+    const service = (await client.get(servicePath)).data as R;
+    const collection = rel(link(service.Accounts) ?? `/redfish/v1${servicePath}/Accounts`);
     const members = (((await client.get(collection)).data as R).Members as R[] | undefined) ?? [];
     const uris = members.map(link).filter((u): u is string => !!u);
 

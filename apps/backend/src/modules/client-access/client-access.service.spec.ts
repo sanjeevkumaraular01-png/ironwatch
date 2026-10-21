@@ -3,7 +3,7 @@ import { ClientAccessService, tempPassword, tempUsername } from './client-access
 type Acc = { Id: string; UserName: string; Enabled: boolean; RoleId?: string; Password?: string };
 
 /** Minimal Redfish account service: Dell-style fixed slots or iLO-style POST/DELETE. */
-function fakeBmc(style: 'slot' | 'post') {
+function fakeBmc(style: 'slot' | 'post', servicePath = '/AccountService', base = '/AccountService/Accounts') {
   const accounts = new Map<string, Acc>();
   if (style === 'slot') {
     for (let i = 1; i <= 16; i++) accounts.set(String(i), { Id: String(i), UserName: i === 2 ? 'root' : '', Enabled: i === 2 });
@@ -11,11 +11,11 @@ function fakeBmc(style: 'slot' | 'post') {
     accounts.set('1', { Id: '1', UserName: 'Administrator', Enabled: true });
   }
   let next = 10;
-  const base = '/AccountService/Accounts';
   const client = {
     defaults: {},
     get: async (path: string) => {
-      if (path === '/AccountService') return { data: { Accounts: { '@odata.id': `/redfish/v1${base}` } } };
+      if (path === '/') return { data: { AccountService: { '@odata.id': `/redfish/v1${servicePath}` } } };
+      if (path === servicePath) return { data: { Accounts: { '@odata.id': `/redfish/v1${base}` } } };
       if (path === base) return { data: { Members: [...accounts.keys()].map((id) => ({ '@odata.id': `/redfish/v1${base}/${id}` })) } };
       if (path === '/SessionService/Sessions') return { data: { Members: [] } };
       const acc = accounts.get(path.split('/').pop()!);
@@ -74,6 +74,14 @@ describe('client BMC logins', () => {
     expect(accounts.get('3')!.Password).not.toBe('Abcdefgh234567');
     expect(accounts.get('2')).toMatchObject({ UserName: 'root', Enabled: true });
     expect(JSON.stringify(updates)).toContain('REMOVED');
+  });
+
+  it('finds the accounts where old iDRAC7/8 keep them (under the manager)', async () => {
+    const { client, accounts } = fakeBmc('slot', '/Managers/iDRAC.Embedded.1/AccountService', '/Managers/iDRAC.Embedded.1/Accounts');
+    const { svc } = service(client);
+    const made = await (svc as never as { addAccount: (c: unknown, u: string, p: string) => Promise<{ accountUri: string; method: string }> }).addAccount(client, 'iwtest03', 'Abcdefgh234567');
+    expect(made).toEqual({ accountUri: '/redfish/v1/Managers/iDRAC.Embedded.1/Accounts/3', method: 'slot' });
+    expect(accounts.get('3')).toMatchObject({ UserName: 'iwtest03', Enabled: true });
   });
 
   it('leaves a slot alone if someone else took it since', async () => {
