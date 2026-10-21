@@ -10,9 +10,10 @@ import { useAuthStore, useCurrentOrg } from '@/stores/auth.store';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Switch from '@radix-ui/react-switch';
 import { toast } from 'sonner';
-import { Loader2, Building2, Shield, Mail, Key, LogIn, Save, ToggleRight } from 'lucide-react';
+import { Loader2, Building2, Shield, Mail, Key, LogIn, Save, ToggleRight, UserRound } from 'lucide-react';
 import { FEATURES, FEATURE_KEYS } from '@/lib/features';
 import { useFeatures, useSetFeature } from '@/hooks/use-features';
+import { TwoStepLogin } from '@/components/settings/two-step-login';
 
 interface OrgSettings {
   id: string;
@@ -77,6 +78,7 @@ export default function SettingsPage() {
       <Tabs.Root value={activeTab} onValueChange={setActiveTab}>
         <Tabs.List className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted p-1">
           {[
+            { value: 'account', label: 'My account', icon: UserRound },
             { value: 'organization', label: 'Organization', icon: Building2 },
             { value: 'ldap', label: 'LDAP', icon: LogIn },
             { value: 'saml', label: 'SAML SSO', icon: Shield },
@@ -112,6 +114,9 @@ export default function SettingsPage() {
             </Tabs.Content>
             <Tabs.Content value="notifications" className="mt-5">
               <NotificationSettingsTab settings={settings} qc={qc} />
+            </Tabs.Content>
+            <Tabs.Content value="account" className="mt-5">
+              <TwoStepLogin />
             </Tabs.Content>
             <Tabs.Content value="security" className="mt-5">
               <SecuritySettingsTab settings={settings} qc={qc} />
