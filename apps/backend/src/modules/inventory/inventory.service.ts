@@ -5,6 +5,7 @@ import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { RedfishService, describeAxiosError } from '../redfish/redfish.service';
 import { diffInventory } from './inventory.history';
+import { HardwareAlertsService } from './hardware-alerts.service';
 import {
   emptyInventory,
   HwInventory,
@@ -70,6 +71,7 @@ export class InventoryService {
     private readonly assets: AssetsService,
     private readonly credentials: CredentialsService,
     private readonly redfish: RedfishService,
+    private readonly alerts: HardwareAlertsService,
   ) {}
 
   async get(assetId: string, orgId: string) {
@@ -107,7 +109,14 @@ export class InventoryService {
   }
 
   /** Saves a history entry for the first read of a server and for every read that found different hardware. */
-  private async recordHistory(assetId: string, previous: { data: Prisma.JsonValue; errors: Prisma.JsonValue } | null, inv: HwInventory, errors: Record<string, string>) {
+  private async recordHistory(
+    assetId: string,
+    previous: { data: Prisma.JsonValue; errors: Prisma.JsonValue } | null,
+    inv: HwInventory,
+    errors: Record<string, string>,
+    orgId: string,
+    hostname: string,
+  ) {
     const changes = previous
       ? diffInventory(previous.data as Partial<HwInventory>, inv, previous.errors as Record<string, unknown>, errors)
       : [];
@@ -116,7 +125,10 @@ export class InventoryService {
     await this.prisma.hardwareInventoryRevision.create({
       data: { assetId, baseline: !hasHistory, changes: changes as unknown as Prisma.InputJsonValue, data: inv as unknown as Prisma.InputJsonValue },
     });
-    if (changes.length) this.logger.log(`Hardware changed on ${assetId}: ${changes.map((c) => `${c.component} ${c.item} ${c.action}`).join('; ')}`);
+    if (changes.length) {
+      this.logger.log(`Hardware changed on ${assetId}: ${changes.map((c) => `${c.component} ${c.item} ${c.action}`).join('; ')}`);
+      if (hasHistory) await this.alerts.hardwareChanged(orgId, assetId, hostname, changes).catch((e) => this.logger.warn(`Hardware change notice failed: ${e}`));
+    }
   }
 
   /** Called from monitoring: refresh in the background when missing or older than 6 hours. */
@@ -239,7 +251,7 @@ export class InventoryService {
       create: { assetId, data: inv as unknown as Prisma.InputJsonValue, errors },
       update: { data: inv as unknown as Prisma.InputJsonValue, errors, collectedAt: new Date() },
     });
-    await this.recordHistory(assetId, previous, inv, errors).catch((e) => this.logger.warn(`Inventory history for ${assetId} not saved: ${e instanceof Error ? e.message : e}`));
+    await this.recordHistory(assetId, previous, inv, errors, orgId, asset.hostname ?? asset.ipmiAddress ?? assetId).catch((e) => this.logger.warn(`Inventory history for ${assetId} not saved: ${e instanceof Error ? e.message : e}`));
 
     // Fill in identity fields the user left empty; never overwrite what they typed
     const s = inv.system;

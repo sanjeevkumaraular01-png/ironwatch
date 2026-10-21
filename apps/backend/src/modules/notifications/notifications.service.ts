@@ -5,6 +5,7 @@ import axios from 'axios';
 import * as nodemailer from 'nodemailer';
 import { firstValueFrom } from 'rxjs';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
+import { PrismaService } from '../../prisma/prisma.service';
 
 export interface AlertNotification {
   title: string;
@@ -85,6 +86,7 @@ export class NotificationsService {
   constructor(
     private readonly httpService: HttpService,
     private readonly configService: ConfigService,
+    private readonly prisma?: PrismaService,
   ) {
     this.initializeSmtp();
   }
@@ -300,6 +302,23 @@ export class NotificationsService {
   }
 
   // ── Dispatch ────────────────────────────────────────────────────────────────
+
+  /** Sends one notice to every active alert channel of an organization; a failing channel does not stop the others. */
+  async notifyOrganization(orgId: string, alert: AlertNotification): Promise<number> {
+    if (!this.prisma) return 0;
+    const channels = await this.prisma.alertChannel.findMany({ where: { organizationId: orgId, isActive: true } });
+    let sent = 0;
+    for (const ch of channels) {
+      try {
+        await this.sendAlert({ type: ch.type, config: (ch.config ?? {}) as Record<string, unknown> }, alert);
+        sent++;
+      } catch (err) {
+        this.logger.warn(`Notice "${alert.title}" via ${ch.name} failed: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+    return sent;
+  }
+
 
   /** Sends one alert through a channel; throws with a readable reason when it cannot be delivered. */
   async sendAlert(channel: { type: string; config: Record<string, unknown> }, alert: AlertNotification): Promise<void> {

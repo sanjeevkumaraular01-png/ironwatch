@@ -1,0 +1,101 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import type { InventoryChange } from './inventory.history';
+
+/** Days before the warranty end on which IronWatch reminds (0 = the day it ends). */
+export const WARRANTY_REMINDER_DAYS = [90, 30, 7, 1, 0];
+
+const DAY_MS = 86_400_000;
+
+/** Whole days from today (IST calendar day) until the warranty end; negative once it has passed. */
+export function daysUntil(expiry: Date, now = new Date()): number {
+  const ist = (d: Date) => Math.floor((d.getTime() + 5.5 * 3_600_000) / DAY_MS);
+  return ist(expiry) - ist(now);
+}
+
+/** Servers whose warranty reminder is due today. */
+export function warrantyDue<T extends { warrantyExpiry: Date | null }>(assets: T[], now = new Date()): Array<T & { daysLeft: number }> {
+  return assets
+    .filter((a) => a.warrantyExpiry)
+    .map((a) => ({ ...a, daysLeft: daysUntil(a.warrantyExpiry!, now) }))
+    .filter((a) => WARRANTY_REMINDER_DAYS.includes(a.daysLeft))
+    .sort((a, b) => a.daysLeft - b.daysLeft);
+}
+
+export function describeChange(c: InventoryChange): string {
+  const what = `${c.component} ${c.item}`;
+  if (c.action === 'added') return `➕ ${what} added: ${c.after}`;
+  if (c.action === 'removed') return `➖ ${what} removed (was ${c.before})`;
+  if (c.action === 'replaced') return `🔄 ${what} replaced: ${c.before} → ${c.after}`;
+  return `⬆️ ${what}: ${c.before ?? '?'} → ${c.after ?? '?'}`;
+}
+
+/** Tells people when a server's parts change and when warranties run out (alert channels + event log). */
+@Injectable()
+export class HardwareAlertsService {
+  private readonly logger = new Logger(HardwareAlertsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  /** After an inventory read found different hardware than the read before. */
+  async hardwareChanged(orgId: string, assetId: string, hostname: string, changes: InventoryChange[]) {
+    if (!changes.length) return;
+    const lost = changes.some((c) => c.action === 'removed' || c.action === 'replaced');
+    const lines = changes.slice(0, 12).map(describeChange);
+    if (changes.length > 12) lines.push(`… and ${changes.length - 12} more (Hardware tab → History)`);
+    const message = lines.join('\n');
+    await this.prisma.eventLog
+      .create({
+        data: {
+          assetId,
+          source: 'SYSTEM',
+          severity: lost ? 'WARNING' : 'INFO',
+          message: `Hardware changed: ${changes.length} change${changes.length === 1 ? '' : 's'} (${changes.map((c) => `${c.item} ${c.action}`).slice(0, 4).join(', ')}${changes.length > 4 ? ', …' : ''})`,
+          details: { changes } as unknown as Prisma.InputJsonValue,
+        },
+      })
+      .catch((e) => this.logger.warn(`Event log for hardware change failed: ${e}`));
+    const sent = await this.notifications.notifyOrganization(orgId, {
+      title: `Hardware changed on ${hostname}`,
+      message,
+      severity: lost ? 'WARNING' : 'INFO',
+      assetId,
+      assetHostname: hostname,
+      ruleName: 'Hardware change',
+      timestamp: new Date(),
+    });
+    this.logger.log(`Hardware change on ${hostname}: ${changes.length} change(s), sent to ${sent} channel(s)`);
+  }
+
+  /** Every morning at 09:00 IST: warranties ending in 90, 30, 7, 1 days or today, one message per organization. */
+  @Cron('0 30 3 * * *')
+  async warrantyReminders(now = new Date()) {
+    const assets = await this.prisma.asset.findMany({
+      where: { warrantyExpiry: { not: null } },
+      select: { id: true, hostname: true, ipAddress: true, serialNumber: true, warrantyExpiry: true, organizationId: true },
+    });
+    const due = warrantyDue(assets, now);
+    const byOrg = new Map<string, typeof due>();
+    for (const a of due) byOrg.set(a.organizationId, [...(byOrg.get(a.organizationId) ?? []), a]);
+    for (const [orgId, list] of byOrg) {
+      const lines = list.map((a) => {
+        const when = a.daysLeft === 0 ? 'ends TODAY' : `ends in ${a.daysLeft} day${a.daysLeft === 1 ? '' : 's'}`;
+        return `• ${a.hostname ?? a.ipAddress ?? a.id}${a.serialNumber ? ` (S/N ${a.serialNumber})` : ''}: ${when}, ${a.warrantyExpiry!.toISOString().slice(0, 10)}`;
+      });
+      await this.notifications.notifyOrganization(orgId, {
+        title: `Warranty: ${list.length} server${list.length === 1 ? '' : 's'} need${list.length === 1 ? 's' : ''} renewal`,
+        message: lines.join('\n'),
+        severity: list.some((a) => a.daysLeft <= 7) ? 'WARNING' : 'INFO',
+        ruleName: 'Warranty reminder',
+        timestamp: now,
+      });
+    }
+    if (due.length) this.logger.log(`Warranty reminders: ${due.length} server(s) in ${byOrg.size} organization(s)`);
+  }
+}
