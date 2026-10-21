@@ -76,6 +76,13 @@ export class FleetController {
     return this.fleet.capacity(orgId);
   }
 
+  @Post('reports/send')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Send the weekly hardware summary and server report PDF to the alert channels now' })
+  sendWeekly(@OrganizationId() orgId: string) {
+    return this.fleet.sendWeeklyReport(orgId);
+  }
+
   @Get('reports/:type')
   @ApiOperation({ summary: 'Download a report (servers, memory, storage, assets) as PDF, Excel or CSV' })
   async report(@OrganizationId() orgId: string, @Param('type') type: string, @Query() q: ReportQueryDto, @Res() res: Response) {

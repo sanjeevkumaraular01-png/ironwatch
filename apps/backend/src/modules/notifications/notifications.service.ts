@@ -7,6 +7,13 @@ import { firstValueFrom } from 'rxjs';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { PrismaService } from '../../prisma/prisma.service';
 
+/** A file sent along with a notice (email attachment, Telegram document). */
+export interface Attachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+}
+
 export interface AlertNotification {
   title: string;
   message: string;
@@ -119,7 +126,7 @@ export class NotificationsService {
     return this.transporter ? (this.configService.get<string>('smtp.user') ?? null) : null;
   }
 
-  async sendEmail(to: string, subject: string, body: string): Promise<boolean> {
+  async sendEmail(to: string, subject: string, body: string, attachments?: Attachment[]): Promise<boolean> {
     if (!this.transporter) {
       throw new BadRequestException(
         'Email is not set up on the server yet. Put SMTP_USER and SMTP_PASSWORD (a Gmail App Password) in the backend .env file and restart the backend.',
@@ -140,6 +147,7 @@ export class NotificationsService {
       subject,
       text: body,
       html: `<pre style="font-family:system-ui,sans-serif;font-size:14px;white-space:pre-wrap">${escapeHtml(body)}</pre>`,
+      attachments: attachments?.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType })),
     });
 
     this.logger.log(`Email sent to ${recipients.join(', ')}: ${subject}`);
@@ -189,6 +197,26 @@ export class NotificationsService {
       }
     }
     this.logger.log(`Telegram notification sent to ${chats.length} chat(s)`);
+    return true;
+  }
+
+  /** Sends a file (e.g. a PDF report) to every chat id, with a short caption. */
+  async sendTelegramDocument(botToken: string, chatIds: string, file: Attachment, caption: string): Promise<boolean> {
+    botToken = stripSpaces(botToken);
+    const chats = splitList(chatIds);
+    if (!botToken || !chats.length) throw new BadRequestException('Telegram channel needs a bot token and a chat id');
+    for (const chat of chats) {
+      const form = new FormData();
+      form.append('chat_id', chat);
+      form.append('caption', caption.slice(0, 1000));
+      form.append('document', new Blob([new Uint8Array(file.content)], { type: file.contentType }), file.filename);
+      try {
+        await axios.post(`https://api.telegram.org/bot${botToken}/sendDocument`, form, { timeout: 60000 });
+      } catch (err) {
+        throw providerError(err, 'Telegram');
+      }
+    }
+    this.logger.log(`Telegram document ${file.filename} sent to ${chats.length} chat(s)`);
     return true;
   }
 
@@ -304,13 +332,22 @@ export class NotificationsService {
   // ── Dispatch ────────────────────────────────────────────────────────────────
 
   /** Sends one notice to every active alert channel of an organization; a failing channel does not stop the others. */
-  async notifyOrganization(orgId: string, alert: AlertNotification): Promise<number> {
+  async notifyOrganization(orgId: string, alert: AlertNotification, attachment?: Attachment): Promise<number> {
     if (!this.prisma) return 0;
     const channels = await this.prisma.alertChannel.findMany({ where: { organizationId: orgId, isActive: true } });
     let sent = 0;
     for (const ch of channels) {
       try {
-        await this.sendAlert({ type: ch.type, config: (ch.config ?? {}) as Record<string, unknown> }, alert);
+        const channel = { type: ch.type, config: this.openConfig((ch.config ?? {}) as Record<string, unknown>) };
+        if (attachment && channel.type === 'EMAIL') {
+          const c = channel.config;
+          await this.sendEmail((c.to ?? c.email) as string, `${alert.title} · Webyne IronWatch`, alert.message, [attachment]);
+        } else {
+          await this.sendAlert({ type: ch.type, config: (ch.config ?? {}) as Record<string, unknown> }, alert);
+          if (attachment && channel.type === 'TELEGRAM') {
+            await this.sendTelegramDocument(channel.config.botToken as string, channel.config.chatId as string, attachment, alert.title);
+          }
+        }
         sent++;
       } catch (err) {
         this.logger.warn(`Notice "${alert.title}" via ${ch.name} failed: ${err instanceof Error ? err.message : err}`);

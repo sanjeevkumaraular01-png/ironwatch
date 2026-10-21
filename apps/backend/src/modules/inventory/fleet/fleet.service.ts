@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { InventoryService } from '../inventory.service';
+import { NotificationsService } from '../../notifications/notifications.service';
 import type { HwInventory } from '../inventory.normalizer';
 import { FleetFilters, FleetRow, filterRows, fleetTotals, forecast, memoryHeadroom, rackUtilization, SnapshotPoint, toFleetRow } from './fleet.util';
 import { buildReport, REPORT_TITLES, ReportFormat, ReportType, toCsv, toPdf, toXlsx } from './fleet.reports';
@@ -27,6 +28,7 @@ export class FleetService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly inventory: InventoryService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Every server of the organization with its stored inventory, as fleet rows. */
@@ -182,6 +184,40 @@ export class FleetService {
   }
 
   // ── Reports ─────────────────────────────────────────────────────────────────
+
+  /** Monday 09:00 IST: each organization gets its weekly hardware summary with the server report PDF. */
+  @Cron('0 30 3 * * 1')
+  async weeklyReports() {
+    const orgs = await this.prisma.organization.findMany({ where: { assets: { some: {} }, alertChannels: { some: { isActive: true } } }, select: { id: true } });
+    for (const o of orgs) await this.sendWeeklyReport(o.id).catch((e) => this.logger.warn(`Weekly report for ${o.id} failed: ${e instanceof Error ? e.message : e}`));
+  }
+
+  /** Summary text plus the server inventory PDF to every active alert channel of the organization. */
+  async sendWeeklyReport(orgId: string) {
+    const s = await this.summary(orgId);
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { name: true } });
+    const weekAgo = new Date(Date.now() - 7 * 86_400_000);
+    const changes = await this.prisma.hardwareInventoryRevision.count({ where: { asset: { organizationId: orgId }, baseline: false, collectedAt: { gte: weekAgo } } });
+    const ram = s.ramGiB >= 1024 ? `${(s.ramGiB / 1024).toFixed(1)} TB` : `${Math.round(s.ramGiB)} GB`;
+    const lines = [
+      `Servers: ${s.servers} (${s.withInventory} read from their BMC)`,
+      `CPU: ${s.sockets} sockets, ${s.cores} cores · RAM: ${ram} · Storage: ${s.storageTB} TB in ${s.driveCount} drives`,
+      `Health: ${s.health.Critical} critical, ${s.health.Warning} warning, ${s.health.OK} OK`,
+      `Warranty: ${s.warranty.expired} expired, ${s.warranty.expiring30 + s.warranty.expiring90} ending within 90 days, ${s.warranty.unknown} without a date`,
+      `Hardware changes this week: ${changes}`,
+      ...(s.attention.length ? ['', 'Needs attention:', ...s.attention.slice(0, 5).map((a) => `• ${a.hostname}: ${a.problems.join(', ') || a.health}`)] : []),
+    ];
+    const pdf = await this.report(orgId, 'servers', 'pdf', {});
+    const sent = await this.notifications.notifyOrganization(
+      orgId,
+      { title: `Weekly hardware report · ${org?.name ?? 'IronWatch'}`, message: lines.join('\n'), severity: 'INFO', ruleName: 'Weekly report', timestamp: new Date() },
+      { filename: pdf.filename, content: pdf.body as Buffer, contentType: 'application/pdf' },
+    );
+    if (!sent) throw new BadRequestException('No alert channel could take the report. Add a Telegram or email channel under Alerts → Channels and test it.');
+    this.logger.log(`Weekly report for ${org?.name ?? orgId} sent to ${sent} channel(s)`);
+    return { sent };
+  }
+
 
   async report(orgId: string, type: ReportType, format: ReportFormat, filters: FleetFilters) {
     if (!REPORT_TITLES[type]) throw new BadRequestException('Unknown report');

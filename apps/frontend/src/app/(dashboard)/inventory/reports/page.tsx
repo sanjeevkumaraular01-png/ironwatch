@@ -2,9 +2,10 @@
 
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { Download, FileSpreadsheet, FileText, HardDrive, Loader2, MemoryStick, Server, Tag } from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, HardDrive, Loader2, MemoryStick, Send, Server, Tag } from 'lucide-react';
 import { InventoryShell, FleetFilterBar } from '@/components/inventory/inventory-shell';
 import { downloadReport, useFleetServers, type FleetFilters } from '@/hooks/use-fleet';
+import { apiPost } from '@/lib/api';
 
 type ReportType = 'servers' | 'memory' | 'storage' | 'assets';
 type Format = 'pdf' | 'xlsx' | 'csv';
@@ -63,6 +64,20 @@ export default function ReportCenterPage() {
     }
   };
 
+  const [sending, setSending] = useState(false);
+  const sendNow = async () => {
+    setSending(true);
+    try {
+      const r = await apiPost<{ sent: number }>('/inventory/reports/send', undefined, { timeout: 120_000 });
+      toast.success(`Weekly report sent to ${r.sent} channel${r.sent === 1 ? '' : 's'}`);
+    } catch (err) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      toast.error(msg || 'Could not send the report');
+    } finally {
+      setSending(false);
+    }
+  };
+
   const scoped = Object.values(filters).some((v) => v !== undefined && v !== '');
 
   return (
@@ -109,6 +124,25 @@ export default function ReportCenterPage() {
           </section>
         ))}
       </div>
+
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <Send className="h-4 w-4 text-primary" /> Weekly report to your alert channels
+          </h2>
+          <p className="mt-0.5 max-w-2xl text-xs text-muted-foreground">
+            Every Monday at 09:00 IST IronWatch sends a summary (servers, health, warranty, hardware changes of the week) to the alert channels;
+            Telegram and email also get the server inventory PDF. Email needs SMTP set up on the server.
+          </p>
+        </div>
+        <button
+          onClick={sendNow}
+          disabled={sending}
+          className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+        >
+          {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send now
+        </button>
+      </section>
 
       <p className="text-xs text-muted-foreground">
         Hardware comes from each server&apos;s last BMC read; press Sync all first for fresh data. Operating-system figures (CPU usage, free RAM, disk free space) are not visible to the BMC and are not in these reports.
