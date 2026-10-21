@@ -7,6 +7,7 @@ import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { Check, Copy, Link2, Loader2, XCircle } from 'lucide-react';
 import { api, apiGet, apiPost } from '@/lib/api';
+import { ShareButtons } from './share-buttons';
 
 interface Share {
   id: string;
@@ -152,6 +153,14 @@ export function ConsoleShareCard({ assetId, hasVncPassword, onAddVnc }: { assetI
                 {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
                 {copied ? 'Copied' : 'Copy link'}
               </button>
+              <div className="w-full">
+                <ShareButtons
+                  subject="Server console access"
+                  text={`Here is your server console link. Open it and press Start; you then have 5 minutes of screen, keyboard and mouse access. The link works once and must be opened within 30 minutes.
+
+${shown.url}`}
+                />
+              </div>
             </div>
           ) : (
             <p className="mt-2 text-xs text-muted-foreground">The link was shown when it was created and is not kept. End it and create a new one if you need to send it again.</p>

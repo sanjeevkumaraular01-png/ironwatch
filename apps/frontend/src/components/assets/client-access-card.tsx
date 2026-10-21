@@ -7,6 +7,7 @@ import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { Check, Copy, Loader2, UserPlus, UserX } from 'lucide-react';
 import { api, apiGet, apiPost } from '@/lib/api';
+import { ShareButtons } from './share-buttons';
 
 interface AccessRow {
   id: string;
@@ -162,6 +163,17 @@ export function ClientAccessCard({ assetId, bmcAddress }: { assetId: string; bmc
                 {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
                 {copied ? 'Copied' : 'Copy for the customer'}
               </button>
+              <div className="mt-3">
+                <ShareButtons
+                  subject="Server BMC login"
+                  text={`BMC login (valid ${shown.minutes} minutes)
+URL: ${shown.loginUrl}
+Username: ${shown.username}
+Password: ${shown.password}
+
+Open the URL, accept the certificate warning, log in, then open Virtual Console.`}
+                />
+              </div>
               <p className="mt-2 text-xs text-muted-foreground">The password is shown only now; IronWatch does not keep it.</p>
               {shown.viaAgent && (
                 <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
