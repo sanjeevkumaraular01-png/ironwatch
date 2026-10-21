@@ -274,6 +274,7 @@ model Asset {
   redfishData        RedfishAsset?
   vmwareHostData     VMwareHost?
   proxmoxNodeData    ProxmoxNode?
+  ConsoleShare       ConsoleShare[]
 
   @@index([organizationId])
   @@index([ipAddress])
@@ -851,6 +852,8 @@ enum CredentialType {
   VMWARE
   PROXMOX
   API_KEY
+  // Password of the BMC's VNC server (KVM); used by IronWatch for shared console links
+  VNC
 }
 
 enum JobStatus {
@@ -1115,6 +1118,32 @@ model BmcClientAccess {
   @@index([status, expiresAt])
   @@index([assetId, createdAt])
   @@map("bmc_client_access")
+}
+
+// A link that lets a customer use one server's KVM console in the browser for a few minutes,
+// without any IronWatch or BMC account. Only the SHA-256 of the link token is stored.
+model ConsoleShare {
+  id             String    @id @default(cuid())
+  organizationId String
+  assetId        String
+  asset          Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  createdById    String?
+  tokenHash      String    @unique
+  // The link must be opened before this moment; the console time starts at the first open
+  openBy         DateTime
+  minutes        Int
+  firstOpenedAt  DateTime?
+  endsAt         DateTime?
+  // PENDING (not opened yet) | ACTIVE | ENDED
+  status         String    @default("PENDING")
+  endedReason    String?
+  openCount      Int       @default(0)
+  lastClientIp   String?
+  createdAt      DateTime  @default(now())
+
+  @@index([assetId, createdAt])
+  @@index([status])
+  @@map("console_shares")
 }
 
 // A small program running inside a data center (Yotta, CtrlS, NTT, ...). It dials OUT to IronWatch

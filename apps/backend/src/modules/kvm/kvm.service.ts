@@ -1,5 +1,6 @@
 import { BadGatewayException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { EventEmitter } from 'events';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
@@ -19,6 +20,11 @@ export interface KvmSession {
   status: 'ACTIVE' | 'TERMINATED' | 'EXPIRED';
   createdAt: Date;
   expiresAt: Date;
+  /** Shared console link: IronWatch logs in to the BMC's VNC server with this password */
+  vncPassword?: string;
+  /** Hard end: the console is closed at this moment */
+  stopAt?: Date;
+  shareId?: string;
 }
 
 const SESSION_TTL_MINUTES = 60;
@@ -28,6 +34,8 @@ export class KvmService {
   private readonly logger = new Logger(KvmService.name);
   // In-memory session store (use Redis in production)
   private readonly sessions = new Map<string, KvmSession>();
+  /** 'terminate' (sessionId, reason): the WebSocket proxy closes that console */
+  readonly events = new EventEmitter();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -36,7 +44,12 @@ export class KvmService {
     private readonly tunnel: AgentTunnelService,
   ) {}
 
-  async createSession(assetId: string, orgId: string, userId: string, options: { port?: number } = {}): Promise<KvmSession> {
+  async createSession(
+    assetId: string,
+    orgId: string,
+    userId: string,
+    options: { port?: number; vncPassword?: string; stopAt?: Date; shareId?: string } = {},
+  ): Promise<KvmSession> {
     const asset = await this.assetsService.findOne(assetId, orgId);
 
     const host = (asset.ipmiAddress || asset.ipAddress)?.trim(); // tolerate stray spaces in saved addresses
@@ -60,7 +73,7 @@ export class KvmService {
     const sessionId = randomUUID();
     const token = randomUUID();
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + SESSION_TTL_MINUTES * 60 * 1000);
+    const expiresAt = options.stopAt ?? new Date(now.getTime() + SESSION_TTL_MINUTES * 60 * 1000);
 
     const session: KvmSession = {
       id: sessionId,
@@ -75,6 +88,9 @@ export class KvmService {
       status: 'ACTIVE',
       createdAt: now,
       expiresAt,
+      vncPassword: options.vncPassword,
+      stopAt: options.stopAt,
+      shareId: options.shareId,
     };
 
     this.sessions.set(sessionId, session);
@@ -107,9 +123,20 @@ export class KvmService {
       session.status = 'TERMINATED';
       this.sessions.delete(sessionId);
     }
+    this.events.emit('terminate', sessionId, 'Ended');
 
     this.logger.log(`KVM session terminated: ${sessionId}`);
     return { success: true };
+  }
+
+  /** Closes every open console of a shared link (revoked or expired). */
+  endShare(shareId: string, reason: string) {
+    for (const [id, s] of this.sessions) {
+      if (s.shareId !== shareId) continue;
+      s.status = 'TERMINATED';
+      this.sessions.delete(id);
+      this.events.emit('terminate', id, reason);
+    }
   }
 
   async getSessions(orgId: string): Promise<KvmSession[]> {

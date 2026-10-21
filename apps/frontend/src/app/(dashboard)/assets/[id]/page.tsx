@@ -10,6 +10,7 @@ import { useAgents, suggestAgent } from '@/hooks/use-agents';
 import { useFeatures } from '@/hooks/use-features';
 import { HardwareInventory } from '@/components/assets/hardware-inventory';
 import { ClientAccessCard } from '@/components/assets/client-access-card';
+import { ConsoleShareCard } from '@/components/assets/console-share-card';
 import { DatacenterField, RackField, TagsField, EditableField, TypeField, WarrantyText, addressCheck } from '@/components/assets/asset-location-fields';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -225,6 +226,13 @@ export default function AssetDetailPage() {
         <Tabs.Content value="kvm" className="mt-5">
           <div className="space-y-5">
             <KvmTab assetId={id} hostname={asset.hostname} ipmiAddress={asset.ipmiAddress} />
+            {asset.ipmiAddress && (
+              <ConsoleShareCard
+                assetId={id}
+                hasVncPassword={Array.isArray(savedCreds) && savedCreds.some((c: { type?: string }) => c.type === 'VNC')}
+                onAddVnc={() => setActiveTab('credentials')}
+              />
+            )}
             {asset.ipmiAddress && <ClientAccessCard assetId={id} bmcAddress={asset.ipmiAddress} />}
           </div>
         </Tabs.Content>
@@ -692,7 +700,7 @@ function FirmwareTab({ assetId }: { assetId: string }) {
 
 interface StoredCredential {
   id: string;
-  type: 'IPMI' | 'REDFISH' | 'SSH' | 'SNMP_V2C' | 'SNMP_V3' | 'VMWARE' | 'PROXMOX' | 'API_KEY';
+  type: 'IPMI' | 'REDFISH' | 'SSH' | 'SNMP_V2C' | 'SNMP_V3' | 'VMWARE' | 'PROXMOX' | 'API_KEY' | 'VNC';
   username?: string | null;
   port?: number | null;
   isDefault: boolean;
@@ -705,6 +713,7 @@ const CREDENTIAL_TYPES: Array<{ value: StoredCredential['type']; label: string; 
   { value: 'SSH', label: 'SSH', defaultPort: 22, hint: 'Host OS access' },
   { value: 'SNMP_V2C', label: 'SNMP v2c', defaultPort: 161, hint: 'Community string goes in the password field' },
   { value: 'VMWARE', label: 'VMware / vCenter', defaultPort: 443, hint: 'Used by the VMware page for this host' },
+  { value: 'VNC', label: 'VNC (KVM console)', defaultPort: 5901, hint: "The BMC's VNC server password (Dell iDRAC: iDRAC Settings → Services → VNC Server, port 5901). IronWatch enters it for customers who open a console link. No username needed." },
 ];
 
 function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] }) {
@@ -856,10 +865,12 @@ function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] 
             </select>
             <span className="block text-xs text-muted-foreground">{selected.hint}</span>
           </label>
-          <label className="space-y-1.5">
-            <span className="text-sm font-medium text-foreground">{type === 'SNMP_V2C' ? 'Community (optional label)' : 'Username'}</span>
-            <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder={type === 'REDFISH' ? 'root / Administrator / ADMIN' : 'admin'} className={inputCls} autoComplete="off" />
-          </label>
+          {type !== 'VNC' && (
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium text-foreground">{type === 'SNMP_V2C' ? 'Community (optional label)' : 'Username'}</span>
+              <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder={type === 'REDFISH' ? 'root / Administrator / ADMIN' : 'admin'} className={inputCls} autoComplete="off" />
+            </label>
+          )}
           <label className="space-y-1.5">
             <span className="text-sm font-medium text-foreground">{type === 'SNMP_V2C' ? 'Community string' : 'Password'}</span>
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} autoComplete="new-password" />

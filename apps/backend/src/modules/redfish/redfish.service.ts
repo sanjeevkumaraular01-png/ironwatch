@@ -104,7 +104,8 @@ export class RedfishService {
   private async buildClient(assetId: string, orgId: string): Promise<{ client: AxiosInstance; baseUrl: string }> {
     const asset = await this.assetsService.findOne(assetId, orgId);
     const credentials = await this.credentialsService.findByAsset(assetId);
-    const cred = credentials.find((c) => c.type === 'REDFISH') || credentials.find((c) => c.type === 'IPMI') || credentials[0];
+    // A VNC password is for the console only, never a Redfish login
+    const cred = credentials.find((c) => c.type === 'REDFISH') || credentials.find((c) => c.type === 'IPMI') || credentials.find((c) => c.type !== 'VNC');
 
     if (!cred) throw new NotFoundException('No Redfish credentials found for asset');
 

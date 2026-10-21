@@ -6,6 +6,7 @@ import * as net from 'net';
 import { WebSocketServer, WebSocket } from 'ws';
 import { KvmService } from './kvm.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { ByteReader, bridgeRfbAuth } from './rfb-auth-bridge';
 
 export const KVM_WS_PATH = '/kvm/ws';
 
@@ -70,10 +71,24 @@ export class KvmWsProxy implements OnModuleInit {
     };
     const probe = setTimeout(() => report('after 20 s'), 20_000);
     probe.unref?.();
+    // Shared console links: IronWatch answers the BMC's VNC password itself and the browser connects without one
+    const authMode = !!session.vncPassword;
+    const browserIn = new ByteReader();
+    const bmcIn = new ByteReader();
+    let piping = !authMode;
+    let stopTimer: NodeJS.Timeout | null = null;
+    const onTerminate = (id: string, why: string) => {
+      if (id === sessionId) shutdown(4001, why);
+    };
+    this.kvmService.events.on('terminate', onTerminate);
     const shutdown = (code: number, reason: string) => {
       if (closed) return;
       closed = true;
       clearTimeout(probe);
+      if (stopTimer) clearTimeout(stopTimer);
+      this.kvmService.events.off('terminate', onTerminate);
+      browserIn.fail(new Error(reason));
+      bmcIn.fail(new Error(reason));
       report(`closed (${reason})`);
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close(code, reason.slice(0, 120));
       tcp?.destroy();
@@ -82,11 +97,15 @@ export class KvmWsProxy implements OnModuleInit {
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
       stats.fromBrowser += buf.length;
+      if (!piping) return browserIn.push(buf);
       if (!tcp) early.push(buf);
       else if (!tcp.destroyed) tcp.write(buf);
     });
     ws.on('close', () => shutdown(1000, 'client closed'));
     ws.on('error', (err) => shutdown(1011, err.message));
+    if (session.stopAt) {
+      stopTimer = setTimeout(() => shutdown(4000, 'The console time is up'), Math.max(0, session.stopAt.getTime() - Date.now()));
+    }
 
     // Directly, or through the DC agent when the BMC sits on a remote data-center network
     this.tunnel.connect(session.agentId, session.host, session.port).then(
@@ -98,6 +117,7 @@ export class KvmWsProxy implements OnModuleInit {
         stream.on('data', (chunk: Buffer) => {
           if (stats.fromBmc < 400) head.push(chunk.subarray(0, 400 - stats.fromBmc));
           stats.fromBmc += chunk.length;
+          if (!piping) return bmcIn.push(chunk);
           if (ws.readyState === WebSocket.OPEN) ws.send(chunk, { binary: true });
         });
         stream.on('error', (err) => {
@@ -106,6 +126,30 @@ export class KvmWsProxy implements OnModuleInit {
         });
         stream.on('close', () => shutdown(1000, 'KVM target closed the connection'));
         for (const buf of early.splice(0)) stream.write(buf);
+        if (authMode) {
+          const timeout = setTimeout(() => shutdown(4408, 'The BMC did not finish the VNC login in time'), 20_000);
+          bridgeRfbAuth({
+            bmc: bmcIn,
+            browser: browserIn,
+            toBmc: (b) => stream.write(b),
+            toBrowser: (b) => ws.readyState === WebSocket.OPEN && ws.send(b, { binary: true }),
+            password: session.vncPassword!,
+          }).then(
+            () => {
+              clearTimeout(timeout);
+              piping = true;
+              const fromBrowser = browserIn.rest();
+              if (fromBrowser.length) stream.write(fromBrowser);
+              const fromBmc = bmcIn.rest();
+              if (fromBmc.length && ws.readyState === WebSocket.OPEN) ws.send(fromBmc, { binary: true });
+            },
+            (err: Error) => {
+              clearTimeout(timeout);
+              this.logger.warn(`KVM session ${sessionId}: VNC login failed: ${err.message}`);
+              shutdown(4403, err.message);
+            },
+          );
+        }
       },
       (err: Error) => {
         this.logger.warn(`KVM session ${sessionId}: cannot reach ${session.host}:${session.port}: ${err.message}`);

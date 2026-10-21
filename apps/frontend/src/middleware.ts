@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-const PUBLIC_PATHS = ['/login', '/auth/saml/callback', '/auth/ldap'];
+// /c/<token>: a customer's console link, opened without an IronWatch account
+const PUBLIC_PATHS = ['/login', '/auth/saml/callback', '/auth/ldap', '/c/'];
 const AUTH_PATHS = ['/login'];
 
 // Behind nginx, request.url carries the container's internal host:port. Build the
