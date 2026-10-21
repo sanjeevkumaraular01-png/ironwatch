@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { AlertTriangle, Cpu, HardDrive, MemoryStick, Server, ShieldCheck } from 'lucide-react';
 import { InventoryShell, HealthPill } from '@/components/inventory/inventory-shell';
-import { useFleetSummary, ramText, WARRANTY_LABEL, type FleetSummary, type Health, type WarrantyBucket } from '@/hooks/use-fleet';
+import { useFirmwareGaps, useFleetSummary, ramText, WARRANTY_LABEL, type FleetSummary, type Health, type WarrantyBucket } from '@/hooks/use-fleet';
 
 const HEALTH_COLOR: Record<Health, string> = { OK: 'bg-emerald-500', Warning: 'bg-amber-500', Critical: 'bg-red-500', Unknown: 'bg-slate-400 dark:bg-slate-600' };
 const WARRANTY_COLOR: Record<WarrantyBucket, string> = {
@@ -89,6 +89,8 @@ function Overview({ s }: { s: FleetSummary }) {
           <BarList items={s.cpuGenerations} empty="Read the servers' inventory to see CPUs" />
         </Panel>
       </div>
+
+      <FirmwarePanel />
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Panel title="Data centers">
@@ -190,5 +192,41 @@ function BarList({ items, empty = 'No data yet' }: { items: Array<{ name: string
         </li>
       ))}
     </ul>
+  );
+}
+
+function FirmwarePanel() {
+  const { data } = useFirmwareGaps();
+  if (!data) return null;
+  return (
+    <Panel title="Firmware updates" note="Compared within each model: the newest BIOS and BMC firmware already running in your fleet. Servers on older versions are listed so updates can be planned.">
+      {data.length === 0 ? (
+        <p className="py-4 text-center text-sm text-muted-foreground">Every server runs the newest BIOS and BMC firmware seen for its model.</p>
+      ) : (
+        <ul className="divide-y divide-border">
+          {data.map((g) => (
+            <li key={`${g.model}-${g.component}`} className="py-2.5 text-sm">
+              <p className="text-foreground">
+                <span className="font-medium">{g.model}</span> · {g.component} newest <span className="font-mono">{g.newest}</span>
+                <span className="ml-2 text-xs text-amber-600 dark:text-amber-400">
+                  {g.behind.length} of {g.servers} behind
+                </span>
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {g.behind.map((b, i) => (
+                  <span key={b.id}>
+                    {i > 0 && ', '}
+                    <Link href={`/assets/${b.id}?tab=hardware`} className="hover:text-primary">
+                      {b.hostname}
+                    </Link>{' '}
+                    ({b.version})
+                  </span>
+                ))}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }

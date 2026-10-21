@@ -191,3 +191,15 @@ export const WARRANTY_LABEL: Record<WarrantyBucket, string> = {
   active: 'Active',
   unknown: 'Not entered',
 };
+
+export interface FirmwareGap {
+  model: string;
+  component: 'BIOS' | 'BMC';
+  newest: string;
+  servers: number;
+  behind: Array<{ id: string; hostname: string; version: string }>;
+}
+
+export function useFirmwareGaps() {
+  return useQuery({ queryKey: ['fleet', 'firmware'], queryFn: () => apiGet<FirmwareGap[]>('/inventory/firmware') });
+}

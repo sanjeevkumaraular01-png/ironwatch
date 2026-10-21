@@ -5,7 +5,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { InventoryService } from '../inventory.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import type { HwInventory } from '../inventory.normalizer';
-import { FleetFilters, FleetRow, filterRows, fleetTotals, forecast, memoryHeadroom, rackUtilization, SnapshotPoint, toFleetRow } from './fleet.util';
+import { FleetFilters, FleetRow, filterRows, firmwareGaps, fleetTotals, forecast, memoryHeadroom, rackUtilization, SnapshotPoint, toFleetRow } from './fleet.util';
 import { buildReport, REPORT_TITLES, ReportFormat, ReportType, toCsv, toPdf, toXlsx } from './fleet.reports';
 
 const SYNC_CONCURRENCY = 4;
@@ -63,6 +63,12 @@ export class FleetService {
   async servers(orgId: string, filters: FleetFilters) {
     const { rows } = await this.load(orgId);
     return { items: filterRows(rows, filters), total: rows.length };
+  }
+
+  /** Servers behind the newest BIOS/BMC firmware of their model. */
+  async firmware(orgId: string) {
+    const { rows } = await this.load(orgId);
+    return firmwareGaps(rows);
   }
 
   /** Values for the filter dropdowns. */
@@ -197,6 +203,7 @@ export class FleetService {
     const s = await this.summary(orgId);
     const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { name: true } });
     const weekAgo = new Date(Date.now() - 7 * 86_400_000);
+    const fwBehind = new Set((await this.firmware(orgId)).flatMap((g) => g.behind.map((b) => b.id))).size;
     const changes = await this.prisma.hardwareInventoryRevision.count({ where: { asset: { organizationId: orgId }, baseline: false, collectedAt: { gte: weekAgo } } });
     const ram = s.ramGiB >= 1024 ? `${(s.ramGiB / 1024).toFixed(1)} TB` : `${Math.round(s.ramGiB)} GB`;
     const lines = [
@@ -205,6 +212,7 @@ export class FleetService {
       `Health: ${s.health.Critical} critical, ${s.health.Warning} warning, ${s.health.OK} OK`,
       `Warranty: ${s.warranty.expired} expired, ${s.warranty.expiring30 + s.warranty.expiring90} ending within 90 days, ${s.warranty.unknown} without a date`,
       `Hardware changes this week: ${changes}`,
+      `Firmware: ${fwBehind} server${fwBehind === 1 ? '' : 's'} behind the newest BIOS/BMC version of their model`,
       ...(s.attention.length ? ['', 'Needs attention:', ...s.attention.slice(0, 5).map((a) => `• ${a.hostname}: ${a.problems.join(', ') || a.health}`)] : []),
     ];
     const pdf = await this.report(orgId, 'servers', 'pdf', {});

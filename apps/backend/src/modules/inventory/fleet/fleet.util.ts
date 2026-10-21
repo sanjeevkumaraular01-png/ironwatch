@@ -363,3 +363,51 @@ export function forecast(points: SnapshotPoint[], now = new Date()) {
   }
   return { ready: true as const, snapshots: sorted.length, spanDays: round(spanDays), metrics: result };
 }
+
+/** The comparable part of a firmware string: "U58 v2.10 (11/14/2024)" → [2, 10], "1.62 Jun 10 2024" → [1, 62]. */
+export function versionParts(v: string | null | undefined): number[] | null {
+  if (!v) return null;
+  const m = /\d+(?:\.\d+)+/.exec(v) ?? /\d+/.exec(v);
+  return m ? m[0].split('.').map(Number) : null;
+}
+
+/** Negative when a is older than b. */
+export function compareVersions(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+export interface FirmwareGap {
+  model: string;
+  component: 'BIOS' | 'BMC';
+  newest: string;
+  servers: number;
+  behind: Array<{ id: string; hostname: string; version: string }>;
+}
+
+/**
+ * Per model, the newest BIOS and BMC firmware seen in the fleet and the servers still on older
+ * versions, so updates can be planned. Models with a single server are left out (nothing to compare).
+ */
+export function firmwareGaps(rows: FleetRow[]): FirmwareGap[] {
+  const out: FirmwareGap[] = [];
+  const byModel = new Map<string, FleetRow[]>();
+  for (const r of rows) {
+    const model = [r.vendor, r.model].filter(Boolean).join(' ') || r.boardModel;
+    if (model) byModel.set(model, [...(byModel.get(model) ?? []), r]);
+  }
+  for (const [model, list] of byModel) {
+    for (const component of ['BIOS', 'BMC'] as const) {
+      const pick = (r: FleetRow) => (component === 'BIOS' ? r.biosVersion : r.bmcFirmware);
+      const known = list.map((r) => ({ r, v: pick(r), p: versionParts(pick(r)) })).filter((x): x is { r: FleetRow; v: string; p: number[] } => !!x.v && !!x.p);
+      if (known.length < 2) continue;
+      const newest = known.reduce((a, b) => (compareVersions(b.p, a.p) > 0 ? b : a));
+      const behind = known.filter((x) => compareVersions(x.p, newest.p) < 0).map((x) => ({ id: x.r.id, hostname: x.r.hostname, version: x.v }));
+      if (behind.length) out.push({ model, component, newest: newest.v, servers: known.length, behind });
+    }
+  }
+  return out.sort((a, b) => b.behind.length - a.behind.length);
+}

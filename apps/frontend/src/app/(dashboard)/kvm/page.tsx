@@ -148,12 +148,32 @@ export default function KvmPage() {
           messages.clientEncodings(this._sock, [encodings.encodingHextile, encodings.encodingRaw, encodings.pseudoEncodingDesktopSize]);
         };
       }
+      // Notice whether any picture arrives: some BMCs (Dell iDRAC7/8) answer the full encoding list with no video
+      let gotFrame = false;
+      let autoRetry = false;
+      const watched = rfb as unknown as { _framebufferUpdate: () => unknown };
+      const original = watched._framebufferUpdate.bind(rfb);
+      watched._framebufferUpdate = () => {
+        gotFrame = true;
+        return original();
+      };
       rfb.scaleViewport = true;
       rfb.resizeSession = false;
       rfb.background = '#000';
       rfb.addEventListener('connect', () => {
         setState('connected');
         setNeedsPassword(false);
+        if (!compatMode) {
+          setTimeout(() => {
+            if (gotFrame || rfbRef.current !== rfb) return;
+            autoRetry = true;
+            setStatusText('No picture from the BMC; reconnecting in compatibility mode…');
+            setCompat(true);
+            rfb.disconnect();
+            // Give the BMC a moment to free its single VNC session
+            setTimeout(() => void connect(target, vncPort, true), 3000);
+          }, 8000);
+        }
         // Screen size the BMC announced: 0×0 or a tiny size usually means it has no video from the server
         const fb = rfb as unknown as { _fbWidth?: number; _fbHeight?: number };
         setStatusText(`Connected to ${s.host}:${s.port}${fb._fbWidth ? ` · screen ${fb._fbWidth}×${fb._fbHeight}` : ''}`);
@@ -162,6 +182,7 @@ export default function KvmPage() {
       rfb.addEventListener('disconnect', (e: Event) => {
         const detail = (e as CustomEvent<{ clean: boolean }>).detail;
         rfbRef.current = null;
+        if (autoRetry) return;
         if (refusal) {
           setState('error');
           setStatusText(refusal);

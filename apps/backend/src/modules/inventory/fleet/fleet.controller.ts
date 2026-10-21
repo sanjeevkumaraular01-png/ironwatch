@@ -58,6 +58,12 @@ export class FleetController {
     return this.fleet.filterOptions(orgId);
   }
 
+  @Get('firmware')
+  @ApiOperation({ summary: 'Servers behind the newest BIOS/BMC firmware of their model' })
+  firmware(@OrganizationId() orgId: string) {
+    return this.fleet.firmware(orgId);
+  }
+
   @Get('sync')
   syncStatus(@OrganizationId() orgId: string) {
     return this.fleet.syncStatus(orgId);

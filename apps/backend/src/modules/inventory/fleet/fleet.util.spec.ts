@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import { cpuGeneration, emptyInventory, normalizeNic, normalizeVolume, type HwInventory } from '../inventory.normalizer';
-import { AssetLike, filterRows, fleetTotals, forecast, memoryHeadroom, rackUtilization, toFleetRow, unitsOf, warrantyBucket } from './fleet.util';
+import { AssetLike, compareVersions, filterRows, firmwareGaps, fleetTotals, forecast, memoryHeadroom, rackUtilization, toFleetRow, unitsOf, versionParts, warrantyBucket } from './fleet.util';
 import { buildReport, toCsv, toPdf, toXlsx } from './fleet.reports';
 import { parseDay } from '../../assets/import/asset-import.util';
 
@@ -146,4 +146,28 @@ describe('import dates', () => {
     ['31/02/2024', null],
     ['tomorrow', null],
   ])('%s -> %s', (input, out) => expect(parseDay(input)).toBe(out));
+});
+
+describe('firmware check', () => {
+  it('reads version numbers out of vendor strings', () => {
+    expect(versionParts('U58 v2.10 (11/14/2024)')).toEqual([2, 10]);
+    expect(versionParts('1.62 Jun 10 2024')).toEqual([1, 62]);
+    expect(versionParts('2.65.65.65')).toEqual([2, 65, 65, 65]);
+    expect(versionParts(null)).toBeNull();
+    expect(compareVersions([2, 9], [2, 10])).toBeLessThan(0);
+  });
+
+  it('lists servers behind the newest firmware of their model', () => {
+    const base = toFleetRow(asset(), inventory(), NOW, NOW);
+    const rows = [
+      { ...base, id: 'a', hostname: 'a', biosVersion: '2.10.0', bmcFirmware: '1.62' },
+      { ...base, id: 'b', hostname: 'b', biosVersion: '2.9.4', bmcFirmware: '1.62' },
+      { ...base, id: 'c', hostname: 'c', biosVersion: '2.10.0', bmcFirmware: '1.55' },
+      { ...base, id: 'd', hostname: 'd', model: 'Other', biosVersion: '1.0', bmcFirmware: '1.0' },
+    ];
+    const gaps = firmwareGaps(rows);
+    expect(gaps).toHaveLength(2);
+    expect(gaps.find((g) => g.component === 'BIOS')).toMatchObject({ newest: '2.10.0', behind: [{ id: 'b', version: '2.9.4' }] });
+    expect(gaps.find((g) => g.component === 'BMC')).toMatchObject({ newest: '1.62', behind: [{ id: 'c', version: '1.55' }] });
+  });
 });
