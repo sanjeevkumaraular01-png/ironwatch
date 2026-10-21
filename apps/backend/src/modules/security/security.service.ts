@@ -86,6 +86,8 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+  /** Trusted IPs added on the Security page (refreshed with the blocklist) */
+  private trusted: string[] = [];
 
   constructor(
     private readonly prisma: PrismaService,
@@ -111,6 +113,7 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
       select: { ip: true, expiresAt: true },
     });
     this.blocked = new Map(rows.map((r) => [r.ip, r.expiresAt]));
+    this.trusted = (await this.prisma.trustedIp.findMany({ select: { cidr: true } })).map((t) => t.cidr);
   }
 
   isBlocked(ip: string | null | undefined): boolean {
@@ -124,18 +127,40 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
-  /** Loopback and SECURITY_ALLOWLIST addresses are never blocked automatically. */
+  /** Loopback, SECURITY_ALLOWLIST and trusted addresses (Security page) are never blocked automatically. */
   isAllowlisted(ip: string): boolean {
     if (isLoopback(ip)) return true;
-    return this.allowlist.some((entry) => {
-      if (!entry.includes('/')) return entry === ip;
-      const [net, bitsRaw] = entry.split('/');
-      const bits = Number(bitsRaw);
-      const toInt = (a: string) => a.split('.').reduce((n, p) => n * 256 + Number(p), 0) >>> 0;
-      if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip) || !/^\d+\.\d+\.\d+\.\d+$/.test(net)) return false;
-      const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-      return ((toInt(ip) & mask) >>> 0) === ((toInt(net) & mask) >>> 0);
-    });
+    return [...this.allowlist, ...this.trusted].some((entry) => ipInRange(ip, entry));
+  }
+
+  // ── Trusted IPs ────────────────────────────────────────────────────────────
+
+  listTrusted() {
+    return this.prisma.trustedIp.findMany({ orderBy: { createdAt: 'desc' } });
+  }
+
+  /** Trusts an IP or IPv4 range and lifts any block on addresses inside it. */
+  async addTrusted(cidrRaw: string, note: string | undefined, userId?: string) {
+    const cidr = normalizeCidr(cidrRaw);
+    if (!cidr) throw new BadRequestException('Enter an IP address (e.g. 157.20.211.248) or an IPv4 range (e.g. 157.20.211.0/24)');
+    const row = await this.prisma.trustedIp.upsert({ where: { cidr }, create: { cidr, note: note?.slice(0, 200), createdById: userId }, update: { note: note?.slice(0, 200) } });
+    this.trusted = [...new Set([...this.trusted, cidr])];
+    for (const ip of [...this.blocked.keys()]) if (ipInRange(ip, cidr)) await this.unblockIp(ip).catch(() => undefined);
+    return row;
+  }
+
+  async removeTrusted(id: string) {
+    const row = await this.prisma.trustedIp.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Not in the trusted list');
+    await this.prisma.trustedIp.delete({ where: { id } });
+    this.trusted = this.trusted.filter((c) => c !== row.cidr);
+    return { removed: row.cidr };
+  }
+
+  /** When a blocked address may use IronWatch again (null = until unblocked by hand). */
+  blockedUntil(ip: string | null | undefined): Date | null {
+    const n = normalizeIp(ip);
+    return n ? this.blocked.get(n) ?? null : null;
   }
 
   async blockIp(ipRaw: string, reason: string, minutes: number | null, origin: 'auto' | 'manual', userId?: string) {
@@ -196,6 +221,8 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
           success: false,
           statusCode: 403,
           message: 'Your IP address is blocked by IronWatch security. Contact your administrator.',
+          ip,
+          blockedUntil: this.blockedUntil(ip),
         });
         return;
       }
@@ -611,4 +638,28 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
       events,
     };
   }
+}
+
+/** IPv4/IPv6 address or IPv4 CIDR in canonical form, or null. */
+export function normalizeCidr(raw: string): string | null {
+  const v = raw.trim();
+  const m = /^(\d{1,3}(?:\.\d{1,3}){3})(?:\/(\d{1,2}))?$/.exec(v);
+  if (m) {
+    if (m[1].split('.').some((o) => Number(o) > 255)) return null;
+    if (m[2] === undefined) return m[1];
+    const bits = Number(m[2]);
+    return bits >= 8 && bits <= 32 ? `${m[1]}/${bits}` : null;
+  }
+  return /^[0-9a-f:]+$/i.test(v) && v.includes(':') ? v.toLowerCase() : null;
+}
+
+/** Is the address the entry itself or inside its IPv4 range? */
+export function ipInRange(ip: string, entry: string): boolean {
+  if (!entry.includes('/')) return entry === ip;
+  const [net, bitsRaw] = entry.split('/');
+  const bits = Number(bitsRaw);
+  const toInt = (a: string) => a.split('.').reduce((n, p) => n * 256 + Number(p), 0) >>> 0;
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip) || !/^\d+\.\d+\.\d+\.\d+$/.test(net)) return false;
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  return ((toInt(ip) & mask) >>> 0) === ((toInt(net) & mask) >>> 0);
 }

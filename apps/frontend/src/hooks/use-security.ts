@@ -150,3 +150,42 @@ export function useUnblockIp() {
     onSuccess: refresh,
   });
 }
+
+export interface TrustedIp {
+  id: string;
+  cidr: string;
+  note: string | null;
+  createdAt: string;
+}
+
+export function useTrustedIps() {
+  return useQuery({ queryKey: ['security-trusted'], queryFn: () => apiGet<TrustedIp[]>('/security/trusted') });
+}
+
+export function useMyIp() {
+  return useQuery({ queryKey: ['security-my-ip'], queryFn: () => apiGet<{ ip: string | null; trusted: boolean }>('/security/my-ip') });
+}
+
+export function useTrustIp() {
+  const qc = useQueryClient();
+  const refresh = useRefreshSecurity();
+  return useMutation({
+    mutationFn: (body: { cidr: string; note?: string }) => apiPost<TrustedIp>('/security/trusted', body),
+    onSuccess: () => {
+      refresh();
+      qc.invalidateQueries({ queryKey: ['security-trusted'] });
+      qc.invalidateQueries({ queryKey: ['security-my-ip'] });
+    },
+  });
+}
+
+export function useUntrustIp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiDelete(`/security/trusted/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['security-trusted'] });
+      qc.invalidateQueries({ queryKey: ['security-my-ip'] });
+    },
+  });
+}

@@ -32,6 +32,7 @@ import {
   type Severity,
 } from '@/hooks/use-security';
 import { PageLoader } from '@/components/ui/loading-spinner';
+import { TrustedIpsSection } from '@/components/security/trusted-ips';
 
 const TYPE_LABEL: Record<SecurityEventType, string> = {
   LOGIN_FAILED: 'Failed login',
@@ -258,6 +259,7 @@ export default function SecurityPage() {
 
       {/* Blocked */}
       <BlockedSection blocked={blocked ?? []} onBlock={doBlock} onUnblock={doUnblock} pending={blockIp.isPending} onOpen={setDetailIp} />
+      <TrustedIpsSection />
 
       {/* Events */}
       <section className="rounded-xl border border-border bg-card">

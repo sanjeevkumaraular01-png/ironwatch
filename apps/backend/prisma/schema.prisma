@@ -1146,6 +1146,18 @@ model ConsoleShare {
   @@map("console_shares")
 }
 
+// Addresses IronWatch never blocks automatically (office, VPN exit, monitoring), IP or IPv4 CIDR.
+// Added on the Security page; SECURITY_ALLOWLIST in the environment still works too.
+model TrustedIp {
+  id          String   @id @default(cuid())
+  cidr        String   @unique
+  note        String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@map("trusted_ips")
+}
+
 // A small program running inside a data center (Yotta, CtrlS, NTT, ...). It dials OUT to IronWatch
 // over a WebSocket and relays TCP connections to BMCs on that DC's private network.
 model Agent {

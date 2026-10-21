@@ -84,6 +84,12 @@ api.interceptors.response.use(
   async (error: AxiosError) => {
     const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
+    // IronWatch security refused this IP: say so on screen (BlockedBanner) instead of empty pages
+    const blocked = error.response?.status === 403 ? (error.response.data as { message?: string; ip?: string; blockedUntil?: string | null } | undefined) : undefined;
+    if (blocked?.message?.startsWith('Your IP address is blocked') && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('iw-ip-blocked', { detail: { ip: blocked.ip, blockedUntil: blocked.blockedUntil } }));
+    }
+
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
         return new Promise((resolve) => {

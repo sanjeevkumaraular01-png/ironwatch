@@ -8,6 +8,7 @@ import { Header } from '@/components/layout/header';
 import { FeatureGate } from '@/components/layout/feature-gate';
 import { useSocket } from '@/hooks/use-socket';
 import { cn } from '@/lib/utils';
+import { BlockedBanner } from '@/components/layout/blocked-banner';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -62,6 +63,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* Main content */}
       <div className="flex flex-1 flex-col overflow-hidden">
+        <BlockedBanner />
         <Header
           onMenuClick={() => setMobileSidebarOpen(!mobileSidebarOpen)}
         />

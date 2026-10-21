@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { OrgRole, SecurityEventType, SecuritySource } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
@@ -8,6 +8,7 @@ import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import type { Request } from 'express';
 
 class SummaryQueryDto {
   @ApiPropertyOptional({ default: 24, description: 'Look-back window in hours (1-720)' })
@@ -76,6 +77,18 @@ class BlockIpDto {
   minutes?: number;
 }
 
+class TrustIpDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  cidr: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  note?: string;
+}
+
 @ApiTags('Security')
 @ApiBearerAuth('JWT-auth')
 @Controller('security')
@@ -121,5 +134,29 @@ export class SecurityController {
   @ApiOperation({ summary: 'Unblock an IP address' })
   unblock(@Param('ip') ip: string) {
     return this.security.unblockIp(ip);
+  }
+
+  @Get('my-ip')
+  @ApiOperation({ summary: 'The address this browser reaches IronWatch from' })
+  myIp(@Req() req: Request) {
+    return { ip: req.ip ?? null, trusted: req.ip ? this.security.isAllowlisted(req.ip) : false };
+  }
+
+  @Get('trusted')
+  @ApiOperation({ summary: 'Addresses IronWatch never blocks automatically' })
+  trusted() {
+    return this.security.listTrusted();
+  }
+
+  @Post('trusted')
+  @ApiOperation({ summary: 'Trust an IP or IPv4 range (office, VPN); lifts any block on it' })
+  trust(@CurrentUser() user: JwtPayload, @Body() dto: TrustIpDto) {
+    return this.security.addTrusted(dto.cidr, dto.note, user?.sub);
+  }
+
+  @Delete('trusted/:id')
+  @ApiOperation({ summary: 'Stop trusting an address' })
+  untrust(@Param('id') id: string) {
+    return this.security.removeTrusted(id);
   }
 }

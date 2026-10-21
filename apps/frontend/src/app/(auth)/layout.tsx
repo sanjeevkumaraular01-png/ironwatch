@@ -1,10 +1,14 @@
 import { ShieldCheck } from 'lucide-react';
 import { DataCenterBackdrop } from '@/components/auth/data-center-backdrop';
+import { BlockedBanner } from '@/components/layout/blocked-banner';
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="dark relative flex min-h-screen items-center justify-center overflow-hidden bg-[#050a18] p-4 text-slate-100">
       <DataCenterBackdrop />
+      <div className="fixed inset-x-0 top-0 z-50">
+        <BlockedBanner />
+      </div>
 
       <div className="relative z-10 w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center gap-3">

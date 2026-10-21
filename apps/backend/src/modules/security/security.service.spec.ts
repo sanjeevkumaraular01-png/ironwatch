@@ -1,4 +1,4 @@
-import { SecurityService } from './security.service';
+import { SecurityService, ipInRange, normalizeCidr } from './security.service';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -230,5 +230,22 @@ describe('SecurityService', () => {
       expect(prisma.securityEvent.count).not.toHaveBeenCalled();
       expect(notifications.sendAlert).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('trusted IPs', () => {
+  it('accepts single addresses and IPv4 ranges only', () => {
+    expect(normalizeCidr(' 157.20.211.248 ')).toBe('157.20.211.248');
+    expect(normalizeCidr('157.20.211.0/24')).toBe('157.20.211.0/24');
+    expect(normalizeCidr('157.20.211.0/4')).toBeNull(); // too wide
+    expect(normalizeCidr('300.1.1.1')).toBeNull();
+    expect(normalizeCidr('hello')).toBeNull();
+    expect(normalizeCidr('2001:DB8::1')).toBe('2001:db8::1');
+  });
+
+  it('matches addresses inside a range', () => {
+    expect(ipInRange('157.20.211.248', '157.20.211.0/24')).toBe(true);
+    expect(ipInRange('157.20.212.1', '157.20.211.0/24')).toBe(false);
+    expect(ipInRange('10.0.0.5', '10.0.0.5')).toBe(true);
   });
 });
