@@ -275,6 +275,7 @@ model Asset {
   vmwareHostData     VMwareHost?
   proxmoxNodeData    ProxmoxNode?
   ConsoleShare       ConsoleShare[]
+  ConsoleRecording   ConsoleRecording[]
 
   @@index([organizationId])
   @@index([ipAddress])
@@ -1156,6 +1157,27 @@ model TrustedIp {
   createdAt   DateTime @default(now())
 
   @@map("trusted_ips")
+}
+
+// Screen recording of one KVM session (what the BMC sent to the browser; keystrokes are not recorded).
+// The file lives in RECORDINGS_DIR; recordings older than 30 days are deleted.
+model ConsoleRecording {
+  id             String    @id @default(cuid())
+  organizationId String
+  assetId        String
+  asset          Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  sessionId      String
+  // User id of an admin, or "share:<id>" for a customer's console link
+  openedBy       String
+  clientIp       String?
+  startedAt      DateTime  @default(now())
+  endedAt        DateTime?
+  bytes          Int       @default(0)
+  fileName       String
+
+  @@index([assetId, startedAt])
+  @@index([startedAt])
+  @@map("console_recordings")
 }
 
 // A small program running inside a data center (Yotta, CtrlS, NTT, ...). It dials OUT to IronWatch

@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { KvmService } from './kvm.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { ByteReader, bridgeRfbAuth } from './rfb-auth-bridge';
+import { RecordingService, type Recorder } from './recording.service';
 
 export const KVM_WS_PATH = '/kvm/ws';
 
@@ -23,6 +24,7 @@ export class KvmWsProxy implements OnModuleInit {
     private readonly adapterHost: HttpAdapterHost,
     private readonly kvmService: KvmService,
     private readonly tunnel: AgentTunnelService,
+    private readonly recordings: RecordingService,
   ) {}
 
   onModuleInit() {
@@ -44,13 +46,15 @@ export class KvmWsProxy implements OnModuleInit {
         return;
       }
 
-      this.wss.handleUpgrade(req, socket, head, (ws) => this.bridge(ws, sessionId));
+      const forwarded = (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0].trim();
+      const clientIp = forwarded || req.socket.remoteAddress || undefined;
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.bridge(ws, sessionId, clientIp));
     });
 
     this.logger.log(`KVM WebSocket proxy listening on ${KVM_WS_PATH}`);
   }
 
-  private bridge(ws: WebSocket, sessionId: string) {
+  private bridge(ws: WebSocket, sessionId: string, clientIp?: string) {
     let session;
     try {
       session = this.kvmService.getSession(sessionId);
@@ -77,6 +81,17 @@ export class KvmWsProxy implements OnModuleInit {
     const bmcIn = new ByteReader();
     let piping = !authMode;
     let stopTimer: NodeJS.Timeout | null = null;
+    // Screen recording: everything sent to the browser (keystrokes from the browser are never recorded)
+    let recorder: Recorder | null = null;
+    void this.recordings.start(session, clientIp).then((r) => {
+      if (closed) void r?.end();
+      else recorder = r;
+    });
+    const toBrowser = (b: Buffer) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send(b, { binary: true });
+      recorder?.write(b);
+    };
     const onTerminate = (id: string, why: string) => {
       if (id === sessionId) shutdown(4001, why);
     };
@@ -90,6 +105,7 @@ export class KvmWsProxy implements OnModuleInit {
       browserIn.fail(new Error(reason));
       bmcIn.fail(new Error(reason));
       report(`closed (${reason})`);
+      void recorder?.end();
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close(code, reason.slice(0, 120));
       tcp?.destroy();
     };
@@ -118,7 +134,7 @@ export class KvmWsProxy implements OnModuleInit {
           if (stats.fromBmc < 400) head.push(chunk.subarray(0, 400 - stats.fromBmc));
           stats.fromBmc += chunk.length;
           if (!piping) return bmcIn.push(chunk);
-          if (ws.readyState === WebSocket.OPEN) ws.send(chunk, { binary: true });
+          toBrowser(chunk);
         });
         stream.on('error', (err) => {
           this.logger.warn(`KVM session ${sessionId}: TCP error ${err.message}`);
@@ -132,7 +148,7 @@ export class KvmWsProxy implements OnModuleInit {
             bmc: bmcIn,
             browser: browserIn,
             toBmc: (b) => stream.write(b),
-            toBrowser: (b) => ws.readyState === WebSocket.OPEN && ws.send(b, { binary: true }),
+            toBrowser,
             password: session.vncPassword!,
           }).then(
             () => {
@@ -141,7 +157,7 @@ export class KvmWsProxy implements OnModuleInit {
               const fromBrowser = browserIn.rest();
               if (fromBrowser.length) stream.write(fromBrowser);
               const fromBmc = bmcIn.rest();
-              if (fromBmc.length && ws.readyState === WebSocket.OPEN) ws.send(fromBmc, { binary: true });
+              if (fromBmc.length) toBrowser(fromBmc);
             },
             (err: Error) => {
               clearTimeout(timeout);

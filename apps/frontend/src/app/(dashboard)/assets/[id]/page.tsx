@@ -11,6 +11,7 @@ import { useFeatures } from '@/hooks/use-features';
 import { HardwareInventory } from '@/components/assets/hardware-inventory';
 import { ClientAccessCard } from '@/components/assets/client-access-card';
 import { ConsoleShareCard } from '@/components/assets/console-share-card';
+import { ConsoleRecordings } from '@/components/assets/console-recordings';
 import { DatacenterField, RackField, TagsField, EditableField, TypeField, WarrantyText, addressCheck } from '@/components/assets/asset-location-fields';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -234,6 +235,7 @@ export default function AssetDetailPage() {
               />
             )}
             {asset.ipmiAddress && <ClientAccessCard assetId={id} bmcAddress={asset.ipmiAddress} />}
+            {asset.ipmiAddress && <ConsoleRecordings assetId={id} />}
           </div>
         </Tabs.Content>
       </Tabs.Root>

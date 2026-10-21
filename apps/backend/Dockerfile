@@ -45,7 +45,7 @@ COPY --from=builder --chown=nestjs:nodejs /app/packages/shared ./packages/shared
 COPY --from=builder --chown=nestjs:nodejs /app/apps/backend ./apps/backend
 
 WORKDIR /app/apps/backend
-RUN mkdir -p uploads logs && chown -R nestjs:nodejs uploads logs \
+RUN mkdir -p uploads logs recordings && chown -R nestjs:nodejs uploads logs recordings \
     && chmod +x docker-entrypoint.sh
 
 USER nestjs

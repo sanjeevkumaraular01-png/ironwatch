@@ -119,6 +119,8 @@ services:
       SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
       SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Webyne IronWatch}
       UPLOAD_DIR: /app/apps/backend/uploads
+      # KVM screen recordings (private, never served as files); kept 30 days
+      RECORDINGS_DIR: /app/apps/backend/recordings
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Attack detection (Security page). Allowlisted addresses are never blocked automatically.
       SECURITY_AUTO_BLOCK: ${SECURITY_AUTO_BLOCK:-true}
@@ -133,6 +135,7 @@ services:
     volumes:
       - uploads_data:/app/apps/backend/uploads
       - logs_data:/app/apps/backend/logs
+      - recordings_data:/app/apps/backend/recordings
     ports:
       # Localhost only by default: browsers and DC agents go through nginx (HTTPS).
       # Set BACKEND_BIND=0.0.0.0 only when BMCs on your own network must download
@@ -286,6 +289,8 @@ volumes:
   uploads_data:
     driver: local
   logs_data:
+    driver: local
+  recordings_data:
     driver: local
   nginx_logs:
     driver: local
