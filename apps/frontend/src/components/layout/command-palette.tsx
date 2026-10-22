@@ -22,6 +22,7 @@ import {
   Shield,
   ShieldAlert,
   Users,
+  Plug,
 } from 'lucide-react';
 import { apiGet } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -32,6 +33,7 @@ const PAGES = [
   { label: 'Inventory overview', href: '/inventory', icon: Boxes },
   { label: 'Asset explorer', href: '/inventory/explorer', icon: Boxes },
   { label: 'Customers', href: '/customers', icon: Users },
+  { label: 'Integrations (API keys, WHMCS)', href: '/integrations', icon: Plug },
   { label: 'Report center', href: '/inventory/reports', icon: FileText },
   { label: 'Capacity planning', href: '/inventory/capacity', icon: Gauge },
   { label: 'KVM consoles', href: '/kvm', icon: Monitor },

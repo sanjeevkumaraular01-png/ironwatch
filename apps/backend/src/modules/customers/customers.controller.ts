@@ -48,6 +48,11 @@ class PolicyDto {
 
 @ApiTags('Customers')
 @ApiBearerAuth('JWT-auth')
+class SuspensionDto {
+  @IsBoolean() suspended: boolean;
+  @IsOptional() @IsString() @MaxLength(200) reason?: string;
+}
+
 @Controller('customers')
 @Roles(OrgRole.ADMIN)
 export class CustomersController {
@@ -84,6 +89,12 @@ export class CustomersController {
   @ApiOperation({ summary: 'Give servers to the customer (assign: true) or take them away' })
   assign(@Param('id') id: string, @Body() dto: AssignDto, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
     return this.customers.assign(id, orgId, dto.assetIds, dto.assign, user);
+  }
+
+  @Post('servers/:assetId/suspension')
+  @ApiOperation({ summary: 'Suspend a server for its customer (look only) or lift the suspension' })
+  suspension(@Param('assetId') assetId: string, @Body() dto: SuspensionDto, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.customers.setSuspension(assetId, orgId, dto.suspended, dto.reason, user);
   }
 
   @Post(':id/users')

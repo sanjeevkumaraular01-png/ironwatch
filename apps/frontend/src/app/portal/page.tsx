@@ -48,6 +48,7 @@ export default function PortalHome() {
                   <span className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs font-medium', st.text)}>
                     <span className={cn('h-2 w-2 rounded-full', st.dot, s.status === 'ONLINE' && 'live-dot')} /> {st.label}
                   </span>
+                  {s.suspendedAt && <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300">Suspended</span>}
                 </div>
                 <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
                   <Fact icon={Cpu} label="CPU" value={s.hardware?.cores ? `${s.hardware.cores} cores` : '—'} />

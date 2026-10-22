@@ -28,7 +28,7 @@ export class AssetActionGuard implements CanActivate {
     if (!id || !req.user?.orgId) throw new NotFoundException('Asset not found');
     const asset = await this.prisma.asset.findFirst({
       where: { id, organizationId: req.user.orgId },
-      select: { id: true, customerId: true, datacenter: true, rack: true, tags: true },
+      select: { id: true, customerId: true, datacenter: true, rack: true, tags: true, suspendedAt: true },
     });
     if (!asset) throw new NotFoundException('Asset not found');
     await this.access.assertCan(asset, rule.action);

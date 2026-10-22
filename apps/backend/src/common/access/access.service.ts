@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { AsyncLocalStorage } from 'async_hooks';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Access, AssetAction, AssetFacts, buildAccess } from './access-rules';
+import { Access, AssetAction, AssetFacts, buildAccess, buildKeyAccess } from './access-rules';
 
 interface Store {
   req: Request;
@@ -28,9 +28,15 @@ export class RequestContextMiddleware implements NestMiddleware {
 export class AccessService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Access of the current request's user, loaded once per request; null outside a user request. */
+  /** Access of the current request's user or API key, loaded once per request; null outside such a request. */
   current(): Promise<Access> | null {
     const store = requestContext.getStore();
+    // A billing system / script signed in with an API key (set by ApiKeyGuard)
+    const key = (store?.req as { apiKey?: { scopes: string[]; customerId: string | null } } | undefined)?.apiKey;
+    if (store && key) {
+      store.access ??= Promise.resolve(buildKeyAccess(key));
+      return store.access;
+    }
     const user = store?.req.user as { sub: string; orgId?: string; orgRole?: string; isSuperAdmin?: boolean } | undefined;
     if (!store || !user?.orgId) return null;
     store.access ??= this.load(user.sub, user.orgId, user.orgRole ?? 'VIEWER', !!user.isSuperAdmin);

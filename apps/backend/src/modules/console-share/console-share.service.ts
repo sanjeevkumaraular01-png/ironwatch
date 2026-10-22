@@ -66,6 +66,13 @@ export class ConsoleShareService {
     return { ended: true };
   }
 
+  /** Ends every open or unused link of a server (suspension, termination, change of customer). */
+  async endForAsset(assetId: string, reason: string) {
+    const rows = await this.prisma.consoleShare.findMany({ where: { assetId, status: { not: 'ENDED' } }, select: { id: true } });
+    for (const r of rows) await this.end(r.id, reason);
+    return rows.length;
+  }
+
   private async end(id: string, reason: string) {
     await this.prisma.consoleShare.updateMany({ where: { id, status: { not: 'ENDED' } }, data: { status: 'ENDED', endedReason: reason } });
     this.kvm.endShare(id, reason);
@@ -74,7 +81,7 @@ export class ConsoleShareService {
   /** Looks a link up and brings its status up to date (expired unopened, or time used up). */
   private async byToken(token: string) {
     if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) throw new NotFoundException('This console link is not valid');
-    const row = await this.prisma.consoleShare.findUnique({ where: { tokenHash: hash(token) }, include: { asset: { select: { hostname: true, vendor: true, assetType: true } } } });
+    const row = await this.prisma.consoleShare.findUnique({ where: { tokenHash: hash(token) }, include: { asset: { select: { hostname: true, vendor: true, assetType: true, suspendedAt: true } } } });
     if (!row) throw new NotFoundException('This console link is not valid');
     const now = new Date();
     if (row.status === 'PENDING' && row.openBy < now) {
@@ -106,6 +113,7 @@ export class ConsoleShareService {
   async connect(token: string, clientIp?: string) {
     let row = await this.byToken(token);
     if (row.status === 'ENDED') throw new GoneException(row.endedReason ?? 'This console link has ended');
+    if (row.asset.suspendedAt) throw new GoneException('This server is suspended; contact your provider');
 
     const vnc = (await this.credentials.findByAsset(row.assetId)).find((c) => c.type === 'VNC');
     if (!vnc) throw new GoneException('This console is not available any more');

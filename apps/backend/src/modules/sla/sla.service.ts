@@ -29,7 +29,7 @@ export class SlaService {
     private readonly access: AccessService,
   ) {}
 
-  async report(orgId: string, month: string, customerId?: string) {
+  async report(orgId: string, month: string, customerId?: string, assetId?: string) {
     let period: { from: Date; to: Date };
     try {
       period = monthPeriod(month);
@@ -41,7 +41,7 @@ export class SlaService {
     const to = period.to > now ? now : period.to;
 
     const assets = await this.prisma.asset.findMany({
-      where: { AND: [{ organizationId: orgId }, await this.access.assetWhere(), ...(customerId ? [{ customerId }] : [])] },
+      where: { AND: [{ organizationId: orgId }, await this.access.assetWhere(), ...(customerId ? [{ customerId }] : []), ...(assetId ? [{ id: assetId }] : [])] },
       select: { id: true, hostname: true, ipAddress: true, status: true, createdAt: true, customer: { select: { name: true } } },
       orderBy: { hostname: 'asc' },
     });

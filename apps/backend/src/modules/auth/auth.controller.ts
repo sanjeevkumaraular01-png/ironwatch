@@ -15,7 +15,7 @@ import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 
 import { AuthService } from './auth.service';
-import { ChangePasswordDto, LoginDto, RefreshTokenDto, VerifyMfaDto } from './dto/login.dto';
+import { ChangePasswordDto, LoginDto, RefreshTokenDto, SsoLoginDto, VerifyMfaDto } from './dto/login.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -66,6 +66,29 @@ export class AuthController {
       });
     }
 
+    return result;
+  }
+
+  @Public()
+  @Post('sso')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({ summary: 'Sign in to the customer portal with a one-time link from the billing system' })
+  async sso(@Body() dto: SsoLoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const result = await this.authService.ssoLogin(dto.token, req.ip, req.headers['user-agent']);
+    res.cookie('access_token', result.tokens.accessToken, {
+      httpOnly: true,
+      secure: req.secure,
+      sameSite: 'strict',
+      maxAge: result.tokens.expiresIn * 1000,
+    });
+    res.cookie('refresh_token', result.tokens.refreshToken, {
+      httpOnly: true,
+      secure: req.secure,
+      sameSite: 'strict',
+      path: REFRESH_COOKIE_PATH,
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
     return result;
   }
 

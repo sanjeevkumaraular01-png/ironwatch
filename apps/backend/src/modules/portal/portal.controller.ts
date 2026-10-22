@@ -32,6 +32,8 @@ const SAFE_FIELDS = {
   serialNumber: true,
   datacenter: true,
   lastSeenAt: true,
+  suspendedAt: true,
+  suspendReason: true,
   hardwareInventory: { select: { data: true, collectedAt: true } },
 } as const;
 

@@ -25,7 +25,11 @@ export interface AssetFacts {
   datacenter?: string | null;
   rack?: string | null;
   tags?: string[] | null;
+  /** Suspended by the billing system: customers and API keys may still look, not act */
+  suspendedAt?: Date | null;
 }
+
+const LOOK_ONLY = new Set<AssetAction>(['view', 'hardware']);
 
 const same = (a: string | null | undefined, b: string) => (a ?? '').trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -112,7 +116,7 @@ export function buildAccess(input: {
       unrestricted: false,
       role,
       where: cid ? { customerId: cid } : { id: { in: [] } },
-      can: (a, action) => !!cid && a.customerId === cid && allowed.has(action),
+      can: (a, action) => !!cid && a.customerId === cid && allowed.has(action) && (!a.suspendedAt || LOOK_ONLY.has(action)),
     };
   }
 
@@ -125,5 +129,29 @@ export function buildAccess(input: {
     role,
     where: { OR: policies.map(policyWhere) },
     can: (a, action) => ceiling.has(action) && policies.some((p) => policyMatches(p, a) && p.actions.includes(action)),
+  };
+}
+
+/** What each API key scope allows on a server. */
+export const API_KEY_SCOPES = ['servers:read', 'power', 'console', 'provision', 'sso'] as const;
+const KEY_SCOPE_ACTIONS: Record<string, AssetAction[]> = {
+  'servers:read': ['view', 'hardware'],
+  power: ['view', 'power'],
+  console: ['view', 'kvm'],
+  provision: ['view', 'manage'],
+};
+
+/**
+ * Access of an API key: only its scopes, only its customer's servers when it is tied to one, and no power or
+ * console on a suspended server (the billing system unsuspends first).
+ */
+export function buildKeyAccess(key: { scopes: string[]; customerId?: string | null }): Access {
+  const allowed = new Set(key.scopes.flatMap((s) => KEY_SCOPE_ACTIONS[s] ?? []));
+  const cid = key.customerId ?? null;
+  return {
+    unrestricted: false,
+    role: 'API_KEY',
+    where: cid ? { customerId: cid } : {},
+    can: (a, action) => (!cid || a.customerId === cid) && allowed.has(action) && (!a.suspendedAt || LOOK_ONLY.has(action) || action === 'manage'),
   };
 }

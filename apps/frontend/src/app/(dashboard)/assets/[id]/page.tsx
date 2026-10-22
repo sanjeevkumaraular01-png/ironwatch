@@ -15,6 +15,7 @@ import { ConsoleRecordings } from '@/components/assets/console-recordings';
 import { CustomerField, DatacenterField, RackField, TagsField, EditableField, TypeField, WarrantyText, addressCheck } from '@/components/assets/asset-location-fields';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
+import { ServerIdField, SuspensionField } from '@/components/assets/suspension-field';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { AssetTypeIcon } from '@/components/assets/asset-type-icon';
 import { PageLoader } from '@/components/ui/loading-spinner';
@@ -127,6 +128,9 @@ export default function AssetDetailPage() {
             <div className="flex items-center gap-2.5">
               <h1 className="text-2xl font-bold tracking-tight text-foreground">{asset.hostname}</h1>
               <StatusBadge status={asset.status} />
+              {(asset as { suspendedAt?: string | null }).suspendedAt && (
+                <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-300">Suspended</span>
+              )}
             </div>
             <p className="text-sm text-muted-foreground">
               {(asset.vendor && asset.model?.toLowerCase().startsWith(asset.vendor.toLowerCase()) ? asset.model : [asset.vendor, asset.model].filter(Boolean).join(' ')) || 'Unknown hardware'} &bull; {asset.ipAddress}
@@ -324,6 +328,8 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
     { label: 'Rack', value: <RackField assetId={asset.id} rack={asset.rack} rackUnit={asset.rackUnit} /> },
     { label: 'Tags', value: <TagsField assetId={asset.id} tags={asset.tags} /> },
     { label: 'Customer', value: <CustomerField assetId={asset.id} customerId={(asset as { customerId?: string | null }).customerId} /> },
+    { label: 'Billing', value: <SuspensionField assetId={asset.id} hasCustomer={!!(asset as { customerId?: string | null }).customerId} suspendedAt={(asset as { suspendedAt?: string | null }).suspendedAt} reason={(asset as { suspendReason?: string | null }).suspendReason} /> },
+    { label: 'IronWatch ID', value: <ServerIdField id={asset.id} /> },
     { label: 'Height', value: <EditableField assetId={asset.id} field="heightU" label="Height (U)" inputType="number" value={asset.heightU != null ? String(asset.heightU) : ''} placeholder="2" display={asset.heightU ? `${asset.heightU}U` : undefined} validate={(v) => (/^\d+$/.test(v) && +v >= 1 && +v <= 60 ? null : 'Whole number from 1 to 60')} /> },
     { label: 'Asset Tag', value: <EditableField assetId={asset.id} field="assetTag" label="Asset tag" value={asset.assetTag} placeholder="WEB-000123" maxLength={64} mono /> },
     { label: 'Purchase Date', value: <EditableField assetId={asset.id} field="purchaseDate" label="Purchase date" inputType="date" value={asset.purchaseDate?.slice(0, 10)} /> },

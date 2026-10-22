@@ -6,5 +6,6 @@ import { SlaService } from './sla.service';
 @Module({
   controllers: [SlaController],
   providers: [SlaService],
+  exports: [SlaService],
 })
 export class SlaModule {}

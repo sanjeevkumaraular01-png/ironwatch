@@ -224,6 +224,9 @@ model Asset {
   // Customer that rents this server (portal access, SLA reports, billing panel)
   customerId      String?
   customer        Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  // Set by the billing system (unpaid invoice): the customer keeps seeing the server but cannot power or console it
+  suspendedAt     DateTime?
+  suspendReason   String?
   hostname        String?
   ipAddress       String?
   ipmiAddress     String?
@@ -1290,4 +1293,44 @@ model InventorySnapshot {
   @@unique([organizationId, day])
   @@index([organizationId, takenAt])
   @@map("inventory_snapshots")
+}
+
+// A key for a billing system (WHMCS) or script. Only a SHA-256 of the key is stored; the key is shown once.
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  // The public start of the key (iwk_<prefix>_...), used to find it and shown in lists
+  prefix         String    @unique
+  keyHash        String
+  // servers:read | power | console | provision | sso
+  scopes         String[]
+  // Optional: the key only reaches this customer's servers
+  customerId     String?
+  // Optional: only requests from these IPs / IPv4 ranges (CIDR)
+  allowedIps     String[]  @default([])
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  lastUsedAt     DateTime?
+  lastUsedIp     String?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+
+  @@index([organizationId])
+  @@map("api_keys")
+}
+
+// One-time sign-in link to the customer portal, made by the billing system for a signed-in client. Valid 60 seconds, once.
+model PortalSsoToken {
+  id             String    @id @default(cuid())
+  tokenHash      String    @unique
+  userId         String
+  organizationId String
+  apiKeyId       String
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([expiresAt])
+  @@map("portal_sso_tokens")
 }

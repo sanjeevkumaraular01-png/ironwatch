@@ -4,6 +4,7 @@ import { randomInt } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { AuditService } from '../audit/audit.service';
+import { ConsoleShareService } from '../console-share/console-share.service';
 import { ASSET_ACTIONS } from '../../common/access/access-rules';
 
 export const CUSTOMER_ACTIONS = ['view', 'hardware', 'power', 'kvm'] as const;
@@ -29,6 +30,7 @@ export class CustomersService {
     private readonly prisma: PrismaService,
     private readonly users: UsersService,
     private readonly audit: AuditService,
+    private readonly shares: ConsoleShareService,
   ) {}
 
   list(orgId: string) {
@@ -122,6 +124,18 @@ export class CustomersService {
     const user = await this.users.create({ email, username, password, firstName: dto.firstName, lastName: dto.lastName, role: OrgRole.CUSTOMER, customerId: c.id }, actor);
     await this.audit.log({ orgId, userId: actor.sub, action: 'CUSTOMER_PORTAL_USER_CREATE', resource: 'customer', resourceId: id, newValue: { email } });
     return { user, password };
+  }
+
+  /** Staff override of a billing suspension: a suspended server can be looked at by its customer, not powered or opened. */
+  async setSuspension(assetId: string, orgId: string, suspended: boolean, reason: string | undefined, actor: Actor) {
+    const r = await this.prisma.asset.updateMany({
+      where: { id: assetId, organizationId: orgId },
+      data: suspended ? { suspendedAt: new Date(), suspendReason: reason?.trim().slice(0, 200) || 'Suspended by staff' } : { suspendedAt: null, suspendReason: null },
+    });
+    if (!r.count) throw new NotFoundException('Asset not found');
+    if (suspended) await this.shares.endForAsset(assetId, 'The server was suspended');
+    await this.audit.log({ orgId, userId: actor.sub, action: suspended ? 'SERVER_SUSPEND' : 'SERVER_UNSUSPEND', resource: 'asset', resourceId: assetId, newValue: { reason: reason ?? null } });
+    return { suspended };
   }
 
   /** Ends a portal user's access in this organization. */

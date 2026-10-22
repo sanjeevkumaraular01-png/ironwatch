@@ -28,6 +28,7 @@ import {
   RadioTower,
   Boxes,
   Building2,
+  Plug,
 } from 'lucide-react';
 
 export interface SidebarItem {
@@ -84,6 +85,7 @@ const sections: SidebarSection[] = [
       { label: 'Security', href: '/security', icon: ShieldAlert },
       { label: 'Audit', href: '/audit', icon: Shield },
       { label: 'Users', href: '/users', icon: Users },
+      { label: 'Integrations', href: '/integrations', icon: Plug },
       { label: 'Settings', href: '/settings', icon: Settings },
     ],
   },

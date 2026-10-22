@@ -227,6 +227,41 @@ export class AuthService {
     };
   }
 
+  /**
+   * Exchanges a one-time portal link made by the billing system (WHMCS "Log in to panel") for a session. Works once,
+   * within 60 seconds, only for an active CUSTOMER member without 2-step sign-in.
+   */
+  async ssoLogin(rawToken: string, ipAddress?: string, userAgent?: string): Promise<AuthResult> {
+    const invalid = new UnauthorizedException('This sign-in link is not valid or has expired. Open the panel again from your billing account.');
+    if (!/^[A-Za-z0-9_-]{40,64}$/.test(rawToken ?? '')) throw invalid;
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const row = await this.prisma.portalSsoToken.findUnique({ where: { tokenHash } });
+    if (!row || row.usedAt || row.expiresAt < new Date()) throw invalid;
+    // Mark used first: of two parallel uses only one wins
+    const claimed = await this.prisma.portalSsoToken.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } });
+    if (!claimed.count) throw invalid;
+
+    const user = await this.prisma.user.findFirst({
+      where: { id: row.userId, isActive: true },
+      include: { memberships: { where: { isActive: true }, include: { organization: true } } },
+    });
+    const membership = user?.memberships.find((m) => m.organizationId === row.organizationId);
+    if (!user || user.isSuperAdmin || user.mfaEnabled || membership?.role !== OrgRole.CUSTOMER || !membership.customerId) throw invalid;
+
+    const session = await this.prisma.session.create({
+      data: { userId: user.id, token: crypto.randomBytes(32).toString('hex'), userAgent, ipAddress, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+    });
+    const tokens = await this.tokenService.generateTokenPair(user.id, user.email, user.username, false, row.organizationId, membership.role, false, session.id);
+    await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: ipAddress } });
+    await this.auditService.log({ userId: user.id, orgId: row.organizationId, action: 'LOGIN', resource: 'auth', resourceId: user.id, ipAddress, userAgent, metadata: { provider: 'billing-sso', apiKeyId: row.apiKeyId } });
+    return {
+      user: this.formatUser(user),
+      tokens,
+      requiresMfa: false,
+      organizations: [{ id: membership.organization.id, name: membership.organization.name, slug: membership.organization.slug, role: membership.role }],
+    };
+  }
+
   async ldapLogin(
     dto: LdapLoginDto,
     ipAddress?: string,

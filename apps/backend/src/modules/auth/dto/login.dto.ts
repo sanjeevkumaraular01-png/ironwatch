@@ -106,3 +106,11 @@ export class LdapLoginDto {
   organizationId?: string;
 }
 
+
+export class SsoLoginDto {
+  @ApiProperty({ description: 'One-time token from the billing system sign-in link' })
+  @IsNotEmpty()
+  @IsString()
+  @Length(40, 64)
+  token: string;
+}

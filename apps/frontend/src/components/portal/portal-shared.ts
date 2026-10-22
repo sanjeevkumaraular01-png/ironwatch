@@ -25,6 +25,8 @@ export interface PortalServer {
   serialNumber: string | null;
   datacenter: string | null;
   lastSeenAt: string | null;
+  suspendedAt: string | null;
+  suspendReason: string | null;
   hardware: { cpu: string | null; cores: number | null; ramGB: number | null; memory: string | null; storageGB: number | null; drives: number; health: string | null } | null;
 }
 

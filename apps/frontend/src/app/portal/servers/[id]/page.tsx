@@ -29,7 +29,8 @@ export default function PortalServerPage() {
   const { id } = useParams<{ id: string }>();
   const qc = useQueryClient();
   const { data: me } = usePortalMe();
-  const can = (p: string) => !!me?.customer?.permissions.includes(p) || me?.role !== 'CUSTOMER';
+  // A suspended server (unpaid invoice) can be looked at, not powered or opened
+  const can = (p: string) => (!!me?.customer?.permissions.includes(p) || me?.role !== 'CUSTOMER') && !(s?.suspendedAt && (p === 'power' || p === 'kvm'));
   const [confirm, setConfirm] = useState<PowerAction | null>(null);
 
   const { data: s, isLoading } = useQuery({
@@ -70,6 +71,12 @@ export default function PortalServerPage() {
       <Link href="/portal" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-4 w-4" /> My servers
       </Link>
+
+      {s.suspendedAt && (
+        <div role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          <span className="font-semibold">This server is suspended.</span> {s.suspendReason ?? ''} Power and console come back as soon as your provider lifts the suspension.
+        </div>
+      )}
 
       <section className="relative overflow-hidden rounded-2xl border border-border bg-card p-6">
         <span className="pointer-events-none absolute -left-16 -top-24 h-56 w-56 rounded-full bg-primary/15 blur-3xl" />

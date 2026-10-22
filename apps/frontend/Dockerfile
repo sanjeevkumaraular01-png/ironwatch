@@ -48,6 +48,8 @@ RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 --ingroup
 # The monorepo standalone build nests server.js under apps/frontend/
 COPY --from=builder --chown=nextjs:nodejs /app/apps/frontend/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/apps/frontend/.next/static ./apps/frontend/.next/static
+# Files served as they are, e.g. the WHMCS module download
+COPY --from=builder --chown=nextjs:nodejs /app/apps/frontend/public ./apps/frontend/public
 
 USER nextjs
 
