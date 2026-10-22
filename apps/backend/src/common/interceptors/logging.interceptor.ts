@@ -32,9 +32,11 @@ export class LoggingInterceptor implements NestInterceptor {
         },
         error: (err) => {
           const duration = Date.now() - start;
-          this.logger.error(
-            `${method} ${url} ERROR - ${duration}ms [${ip}] ${userId ? `[user:${userId}]` : ''}: ${err.message}`,
-          );
+          // Refusals and bad input (4xx) are normal; only server faults count as errors (and reach the error log)
+          const status = typeof err?.getStatus === 'function' ? err.getStatus() : 500;
+          const line = `${method} ${url} ${status} - ${duration}ms [${ip}] ${userId ? `[user:${userId}]` : ''}: ${err.message}`;
+          if (status >= 500) this.logger.error(line);
+          else this.logger.warn(line);
         },
       }),
     );

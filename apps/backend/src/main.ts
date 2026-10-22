@@ -11,6 +11,7 @@ import { join } from 'path';
 
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { CapturingLogger } from './common/ops/ops-registry';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { SecurityService } from './modules/security/security.service';
@@ -37,7 +38,8 @@ function assertProductionSecrets() {
 
 async function bootstrap() {
   assertProductionSecrets();
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // Error lines are also kept for Tools → Error logs
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: new CapturingLogger() });
 
   // nginx (Docker network / localhost) terminates HTTPS: trust its X-Forwarded-* headers so
   // req.secure and req.ip reflect the browser's connection (secure cookies, rate limits, audit IPs).

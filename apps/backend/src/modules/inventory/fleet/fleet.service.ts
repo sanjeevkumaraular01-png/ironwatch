@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { Tracked } from '../../../common/ops/ops-registry';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -126,6 +127,7 @@ export class FleetService {
 
   /** Daily: refresh every organization's inventory (the scheduler also refreshes servers older than 6 h). */
   @Cron('30 1 * * *')
+  @Tracked('Inventory snapshot', 'daily 01:30')
   async nightly() {
     const orgs = await this.prisma.organization.findMany({ select: { id: true } });
     for (const o of orgs) await this.syncAll(o.id).catch((e) => this.logger.warn(`Nightly inventory sync failed: ${e}`));
@@ -195,6 +197,7 @@ export class FleetService {
 
   /** Monday 09:00 IST: each organization gets its weekly hardware summary with the server report PDF. */
   @Cron('0 30 3 * * 1')
+  @Tracked('Weekly report', 'Monday 09:00 IST')
   async weeklyReports() {
     const orgs = await this.prisma.organization.findMany({ where: { assets: { some: {} }, alertChannels: { some: { isActive: true } } }, select: { id: true } });
     for (const o of orgs) await this.sendWeeklyReport(o.id).catch((e) => this.logger.warn(`Weekly report for ${o.id} failed: ${e instanceof Error ? e.message : e}`));

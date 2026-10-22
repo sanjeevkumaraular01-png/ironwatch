@@ -1,4 +1,5 @@
 import { BadRequestException, GoneException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Tracked } from '../../common/ops/ops-registry';
 import { Interval } from '@nestjs/schedule';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -149,6 +150,7 @@ export class ConsoleShareService {
 
   /** Every 30 s: end links whose time is up or that were never opened. */
   @Interval(30_000)
+  @Tracked('Console links: end expired', 'every 30 s')
   async sweep() {
     const now = new Date();
     const due = await this.prisma.consoleShare

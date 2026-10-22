@@ -3,6 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { LocationsService } from '../locations/locations.service';
+import { ChecklistService } from '../system/checklist.service';
 import { amps } from '../locations/rack-layout';
 
 type Tone = 'good' | 'warn' | 'bad' | 'info';
@@ -63,6 +64,7 @@ export class DashboardService {
     private readonly access: AccessService,
     private readonly tunnel: AgentTunnelService,
     private readonly locations: LocationsService,
+    private readonly checklist: ChecklistService,
   ) {}
 
   async overview(orgId: string, user: { sub: string; isSuperAdmin?: boolean }) {
@@ -112,6 +114,8 @@ export class DashboardService {
         .slice(0, 6),
       // The organization-wide feed shows who did what, so it is for admins with full access only
       activity: isAdmin && (!access || access.unrestricted) ? await this.activity(orgId) : null,
+      // Security checklist summary for the banner (admins)
+      security: isAdmin ? await this.checklist.run(orgId).then((c) => ({ serious: c.serious, warnings: c.warnings, score: c.score })).catch(() => null) : null,
     };
   }
 

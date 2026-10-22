@@ -34,6 +34,7 @@ import {
   ClipboardList,
   BookOpen,
   Thermometer,
+  Wrench,
 } from 'lucide-react';
 
 export interface SidebarItem {
@@ -96,6 +97,7 @@ const sections: SidebarSection[] = [
       { label: 'Audit', href: '/audit', icon: Shield },
       { label: 'Users', href: '/users', icon: Users },
       { label: 'Integrations', href: '/integrations', icon: Plug },
+      { label: 'Tools', href: '/tools', icon: Wrench },
       { label: 'Settings', href: '/settings', icon: Settings },
     ],
   },

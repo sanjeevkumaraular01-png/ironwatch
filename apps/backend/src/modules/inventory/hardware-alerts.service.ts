@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Tracked } from '../../common/ops/ops-registry';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -75,6 +76,7 @@ export class HardwareAlertsService {
 
   /** Every morning at 09:00 IST: warranties ending in 90, 30, 7, 1 days or today, one message per organization. */
   @Cron('0 30 3 * * *')
+  @Tracked('Warranty reminders', 'daily 09:00 IST')
   async warrantyReminders(now = new Date()) {
     const assets = await this.prisma.asset.findMany({
       where: { warrantyExpiry: { not: null } },

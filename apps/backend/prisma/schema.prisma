@@ -1531,3 +1531,20 @@ model CustomField {
   @@unique([organizationId, key])
   @@map("custom_fields")
 }
+
+// Errors written by the server (failed requests, background jobs, BMC calls), for Tools → Error logs.
+// The same message from the same place within a minute is counted on one row. Kept 30 days.
+model SystemLog {
+  id      String   @id @default(cuid())
+  level   String   @default("error")
+  // Where it came from, e.g. HttpExceptionFilter, MonitoringProcessor
+  context String?
+  message String
+  stack   String?
+  count   Int      @default(1)
+  firstAt DateTime @default(now())
+  lastAt  DateTime @default(now())
+
+  @@index([lastAt])
+  @@map("system_logs")
+}

@@ -28,6 +28,7 @@ import {
   ClipboardList,
   BookOpen,
   Thermometer,
+  Wrench,
 } from 'lucide-react';
 import { apiGet } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -43,6 +44,7 @@ const PAGES = [
   { label: 'Orders and services', href: '/services', icon: ClipboardList },
   { label: 'Catalog: models, custom fields, tags', href: '/catalog', icon: BookOpen },
   { label: 'Sensors: temperature, fans, power', href: '/sensors', icon: Thermometer },
+  { label: 'Tools: system jobs and error logs', href: '/tools', icon: Wrench },
   { label: 'Integrations (API keys, WHMCS)', href: '/integrations', icon: Plug },
   { label: 'Report center', href: '/inventory/reports', icon: FileText },
   { label: 'Capacity planning', href: '/inventory/capacity', icon: Gauge },

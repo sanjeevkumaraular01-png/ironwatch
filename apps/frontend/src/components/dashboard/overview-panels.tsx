@@ -15,6 +15,7 @@ export interface Overview {
   unlinkedLocations: number;
   topPower: Array<{ id: string; hostname: string | null; model: string; watts: number }>;
   activity: Array<{ id: string; at: string; label: string; tone: 'good' | 'warn' | 'bad' | 'info'; actor: string; target: string | null; href: string | null }> | null;
+  security: { serious: number; warnings: number; score: number } | null;
 }
 
 export function useOverview() {

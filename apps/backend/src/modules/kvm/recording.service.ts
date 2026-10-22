@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Tracked } from '../../common/ops/ops-registry';
 import { Cron } from '@nestjs/schedule';
 import { createReadStream, createWriteStream, promises as fs } from 'fs';
 import { join, resolve } from 'path';
@@ -102,6 +103,7 @@ export class RecordingService {
 
   /** Daily 03:30 IST: delete recordings older than RECORDING_KEEP_DAYS. */
   @Cron('0 0 22 * * *')
+  @Tracked('KVM recordings: delete after 30 days', 'daily')
   async cleanup() {
     const old = await this.prisma.consoleRecording.findMany({ where: { startedAt: { lt: new Date(Date.now() - RECORDING_KEEP_DAYS * 86_400_000) } }, select: { id: true, fileName: true } });
     for (const r of old) {

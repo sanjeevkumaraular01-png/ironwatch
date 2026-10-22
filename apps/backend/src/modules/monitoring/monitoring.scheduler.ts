@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Tracked } from '../../common/ops/ops-registry';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression, SchedulerRegistry } from '@nestjs/schedule';
 import { InjectQueue } from '@nestjs/bull';
@@ -30,6 +31,7 @@ export class MonitoringScheduler implements OnModuleInit {
     setTimeout(() => void this.collectAll(), 20_000).unref();
   }
 
+  @Tracked('Health checks: queue all servers', 'every 5 min')
   async collectAll(orgId?: string): Promise<{ queued: number; clustersSynced: number }> {
     if (this.running) return { queued: 0, clustersSynced: 0 };
     this.running = true;
@@ -67,6 +69,7 @@ export class MonitoringScheduler implements OnModuleInit {
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_3AM)
+  @Tracked('Old sensor readings: delete', 'daily 03:00')
   async pruneOldReadings() {
     const days = this.configService.get<number>('monitoring.metricsRetentionDays', 90);
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);

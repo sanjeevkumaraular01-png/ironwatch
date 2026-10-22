@@ -15,6 +15,7 @@ import { apiGet } from '@/lib/api';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { cn } from '@/lib/utils';
 import { ActivityFeed, LocationsPanel, OpsStrip, TopPowerPanel, useOverview } from '@/components/dashboard/overview-panels';
+import { SecurityBanner } from '@/components/security/security-checklist';
 
 interface ActivityItem {
   id: string;
@@ -102,6 +103,8 @@ export default function DashboardPage() {
       </div>
 
       <OpsStrip data={overview} />
+
+      {overview?.security && <SecurityBanner serious={overview.security.serious} warnings={overview.security.warnings} />}
 
       <div className="grid gap-6 xl:grid-cols-3">
         <LocationsPanel data={overview} />

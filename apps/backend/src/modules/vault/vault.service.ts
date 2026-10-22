@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Tracked } from '../../common/ops/ops-registry';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { CredentialType, OrgRole, Prisma } from '@prisma/client';
@@ -227,6 +228,7 @@ export class VaultService {
 
   /** 02:00 IST: rotate passwords older than each organization's rotation period, and drop expired history. */
   @Cron('0 30 20 * * *')
+  @Tracked('BMC password rotation', 'daily 02:00 IST')
   async scheduled() {
     await this.prisma.credentialHistory.deleteMany({ where: { expiresAt: { lt: new Date() } } }).catch(() => undefined);
     const orgs = await this.prisma.organization.findMany({ select: { id: true, settings: true } });

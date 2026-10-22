@@ -1,4 +1,5 @@
 import { BadGatewayException, BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Tracked } from '../../common/ops/ops-registry';
 import { Interval } from '@nestjs/schedule';
 import { BmcClientAccess } from '@prisma/client';
 import axios, { AxiosInstance } from 'axios';
@@ -246,6 +247,7 @@ export class ClientAccessService {
 
   /** Every 15 s: remove expired client logins; retry failed removals once a minute. */
   @Interval(15_000)
+  @Tracked('Temporary BMC logins: end expired', 'every 15 s')
   async sweep() {
     if (this.sweeping) return;
     this.sweeping = true;

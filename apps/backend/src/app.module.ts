@@ -55,6 +55,7 @@ import { IpamModule } from './modules/ipam/ipam.module';
 import { ServicesModule } from './modules/services/services.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { SensorsModule } from './modules/sensors/sensors.module';
+import { SystemModule } from './modules/system/system.module';
 import { AgentsModule } from './modules/agents/agents.module';
 import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
 
@@ -136,6 +137,7 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     ServicesModule,
     CatalogModule,
     SensorsModule,
+    SystemModule,
     AgentsModule,
     BmcConsoleModule,
 
