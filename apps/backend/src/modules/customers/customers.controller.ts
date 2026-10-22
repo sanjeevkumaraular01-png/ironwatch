@@ -39,7 +39,8 @@ class PortalUserDto {
 }
 
 class PolicyDto {
-  @IsString() @IsNotEmpty() userId: string;
+  @IsOptional() @IsString() @IsNotEmpty() userId?: string;
+  @IsOptional() @IsString() @IsNotEmpty() groupId?: string;
   @IsIn(SCOPE_TYPES as unknown as string[]) scopeType: string;
   @IsOptional() @IsArray() @ArrayMaxSize(200) @IsString({ each: true }) @MaxLength(120, { each: true }) scopeValues?: string[];
   @IsArray() @IsIn(ASSET_ACTIONS as unknown as string[], { each: true }) actions: string[];
@@ -118,8 +119,8 @@ export class AccessPoliciesController {
 
   @Get()
   @ApiOperation({ summary: 'Access limits of staff (Members, Viewers)' })
-  list(@OrganizationId() orgId: string, @Query('userId') userId?: string) {
-    return this.customers.policies(orgId, userId);
+  list(@OrganizationId() orgId: string, @Query('userId') userId?: string, @Query('groupId') groupId?: string) {
+    return this.customers.policies(orgId, userId, groupId);
   }
 
   @Post()
@@ -131,5 +132,55 @@ export class AccessPoliciesController {
   @Delete(':id')
   remove(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
     return this.customers.removePolicy(orgId, id, user);
+  }
+}
+
+class GroupDto {
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(60) name?: string;
+  @IsOptional() @IsString() @MaxLength(300) description?: string;
+}
+class NewGroupDto extends GroupDto {
+  @IsString() @IsNotEmpty() @MaxLength(60) declare name: string;
+}
+class MemberDto {
+  @IsString() @IsNotEmpty() userId: string;
+}
+
+/** Teams of staff whose access limits apply to every Member / Viewer in them. */
+@ApiTags('Customers')
+@ApiBearerAuth('JWT-auth')
+@Controller('staff-groups')
+@Roles(OrgRole.ADMIN)
+export class StaffGroupsController {
+  constructor(private readonly customers: CustomersService) {}
+
+  @Get()
+  list(@OrganizationId() orgId: string) {
+    return this.customers.groups(orgId);
+  }
+
+  @Post()
+  create(@OrganizationId() orgId: string, @Body() dto: NewGroupDto, @CurrentUser() user: JwtPayload) {
+    return this.customers.createGroup(orgId, dto, user);
+  }
+
+  @Patch(':id')
+  update(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: GroupDto, @CurrentUser() user: JwtPayload) {
+    return this.customers.updateGroup(id, orgId, dto, user);
+  }
+
+  @Delete(':id')
+  remove(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.customers.removeGroup(id, orgId, user);
+  }
+
+  @Post(':id/members')
+  addMember(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: MemberDto, @CurrentUser() user: JwtPayload) {
+    return this.customers.addGroupMember(id, orgId, dto.userId, user);
+  }
+
+  @Delete(':id/members/:userId')
+  removeMember(@Param('id') id: string, @Param('userId') userId: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.customers.removeGroupMember(id, orgId, userId, user);
   }
 }

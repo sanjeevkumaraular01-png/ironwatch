@@ -27,6 +27,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { AccessLimitsDialog } from '@/components/users/access-limits';
+import { StaffGroups } from '@/components/users/staff-groups';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 
 interface OrgUser {
@@ -62,7 +63,7 @@ const inviteSchema = z.object({
 type InviteFormData = z.infer<typeof inviteSchema>;
 
 export default function UsersPage() {
-  const [limitsFor, setLimitsFor] = useState<{ userId: string; email: string; role: string } | null>(null);
+  const [limitsFor, setLimitsFor] = useState<{ userId?: string; groupId?: string; email: string; role: string } | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [search, setSearch] = useState('');
   const qc = useQueryClient();
@@ -360,6 +361,8 @@ export default function UsersPage() {
           </table>
         </div>
       )}
+
+      <StaffGroups staff={users} onLimits={(g) => setLimitsFor({ groupId: g.id, email: g.name, role: 'group' })} />
     </div>
   );
 }

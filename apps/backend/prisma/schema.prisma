@@ -1237,19 +1237,23 @@ model Customer {
 // Limits what a staff member (MEMBER / VIEWER) may touch. A user with no policies keeps full access
 // for their role; with policies, they see and act only on servers matching at least one of them.
 model AccessPolicy {
-  id             String   @id @default(cuid())
+  id             String      @id @default(cuid())
   organizationId String
-  userId         String
+  // For one person, or for everyone in a group
+  userId         String?
+  groupId        String?
+  group          StaffGroup? @relation(fields: [groupId], references: [id], onDelete: Cascade)
   // all | customer | datacenter | rack | tag | assets
   scopeType      String
-  scopeValues    String[] @default([])
+  scopeValues    String[]    @default([])
   // view, hardware, power, kvm, manage
-  actions        String[] @default(["view"])
+  actions        String[]    @default(["view"])
   note           String?
   createdById    String?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime    @default(now())
 
   @@index([organizationId, userId])
+  @@index([groupId])
   @@map("access_policies")
 }
 
@@ -1547,4 +1551,29 @@ model SystemLog {
 
   @@index([lastAt])
   @@map("system_logs")
+}
+
+// A team of staff (e.g. "Rack B engineers"); its access limits apply to every Member / Viewer in it.
+model StaffGroup {
+  id             String             @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  createdAt      DateTime           @default(now())
+  members        StaffGroupMember[]
+  policies       AccessPolicy[]
+
+  @@unique([organizationId, name])
+  @@map("staff_groups")
+}
+
+model StaffGroupMember {
+  groupId   String
+  group     StaffGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId    String
+  createdAt DateTime   @default(now())
+
+  @@id([groupId, userId])
+  @@index([userId])
+  @@map("staff_group_members")
 }

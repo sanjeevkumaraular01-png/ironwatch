@@ -153,16 +153,86 @@ export class CustomersService {
     return { removed: true };
   }
 
-  // ── Staff access policies ───────────────────────────────────────────────────
+  // ── Staff groups ────────────────────────────────────────────────────────────
 
-  policies(orgId: string, userId?: string) {
-    return this.prisma.accessPolicy.findMany({ where: { organizationId: orgId, ...(userId && { userId }) }, orderBy: { createdAt: 'asc' } });
+  async groups(orgId: string) {
+    const groups = await this.prisma.staffGroup.findMany({
+      where: { organizationId: orgId },
+      orderBy: { name: 'asc' },
+      include: { members: { select: { userId: true } }, _count: { select: { policies: true } } },
+    });
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: groups.flatMap((g) => g.members.map((m) => m.userId)) } },
+      select: { id: true, email: true, username: true, firstName: true, lastName: true },
+    });
+    const byId = new Map(users.map((u) => [u.id, u]));
+    return groups.map(({ members, _count, ...g }) => ({ ...g, policies: _count.policies, members: members.map((m) => byId.get(m.userId)).filter(Boolean) }));
   }
 
-  async addPolicy(orgId: string, dto: { userId: string; scopeType: string; scopeValues?: string[]; actions: string[]; note?: string }, actor: Actor) {
-    const m = await this.prisma.organizationMember.findFirst({ where: { organizationId: orgId, userId: dto.userId, isActive: true }, select: { role: true } });
+  async createGroup(orgId: string, dto: { name: string; description?: string }, actor: Actor) {
+    const name = dto.name.trim();
+    if (await this.prisma.staffGroup.findFirst({ where: { organizationId: orgId, name: { equals: name, mode: 'insensitive' } } })) throw new ConflictException('A group with this name exists');
+    const g = await this.prisma.staffGroup.create({ data: { organizationId: orgId, name, description: dto.description?.trim() || null } });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'STAFF_GROUP_CREATE', resource: 'staff-group', resourceId: g.id, newValue: { name } });
+    return g;
+  }
+
+  async updateGroup(id: string, orgId: string, dto: { name?: string; description?: string }, actor: Actor) {
+    await this.ownGroup(id, orgId);
+    const g = await this.prisma.staffGroup.update({
+      where: { id },
+      data: { ...(dto.name?.trim() && { name: dto.name.trim() }), ...(dto.description !== undefined && { description: dto.description.trim() || null }) },
+    });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'STAFF_GROUP_UPDATE', resource: 'staff-group', resourceId: id, newValue: dto });
+    return g;
+  }
+
+  async removeGroup(id: string, orgId: string, actor: Actor) {
+    const g = await this.ownGroup(id, orgId);
+    await this.prisma.staffGroup.delete({ where: { id } });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'STAFF_GROUP_DELETE', resource: 'staff-group', resourceId: id, oldValue: { name: g.name } });
+    return { deleted: true };
+  }
+
+  /** Only Members and Viewers: owners and admins always have full access, and customers use the portal. */
+  async addGroupMember(id: string, orgId: string, userId: string, actor: Actor) {
+    await this.ownGroup(id, orgId);
+    const m = await this.prisma.organizationMember.findFirst({ where: { organizationId: orgId, userId, isActive: true }, select: { role: true } });
     if (!m) throw new NotFoundException('That person is not in this organization');
-    if (m.role !== OrgRole.MEMBER && m.role !== OrgRole.VIEWER) throw new BadRequestException('Access limits apply to Members and Viewers; owners and admins always have full access');
+    if (m.role !== OrgRole.MEMBER && m.role !== OrgRole.VIEWER) throw new BadRequestException('Groups are for Members and Viewers');
+    await this.prisma.staffGroupMember.upsert({ where: { groupId_userId: { groupId: id, userId } }, create: { groupId: id, userId }, update: {} });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'STAFF_GROUP_ADD', resource: 'staff-group', resourceId: id, newValue: { userId } });
+    return { added: true };
+  }
+
+  async removeGroupMember(id: string, orgId: string, userId: string, actor: Actor) {
+    await this.ownGroup(id, orgId);
+    await this.prisma.staffGroupMember.deleteMany({ where: { groupId: id, userId } });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'STAFF_GROUP_REMOVE', resource: 'staff-group', resourceId: id, oldValue: { userId } });
+    return { removed: true };
+  }
+
+  private async ownGroup(id: string, orgId: string) {
+    const g = await this.prisma.staffGroup.findFirst({ where: { id, organizationId: orgId } });
+    if (!g) throw new NotFoundException('Group not found');
+    return g;
+  }
+
+  // ── Staff access policies ───────────────────────────────────────────────────
+
+  policies(orgId: string, userId?: string, groupId?: string) {
+    return this.prisma.accessPolicy.findMany({ where: { organizationId: orgId, ...(userId && { userId }), ...(groupId && { groupId }) }, orderBy: { createdAt: 'asc' } });
+  }
+
+  async addPolicy(orgId: string, dto: { userId?: string; groupId?: string; scopeType: string; scopeValues?: string[]; actions: string[]; note?: string }, actor: Actor) {
+    if (!!dto.userId === !!dto.groupId) throw new BadRequestException('Give either a person or a group');
+    if (dto.groupId) {
+      if (!(await this.prisma.staffGroup.findFirst({ where: { id: dto.groupId, organizationId: orgId } }))) throw new NotFoundException('Group not found');
+    } else {
+      const m = await this.prisma.organizationMember.findFirst({ where: { organizationId: orgId, userId: dto.userId, isActive: true }, select: { role: true } });
+      if (!m) throw new NotFoundException('That person is not in this organization');
+      if (m.role !== OrgRole.MEMBER && m.role !== OrgRole.VIEWER) throw new BadRequestException('Access limits apply to Members and Viewers; owners and admins always have full access');
+    }
     if (!(SCOPE_TYPES as readonly string[]).includes(dto.scopeType)) throw new BadRequestException(`Scope must be one of: ${SCOPE_TYPES.join(', ')}`);
     const values = (dto.scopeValues ?? []).map((v) => v.trim()).filter(Boolean).slice(0, 200);
     if (dto.scopeType !== 'all' && !values.length) throw new BadRequestException('Name at least one customer, data center, rack, tag or server');
@@ -177,8 +247,8 @@ export class CustomersService {
     const actions = [...new Set(['view', ...dto.actions])];
     const bad = actions.filter((a) => !(ASSET_ACTIONS as readonly string[]).includes(a));
     if (bad.length) throw new BadRequestException(`Unknown action: ${bad.join(', ')}`);
-    const p = await this.prisma.accessPolicy.create({ data: { organizationId: orgId, userId: dto.userId, scopeType: dto.scopeType, scopeValues: values, actions, note: dto.note?.slice(0, 200), createdById: actor.sub } });
-    await this.audit.log({ orgId, userId: actor.sub, action: 'ACCESS_POLICY_CREATE', resource: 'access-policy', resourceId: p.id, newValue: { userId: dto.userId, scopeType: dto.scopeType, scopeValues: values, actions } });
+    const p = await this.prisma.accessPolicy.create({ data: { organizationId: orgId, userId: dto.userId ?? null, groupId: dto.groupId ?? null, scopeType: dto.scopeType, scopeValues: values, actions, note: dto.note?.slice(0, 200), createdById: actor.sub } });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'ACCESS_POLICY_CREATE', resource: 'access-policy', resourceId: p.id, newValue: { userId: dto.userId, groupId: dto.groupId, scopeType: dto.scopeType, scopeValues: values, actions } });
     return p;
   }
 

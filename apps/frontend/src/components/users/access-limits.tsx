@@ -38,12 +38,14 @@ const errText = (e: unknown) => {
  * "Ramesh may only restart Rack B servers": limits for a Member or Viewer. With no rules they keep full
  * access for their role; with rules they see and act only on matching servers.
  */
-export function AccessLimitsDialog({ user, onClose }: { user: { userId: string; email: string; role: string } | null; onClose: () => void }) {
+export function AccessLimitsDialog({ user, onClose }: { user: { userId?: string; groupId?: string; email: string; role: string } | null; onClose: () => void }) {
+  // A person or a whole group
+  const target = user?.groupId ? { groupId: user.groupId } : { userId: user?.userId };
   const qc = useQueryClient();
   const open = !!user;
   const { data: rules } = useQuery({
-    queryKey: ['access-policies', user?.userId],
-    queryFn: () => apiGet<Policy[]>('/access-policies', { userId: user!.userId }),
+    queryKey: ['access-policies', user?.userId ?? user?.groupId],
+    queryFn: () => apiGet<Policy[]>('/access-policies', target),
     enabled: open,
   });
   const { data: customers } = useQuery({ queryKey: ['customers'], queryFn: () => apiGet<Array<{ id: string; name: string }>>('/customers'), enabled: open });
@@ -51,12 +53,12 @@ export function AccessLimitsDialog({ user, onClose }: { user: { userId: string; 
   const [values, setValues] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [actions, setActions] = useState<string[]>(['hardware']);
-  const refresh = () => qc.invalidateQueries({ queryKey: ['access-policies', user?.userId] });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['access-policies', user?.userId ?? user?.groupId] });
 
   const add = useMutation({
     mutationFn: () =>
       apiPost('/access-policies', {
-        userId: user!.userId,
+        ...target,
         scopeType: scope,
         scopeValues: scope === 'customer' ? [customerId] : scope === 'all' ? [] : values.split(',').map((v) => v.trim()).filter(Boolean),
         actions: ['view', ...actions],

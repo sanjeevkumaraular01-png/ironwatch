@@ -54,7 +54,11 @@ export class AccessService {
     }
     const policies =
       role === 'MEMBER' || role === 'VIEWER'
-        ? await this.prisma.accessPolicy.findMany({ where: { userId, organizationId: orgId }, select: { scopeType: true, scopeValues: true, actions: true } })
+        ? await this.prisma.accessPolicy.findMany({
+            // Their own limits plus those of every group they are in
+            where: { organizationId: orgId, OR: [{ userId }, { group: { organizationId: orgId, members: { some: { userId } } } }] },
+            select: { scopeType: true, scopeValues: true, actions: true },
+          })
         : [];
     return buildAccess({ role, isSuperAdmin, policies });
   }
