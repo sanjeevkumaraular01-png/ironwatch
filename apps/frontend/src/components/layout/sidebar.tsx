@@ -33,6 +33,7 @@ import {
   Network,
   ClipboardList,
   BookOpen,
+  Thermometer,
 } from 'lucide-react';
 
 export interface SidebarItem {
@@ -74,6 +75,7 @@ const sections: SidebarSection[] = [
     title: 'Operations',
     items: [
       { label: 'Monitoring', href: '/monitoring', icon: Activity },
+      { label: 'Sensors', href: '/sensors', icon: Thermometer },
       { label: 'Alerts', href: '/alerts', icon: Bell },
       { label: 'Firmware', href: '/firmware', icon: HardDrive, feature: 'firmware' },
       { label: 'KVM', href: '/kvm', icon: Monitor, feature: 'kvm' },
