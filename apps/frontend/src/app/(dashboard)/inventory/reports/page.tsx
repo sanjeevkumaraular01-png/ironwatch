@@ -8,6 +8,8 @@ import { InventoryShell, FleetFilterBar } from '@/components/inventory/inventory
 import { downloadReport, useFleetServers, type FleetFilters } from '@/hooks/use-fleet';
 import { apiGet, apiPost } from '@/lib/api';
 import { UptimeReport } from '@/components/sla/uptime-report';
+import { BusinessReports } from '@/components/reports/business-reports';
+import { useIsAdmin } from '@/components/locations/locations-shared';
 
 type ReportType = 'servers' | 'memory' | 'storage' | 'assets';
 type Format = 'pdf' | 'xlsx' | 'csv';
@@ -51,6 +53,7 @@ const FORMATS: Array<{ f: Format; label: string; icon: React.ElementType }> = [
 
 export default function ReportCenterPage() {
   const [filters, setFilters] = useState<FleetFilters>({});
+  const admin = useIsAdmin();
   const { data } = useFleetServers(filters);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -131,6 +134,8 @@ export default function ReportCenterPage() {
       </div>
 
       <UptimeReport customers={customers} />
+
+      {admin && <BusinessReports />}
 
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5">
         <div>
