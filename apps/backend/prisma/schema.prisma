@@ -1334,3 +1334,47 @@ model PortalSsoToken {
   @@index([expiresAt])
   @@map("portal_sso_tokens")
 }
+
+// A data center / site. Servers belong to it through Asset.datacenter = name (kept as text so filters, reports and
+// access policies keep working); renaming a location renames it on its servers too.
+model Location {
+  id              String   @id @default(cuid())
+  organizationId  String
+  name            String
+  code            String?
+  city            String?
+  country         String?
+  address         String?
+  // Data center operator, e.g. Yotta, CtrlS, NTT
+  provider        String?
+  // Contracted power for the site, for the power bar on the dashboard
+  powerCapacityKw Float?
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  racks Rack[]
+
+  @@unique([organizationId, name])
+  @@map("locations")
+}
+
+// A rack in a location. Servers are in it through Asset.rack = name (and Asset.datacenter = its location's name).
+model Rack {
+  id              String   @id @default(cuid())
+  organizationId  String
+  locationId      String
+  location        Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  name            String
+  // Hall, floor or cage
+  room            String?
+  heightU         Int      @default(42)
+  powerCapacityKw Float?
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([locationId, name])
+  @@index([organizationId])
+  @@map("racks")
+}

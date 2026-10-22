@@ -49,6 +49,7 @@ import { PortalModule } from './modules/portal/portal.module';
 import { VaultModule } from './modules/vault/vault.module';
 import { SlaModule } from './modules/sla/sla.module';
 import { ApiKeysModule } from './modules/api-keys/api-keys.module';
+import { LocationsModule } from './modules/locations/locations.module';
 import { AgentsModule } from './modules/agents/agents.module';
 import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
 
@@ -124,6 +125,7 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     VaultModule,
     SlaModule,
     ApiKeysModule,
+    LocationsModule,
     AgentsModule,
     BmcConsoleModule,
 
