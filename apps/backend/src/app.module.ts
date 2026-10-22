@@ -46,6 +46,7 @@ import { ConsoleShareModule } from './modules/console-share/console-share.module
 import { AccessModule } from './common/access/access.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { PortalModule } from './modules/portal/portal.module';
+import { VaultModule } from './modules/vault/vault.module';
 import { AgentsModule } from './modules/agents/agents.module';
 import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
 
@@ -118,6 +119,7 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     ConsoleShareModule,
     CustomersModule,
     PortalModule,
+    VaultModule,
     AgentsModule,
     BmcConsoleModule,
 

@@ -147,7 +147,7 @@ export class AssetsController {
     @OrganizationId() orgId: string,
   ) {
     return this.assetsService.findOne(assetId, orgId).then(() =>
-      this.credentialsService.delete(credId),
+      this.credentialsService.delete(credId, assetId),
     );
   }
 }

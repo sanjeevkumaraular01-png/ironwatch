@@ -101,7 +101,7 @@ export class RedfishService {
     private readonly tunnel: AgentTunnelService,
   ) {}
 
-  private async buildClient(assetId: string, orgId: string): Promise<{ client: AxiosInstance; baseUrl: string }> {
+  private async buildClient(assetId: string, orgId: string, as?: { username: string; password: string }): Promise<{ client: AxiosInstance; baseUrl: string }> {
     const asset = await this.assetsService.findOne(assetId, orgId);
     const credentials = await this.credentialsService.findByAsset(assetId);
     // A VNC password is for the console only, never a Redfish login
@@ -115,7 +115,7 @@ export class RedfishService {
     // Private BMCs only through their DC agent: never a direct route from this server
     if (!asset.agentId) await assertDirectBmcAllowed(host);
 
-    const password = await this.credentialsService.decryptPassword(cred.id);
+    const password = as ? as.password : await this.credentialsService.decryptPassword(cred.id);
     const port = cred.port || 443;
     const endpoint = `${host}:${port}`;
     // BMCs speak HTTPS, including on custom ports (e.g. 8443 behind NAT). Plain HTTP is used only for
@@ -125,7 +125,7 @@ export class RedfishService {
 
     const client = axios.create({
       baseURL: baseUrl,
-      auth: { username: cred.username ?? '', password },
+      auth: { username: as ? as.username : cred.username ?? '', password },
       // Servers in a remote DC are reached through that DC's agent; TLS still ends at the BMC
       httpsAgent: asset.agentId ? this.tunnel.httpsAgentFor(asset.agentId) : new https.Agent({ rejectUnauthorized: false }),
       ...(asset.agentId && { httpAgent: this.tunnel.httpAgentFor(asset.agentId) }),
@@ -174,6 +174,13 @@ export class RedfishService {
         }
       }
     };
+  }
+
+  /** Client that logs in with the given account instead of the stored one (to confirm a new password). */
+  async openClientAs(assetId: string, orgId: string, username: string, password: string, timeoutMs = 60_000): Promise<AxiosInstance> {
+    const { client } = await this.buildClient(assetId, orgId, { username, password });
+    client.defaults.timeout = timeoutMs;
+    return client;
   }
 
   /** HTTP client bound to one BMC for writes such as account management; callers handle Axios errors. */

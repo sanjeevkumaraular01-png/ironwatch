@@ -137,7 +137,10 @@ export class CredentialsService {
     return cred.id;
   }
 
-  async delete(id: string) {
-    return this.prisma.assetCredential.delete({ where: { id } });
+  /** Deletes a credential of this server only (the id alone could belong to another organization). */
+  async delete(id: string, assetId: string) {
+    const r = await this.prisma.assetCredential.deleteMany({ where: { id, assetId } });
+    if (!r.count) throw new NotFoundException('Credential not found');
+    return { deleted: true };
   }
 }

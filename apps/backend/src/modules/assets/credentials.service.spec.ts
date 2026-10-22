@@ -37,6 +37,7 @@ const prismaMock = {
     findFirst: jest.fn(),
     findMany: jest.fn(),
     delete: jest.fn(),
+    deleteMany: jest.fn(),
   },
 };
 
@@ -224,22 +225,20 @@ describe('CredentialsService', () => {
   // -------------------------------------------------------------------------
 
   describe('delete()', () => {
-    it('calls prisma.assetCredential.delete with the correct id', async () => {
-      prismaMock.assetCredential.delete.mockResolvedValue({ id: 'cred-1' });
+    it('deletes only a credential of the given server', async () => {
+      prismaMock.assetCredential.deleteMany.mockResolvedValue({ count: 1 });
 
-      await service.delete('cred-1');
+      await expect(service.delete('cred-1', 'asset-1')).resolves.toEqual({ deleted: true });
 
-      expect(prismaMock.assetCredential.delete).toHaveBeenCalledWith({
-        where: { id: 'cred-1' },
+      expect(prismaMock.assetCredential.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'cred-1', assetId: 'asset-1' },
       });
     });
 
-    it('returns the deleted record', async () => {
-      prismaMock.assetCredential.delete.mockResolvedValue({ id: 'cred-1' });
+    it('refuses an id that belongs to another server (or organization)', async () => {
+      prismaMock.assetCredential.deleteMany.mockResolvedValue({ count: 0 });
 
-      const result = await service.delete('cred-1');
-
-      expect(result).toEqual({ id: 'cred-1' });
+      await expect(service.delete('cred-1', 'other-asset')).rejects.toThrow('Credential not found');
     });
   });
 });

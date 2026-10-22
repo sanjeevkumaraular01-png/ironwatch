@@ -33,6 +33,7 @@ import {
 } from '@/hooks/use-security';
 import { PageLoader } from '@/components/ui/loading-spinner';
 import { TrustedIpsSection } from '@/components/security/trusted-ips';
+import { PasswordVault } from '@/components/security/password-vault';
 
 const TYPE_LABEL: Record<SecurityEventType, string> = {
   LOGIN_FAILED: 'Failed login',
@@ -260,6 +261,7 @@ export default function SecurityPage() {
       {/* Blocked */}
       <BlockedSection blocked={blocked ?? []} onBlock={doBlock} onUnblock={doUnblock} pending={blockIp.isPending} onOpen={setDetailIp} />
       <TrustedIpsSection />
+      <PasswordVault />
 
       {/* Events */}
       <section className="rounded-xl border border-border bg-card">

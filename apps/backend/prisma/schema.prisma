@@ -292,9 +292,9 @@ model Asset {
 }
 
 model AssetCredential {
-  id              String         @id @default(cuid())
+  id              String              @id @default(cuid())
   assetId         String
-  asset           Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  asset           Asset               @relation(fields: [assetId], references: [id], onDelete: Cascade)
   type            CredentialType
   username        String?
   password        String?
@@ -305,9 +305,15 @@ model AssetCredential {
   privProtocol    String?
   authPassword    String?
   privPassword    String?
-  isDefault       Boolean        @default(false)
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  isDefault       Boolean             @default(false)
+  // Password vault: when IronWatch last changed this password on the BMC, and how that went
+  lastRotatedAt   DateTime?
+  // ok | failed | unverified (the BMC took the change but the new password could not be confirmed)
+  rotationStatus  String?
+  rotationError   String?
+  history         CredentialHistory[]
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
 
   @@index([assetId])
   @@map("asset_credentials")
@@ -1229,6 +1235,22 @@ model AccessPolicy {
 
   @@index([organizationId, userId])
   @@map("access_policies")
+}
+
+// Earlier passwords of a credential, encrypted, kept 30 days so a rotation can be undone by hand.
+model CredentialHistory {
+  id           String          @id @default(cuid())
+  credentialId String
+  credential   AssetCredential @relation(fields: [credentialId], references: [id], onDelete: Cascade)
+  password     String
+  // rotated | replaced
+  reason       String
+  createdAt    DateTime        @default(now())
+  expiresAt    DateTime
+
+  @@index([credentialId, createdAt])
+  @@index([expiresAt])
+  @@map("credential_history")
 }
 
 // A small program running inside a data center (Yotta, CtrlS, NTT, ...). It dials OUT to IronWatch
