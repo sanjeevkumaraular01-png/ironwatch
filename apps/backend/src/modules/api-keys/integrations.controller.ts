@@ -26,6 +26,8 @@ class ProvisionDto {
   @IsString() @IsNotEmpty() @MaxLength(64) clientId: string;
   @IsString() @IsNotEmpty() @MaxLength(120) name: string;
   @IsOptional() @IsEmail() email?: string;
+  // Service id in the billing system, e.g. the WHMCS service id
+  @IsOptional() @IsString() @MaxLength(64) serviceRef?: string;
 }
 class SuspendDto {
   @IsOptional() @IsString() @MaxLength(200) reason?: string;

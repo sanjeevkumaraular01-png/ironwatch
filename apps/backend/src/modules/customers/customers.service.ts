@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { OrgRole } from '@prisma/client';
 import { randomInt } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -95,8 +95,12 @@ export class CustomersService {
   /** Servers go back to "no customer"; the customer's portal users lose all access. */
   async remove(id: string, orgId: string, actor: Actor) {
     const c = await this.own(id, orgId);
+    const open = await this.prisma.service.count({ where: { customerId: id, status: { not: 'TERMINATED' } } });
+    if (open) throw new ConflictException(`This customer has ${open} open service${open === 1 ? '' : 's'}; end ${open === 1 ? 'it' : 'them'} first`);
     await this.prisma.$transaction([
       this.prisma.organizationMember.updateMany({ where: { customerId: id, organizationId: orgId }, data: { isActive: false } }),
+      // Ended services go with the customer (their servers were already taken back)
+      this.prisma.service.deleteMany({ where: { customerId: id } }),
       this.prisma.customer.delete({ where: { id } }),
     ]);
     await this.audit.log({ orgId, userId: actor.sub, action: 'CUSTOMER_DELETE', resource: 'customer', resourceId: id, oldValue: { name: c.name } });

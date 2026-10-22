@@ -68,7 +68,7 @@ key, update the pin. With a domain and Let's Encrypt, leave Access Hash empty.
 
 | WHMCS                     | IronWatch                                                                                     |
 | ------------------------- | --------------------------------------------------------------------------------------------- |
-| Create                    | finds or creates the customer by WHMCS client ID and gives them the server; refuses a server that belongs to another customer |
+| Create                    | finds or creates the customer by WHMCS client ID, gives them the server and records an order (IronWatch → Orders) linked to the WHMCS service; refuses a server that belongs to another customer |
 | Suspend (unpaid)          | the client still sees the server but cannot power it or open the console; open consoles end; optional power off |
 | Unsuspend                 | power and console come back                                                                   |
 | Terminate                 | the server is taken away from the customer; optional power off                                |

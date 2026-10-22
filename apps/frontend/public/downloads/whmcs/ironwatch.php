@@ -184,6 +184,8 @@ function ironwatch_CreateAccount(array $params)
             'clientId' => (string) $params['userid'],
             'name' => mb_substr(ironwatch_clientName($params), 0, 120),
             'email' => $params['clientsdetails']['email'] ?? null,
+            // Links the IronWatch order to this WHMCS service
+            'serviceRef' => (string) $params['serviceid'],
         ]);
     });
 }

@@ -228,6 +228,9 @@ model Asset {
   suspendedAt     DateTime?
   suspendReason   String?
   ipAllocations   IpAllocation[]
+  // The order / service the server is rented under
+  serviceId       String?
+  service         Service?       @relation(fields: [serviceId], references: [id], onDelete: SetNull)
   hostname        String?
   ipAddress       String?
   ipmiAddress     String?
@@ -1214,8 +1217,9 @@ model Customer {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  assets  Asset[]
-  members OrganizationMember[]
+  assets   Asset[]
+  members  OrganizationMember[]
+  services Service[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -1422,4 +1426,61 @@ model IpAllocation {
   @@index([assetId])
   @@index([organizationId])
   @@map("ip_allocations")
+}
+
+// An order / service: what a customer rents (dedicated servers, colocation space) and its state.
+// Suspension is enforced on the servers (Asset.suspendedAt); the service records it and keeps the history.
+model Service {
+  id             String         @id @default(cuid())
+  organizationId String
+  // Shown as #12; counts up per organization
+  number         Int
+  customerId     String
+  customer       Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  // DEDICATED | COLOCATION | OTHER
+  type           String         @default("DEDICATED")
+  name           String?
+  // PENDING | ACTIVE | SUSPENDED | TERMINATED
+  status         String         @default("ACTIVE")
+  // Service id in the billing system (WHMCS)
+  externalRef    String?
+  // Colocation: rack space and power sold
+  coloLocation   String?
+  coloRack       String?
+  coloUnits      Int?
+  coloPowerKw    Float?
+  price          Float?
+  currency       String?        @default("INR")
+  // monthly | quarterly | yearly | one-time
+  billingCycle   String?
+  notes          String?
+  startedAt      DateTime       @default(now())
+  suspendedAt    DateTime?
+  suspendReason  String?
+  terminatedAt   DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  assets         Asset[]
+  events         ServiceEvent[]
+
+  @@unique([organizationId, number])
+  @@index([organizationId, status])
+  @@index([customerId])
+  @@index([organizationId, externalRef])
+  @@map("services")
+}
+
+model ServiceEvent {
+  id        String   @id @default(cuid())
+  serviceId String
+  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  // CREATED | ACTIVATED | SUSPENDED | UNSUSPENDED | TERMINATED | SERVERS_CHANGED | UPDATED
+  action    String
+  // Person or API key that did it
+  actor     String?
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([serviceId, createdAt])
+  @@map("service_events")
 }

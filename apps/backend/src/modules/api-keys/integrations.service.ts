@@ -9,6 +9,7 @@ import { IpmiService } from '../ipmi/ipmi.service';
 import { ConsoleShareService } from '../console-share/console-share.service';
 import { CustomersService } from '../customers/customers.service';
 import { SlaService } from '../sla/sla.service';
+import { ServicesService } from '../services/services.service';
 import { AuthenticatedKey, sha256 } from './api-keys.service';
 
 /** What a billing system gets about a server: never the BMC address, credentials, agents or notes. */
@@ -42,7 +43,12 @@ export class IntegrationsService {
     private readonly shares: ConsoleShareService,
     private readonly customers: CustomersService,
     private readonly sla: SlaService,
+    private readonly services: ServicesService,
   ) {}
+
+  private actor(key: AuthenticatedKey) {
+    return { label: `API key “${key.name}”` };
+  }
 
   private log(key: AuthenticatedKey, action: string, resourceId: string, ip: string | undefined, newValue?: Record<string, unknown>, status = 'success') {
     return this.audit.log({ orgId: key.organizationId, action, resource: 'asset', resourceId, ipAddress: ip, newValue, status, metadata: { apiKeyId: key.id, apiKeyName: key.name } });
@@ -52,7 +58,7 @@ export class IntegrationsService {
   private async server(key: AuthenticatedKey, id: string, action: AssetAction) {
     const a = await this.prisma.asset.findFirst({
       where: { id, organizationId: key.organizationId },
-      select: { id: true, customerId: true, datacenter: true, rack: true, tags: true, suspendedAt: true, hostname: true },
+      select: { id: true, customerId: true, datacenter: true, rack: true, tags: true, suspendedAt: true, hostname: true, serviceId: true, service: { select: { status: true } } },
     });
     if (!a) throw new NotFoundException('Server not found');
     await this.access.assertCan(a, action);
@@ -107,7 +113,7 @@ export class IntegrationsService {
    * Gives a server to a billing client: finds or creates the customer by the client id, assigns the server and lifts a
    * suspension. Refuses a server that belongs to another customer; terminate that service first.
    */
-  async provision(key: AuthenticatedKey, dto: { serverId: string; clientId: string; name: string; email?: string }, ip?: string) {
+  async provision(key: AuthenticatedKey, dto: { serverId: string; clientId: string; name: string; email?: string; serviceRef?: string }, ip?: string) {
     const a = await this.server(key, dto.serverId, 'manage');
     const ref = dto.clientId.trim();
     let customer = await this.prisma.customer.findFirst({ where: { organizationId: key.organizationId, externalRef: ref } });
@@ -120,47 +126,69 @@ export class IntegrationsService {
     if (!customer.isActive) throw new ConflictException('This customer is switched off in IronWatch');
     if (a.customerId && a.customerId !== customer.id) throw new ConflictException('The server belongs to another customer. Terminate that service first.');
     await this.prisma.asset.update({ where: { id: a.id }, data: { customerId: customer.id, suspendedAt: null, suspendReason: null } });
-    await this.log(key, 'API_PROVISION', a.id, ip, { customerId: customer.id, clientId: ref });
-    return { serverId: a.id, customerId: customer.id, customerName: customer.name };
+    // The order record: the billing service, the server's open service, or a new one
+    const serviceId = await this.services.fromBilling(key.organizationId, customer.id, a.id, dto.serviceRef?.trim() || undefined, this.actor(key));
+    const service = await this.prisma.service.findUnique({ where: { id: serviceId }, select: { number: true } });
+    await this.log(key, 'API_PROVISION', a.id, ip, { customerId: customer.id, clientId: ref, serviceId });
+    return { serverId: a.id, customerId: customer.id, customerName: customer.name, serviceId, serviceNumber: service?.number ?? null };
   }
 
+  private async powerOff(key: AuthenticatedKey, ids: string[]) {
+    const out: string[] = [];
+    for (const id of ids) {
+      out.push(
+        await this.ipmi
+          .powerAction(id, key.organizationId, 'power_off')
+          .then(() => 'off')
+          .catch((e: Error) => `power off failed: ${e.message}`),
+      );
+    }
+    return out.join(', ') || null;
+  }
+
+  /** Suspends the server's service (all its servers), or the server alone when it has no service. */
   async suspend(key: AuthenticatedKey, id: string, dto: { reason?: string; powerOff?: boolean }, ip?: string) {
     const a = await this.server(key, id, 'manage');
     if (!a.customerId) throw new BadRequestException('The server is not assigned to a customer');
-    await this.prisma.asset.update({ where: { id }, data: { suspendedAt: new Date(), suspendReason: dto.reason?.trim().slice(0, 200) || 'Suspended by billing' } });
-    const ended = await this.shares.endForAsset(id, 'The server was suspended');
-    let powered: string | null = null;
-    if (dto.powerOff) {
-      powered = await this.ipmi
-        .powerAction(id, key.organizationId, 'power_off')
-        .then(() => 'off')
-        .catch((e: Error) => `power off failed: ${e.message}`);
+    const reason = dto.reason?.trim().slice(0, 200) || 'Suspended by billing';
+    let ended = 0;
+    let ids = [id];
+    if (a.serviceId && a.service?.status !== 'TERMINATED') {
+      const r = await this.services.suspend(a.serviceId, key.organizationId, reason, this.actor(key));
+      ended = r.consolesEnded;
+      ids = r.assets.map((x) => x.id);
+    } else {
+      await this.prisma.asset.update({ where: { id }, data: { suspendedAt: new Date(), suspendReason: reason } });
+      ended = await this.shares.endForAsset(id, 'The server was suspended');
     }
-    await this.log(key, 'API_SUSPEND', id, ip, { reason: dto.reason ?? null, powerOff: !!dto.powerOff, consolesEnded: ended, powered });
+    const powered = dto.powerOff ? await this.powerOff(key, ids) : null;
+    await this.log(key, 'API_SUSPEND', id, ip, { reason, powerOff: !!dto.powerOff, consolesEnded: ended, powered, serviceId: a.serviceId });
     return { suspended: true, consolesEnded: ended, power: powered };
   }
 
   async unsuspend(key: AuthenticatedKey, id: string, ip?: string) {
-    await this.server(key, id, 'manage');
-    await this.prisma.asset.update({ where: { id }, data: { suspendedAt: null, suspendReason: null } });
-    await this.log(key, 'API_UNSUSPEND', id, ip);
+    const a = await this.server(key, id, 'manage');
+    if (a.serviceId && a.service?.status !== 'TERMINATED') await this.services.unsuspend(a.serviceId, key.organizationId, this.actor(key));
+    else await this.prisma.asset.update({ where: { id }, data: { suspendedAt: null, suspendReason: null } });
+    await this.log(key, 'API_UNSUSPEND', id, ip, { serviceId: a.serviceId });
     return { suspended: false };
   }
 
-  /** Takes the server away from its customer (service cancelled). */
+  /** Ends the server's service (its servers are taken back), or takes back this server when it has no service. */
   async terminate(key: AuthenticatedKey, id: string, dto: { powerOff?: boolean }, ip?: string) {
     const a = await this.server(key, id, 'manage');
-    await this.prisma.asset.update({ where: { id }, data: { customerId: null, suspendedAt: null, suspendReason: null } });
-    const ended = await this.shares.endForAsset(id, 'The service ended');
-    let powered: string | null = null;
-    if (dto.powerOff) {
-      powered = await this.ipmi
-        .powerAction(id, key.organizationId, 'power_off')
-        .then(() => 'off')
-        .catch((e: Error) => `power off failed: ${e.message}`);
+    let ids = [id];
+    if (a.serviceId && a.service?.status !== 'TERMINATED') {
+      const before = await this.prisma.asset.findMany({ where: { serviceId: a.serviceId }, select: { id: true } });
+      ids = before.map((x) => x.id);
+      await this.services.terminate(a.serviceId, key.organizationId, 'Ended by billing', this.actor(key));
+    } else {
+      await this.prisma.asset.update({ where: { id }, data: { customerId: null, serviceId: null, suspendedAt: null, suspendReason: null } });
+      await this.shares.endForAsset(id, 'The service ended');
     }
-    await this.log(key, 'API_TERMINATE', id, ip, { previousCustomerId: a.customerId, consolesEnded: ended, powered });
-    return { terminated: true, consolesEnded: ended, power: powered };
+    const powered = dto.powerOff ? await this.powerOff(key, ids) : null;
+    await this.log(key, 'API_TERMINATE', id, ip, { previousCustomerId: a.customerId, serviceId: a.serviceId, powered });
+    return { terminated: true, power: powered };
   }
 
   /**
