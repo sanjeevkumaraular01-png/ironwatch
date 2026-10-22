@@ -116,14 +116,16 @@ export default function AssetDetailPage() {
       </button>
 
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-muted">
+      <div className="relative overflow-hidden rounded-2xl border border-border bg-card p-5">
+        <span className="pointer-events-none absolute -left-16 -top-24 h-56 w-56 rounded-full bg-primary/15 blur-3xl" />
+      <div className="relative flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-primary/30 bg-primary/10 glow">
             <AssetTypeIcon type={asset.type} size="lg" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-foreground">{asset.hostname}</h1>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-foreground">{asset.hostname}</h1>
               <StatusBadge status={asset.status} />
             </div>
             <p className="text-sm text-muted-foreground">
@@ -140,7 +142,7 @@ export default function AssetDetailPage() {
             onClick={() => handlePower('on')}
             disabled={powerAction.isPending || !canPower}
             title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
-            className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent transition-colors disabled:opacity-60"
+            className="flex items-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2 text-sm font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
           >
             <Power className="h-4 w-4 text-green-500" />
             Power On
@@ -149,7 +151,7 @@ export default function AssetDetailPage() {
             onClick={() => handlePower('off')}
             disabled={powerAction.isPending || !canPower}
             title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
-            className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent transition-colors disabled:opacity-60"
+            className="flex items-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2 text-sm font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
           >
             <Power className="h-4 w-4 text-red-500" />
             Power Off
@@ -158,7 +160,7 @@ export default function AssetDetailPage() {
             onClick={() => handlePower('cycle')}
             disabled={powerAction.isPending || !canPower}
             title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
-            className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent transition-colors disabled:opacity-60"
+            className="flex items-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2 text-sm font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
           >
             <RefreshCw className="h-4 w-4 text-yellow-500" />
             Cycle
@@ -167,7 +169,7 @@ export default function AssetDetailPage() {
             onClick={() => handlePower('reset')}
             disabled={powerAction.isPending || !canPower}
             title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
-            className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:bg-accent transition-colors disabled:opacity-60"
+            className="flex items-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2 text-sm font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
           >
             <Zap className="h-4 w-4 text-orange-500" />
             Reset
@@ -182,6 +184,25 @@ export default function AssetDetailPage() {
           </p>
         )}
         </div>
+      </div>
+        {/* Quick facts */}
+        <dl className="relative mt-5 grid grid-cols-2 gap-3 border-t border-border/70 pt-4 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            ['BMC', asset.ipmiAddress || '—'],
+            ['Host IP', asset.ipAddress || '—'],
+            ['Serial', asset.serialNumber || '—'],
+            ['Location', [asset.datacenter, asset.rack && `Rack ${asset.rack}`, asset.rackUnit && `U${asset.rackUnit}`].filter(Boolean).join(' · ') || '—'],
+            ['Reached via', (asset as { agent?: { name?: string } | null }).agent?.name ?? 'Direct'],
+            ['Last seen', asset.lastSeenAt ? formatDistanceToNow(new Date(asset.lastSeenAt), { addSuffix: true }) : 'never'],
+          ].map(([k, v]) => (
+            <div key={k} className="min-w-0">
+              <dt className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">{k}</dt>
+              <dd className="mt-1 truncate font-mono text-[13px] text-foreground" title={String(v)}>
+                {v}
+              </dd>
+            </div>
+          ))}
+        </dl>
       </div>
 
       {/* Tabs */}

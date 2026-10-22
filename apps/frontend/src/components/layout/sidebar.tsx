@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useFeatures } from '@/hooks/use-features';
+import { useAssetStats } from '@/hooks/use-assets';
 import type { FeatureKey } from '@/lib/features';
 import {
   LayoutDashboard,
@@ -94,8 +95,14 @@ interface SidebarProps {
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const pathname = usePathname();
   const { features } = useFeatures();
+  const { data: stats } = useAssetStats();
   const visibleSections = sections
-    .map((s) => ({ ...s, items: s.items.filter((i) => !i.feature || features[i.feature]) }))
+    .map((s) => ({
+      ...s,
+      items: s.items
+        .filter((i) => !i.feature || features[i.feature])
+        .map((i) => (i.href === '/alerts' ? { ...i, badge: stats?.activeAlerts } : i)),
+    }))
     .filter((s) => s.items.length > 0);
 
   const isActive = (href: string) => {
@@ -103,37 +110,57 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
     return pathname.startsWith(href);
   };
 
+  const healthy = stats ? stats.critical === 0 && stats.activeAlerts === 0 : null;
+
   return (
     <aside
       className={cn(
-        'relative flex flex-col border-r border-border bg-card transition-all duration-200',
-        collapsed ? 'w-16' : 'w-60',
+        'relative z-20 flex flex-col border-r border-sidebar-border bg-sidebar/80 backdrop-blur-xl transition-[width] duration-200',
+        collapsed ? 'w-[68px]' : 'w-64',
       )}
     >
-      {/* Logo */}
-      <div className={cn('flex h-14 items-center border-b border-border px-4', collapsed && 'justify-center px-0')}>
-        <Link href="/dashboard" className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary">
-            <ShieldCheck className="h-4 w-4 text-primary-foreground" />
+      {/* Brand */}
+      <div className={cn('flex h-16 items-center px-4', collapsed && 'justify-center px-0')}>
+        <Link href="/dashboard" className="group flex items-center gap-3">
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-[hsl(252_85%_62%)] glow">
+            <ShieldCheck className="h-[18px] w-[18px] text-primary-foreground" />
           </div>
           {!collapsed && (
             <span className="flex flex-col leading-none">
-              <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Webyne</span>
-              <span className="mt-0.5 text-sm font-semibold tracking-tight text-foreground">IronWatch</span>
+              <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">Webyne</span>
+              <span className="mt-1 text-[15px] font-bold tracking-tight text-foreground">IronWatch</span>
             </span>
           )}
         </Link>
       </div>
 
+      {/* Fleet status */}
+      {!collapsed && stats && (
+        <Link
+          href="/alerts"
+          className={cn(
+            'mx-3 mb-2 flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs transition-colors',
+            healthy
+              ? 'border-emerald-500/20 bg-emerald-500/[0.06] text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400'
+              : 'border-red-500/25 bg-red-500/[0.07] text-red-600 hover:bg-red-500/10 dark:text-red-400',
+          )}
+        >
+          <span className={cn('live-dot h-2 w-2 rounded-full', healthy ? 'bg-emerald-500 text-emerald-500' : 'bg-red-500 text-red-500')} />
+          <span className="font-medium">{healthy ? 'All systems normal' : `${stats.activeAlerts} open alert${stats.activeAlerts === 1 ? '' : 's'}`}</span>
+          <span className="ml-auto tabular-nums text-muted-foreground">
+            {stats.online}/{stats.total}
+          </span>
+        </Link>
+      )}
+
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto py-2">
+      <nav className="flex-1 overflow-y-auto px-2 pb-3">
         {visibleSections.map((section, si) => (
           <div key={si} className="mb-1">
             {section.title && !collapsed && (
-              <p className="mb-1 px-4 pt-3 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
-                {section.title}
-              </p>
+              <p className="mb-1 mt-3 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground/70">{section.title}</p>
             )}
+            {section.title && collapsed && <div className="mx-3 my-2 h-px bg-sidebar-border" />}
             {section.items.map((item) => {
               const active = isActive(item.href);
               const Icon = item.icon;
@@ -143,22 +170,25 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
                   href={item.href}
                   title={collapsed ? item.label : undefined}
                   className={cn(
-                    'group relative mx-2 flex items-center gap-3 rounded-md px-2.5 py-2 text-sm transition-colors',
+                    'group relative flex items-center gap-3 rounded-lg px-3 py-2 text-[13.5px] transition-all',
                     active
-                      ? 'bg-primary/10 text-primary font-medium'
-                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                      ? 'bg-gradient-to-r from-primary/15 to-primary/[0.02] font-medium text-foreground'
+                      : 'text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground',
                     collapsed && 'justify-center px-0',
                   )}
                 >
-                  <Icon className={cn('h-4 w-4 shrink-0', active ? 'text-primary' : '')} />
-                  {!collapsed && <span>{item.label}</span>}
-                  {item.badge !== undefined && item.badge > 0 && !collapsed && (
-                    <span className="ml-auto rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {active && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-primary shadow-[0_0_12px_hsl(var(--glow))]" />}
+                  <Icon className={cn('h-[18px] w-[18px] shrink-0 transition-colors', active ? 'text-primary drop-shadow-[0_0_6px_hsl(var(--glow)/0.7)]' : 'group-hover:text-foreground')} />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span
+                      className={cn(
+                        'rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-[0_0_10px_hsl(0_84%_60%/0.6)]',
+                        collapsed ? 'absolute right-2 top-1' : 'ml-auto',
+                      )}
+                    >
                       {item.badge > 99 ? '99+' : item.badge}
                     </span>
-                  )}
-                  {active && (
-                    <span className="absolute inset-y-0 left-0 w-0.5 rounded-r-full bg-primary" />
                   )}
                 </Link>
               );
@@ -168,15 +198,18 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       </nav>
 
       {/* Collapse toggle */}
-      <div className="border-t border-border p-2">
+      <div className="border-t border-sidebar-border p-2">
         <button
           onClick={onToggle}
           className={cn(
-            'flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+            'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground',
             collapsed && 'justify-center px-0',
           )}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          {collapsed ? <ChevronRight className="h-4 w-4" /> : (
+          {collapsed ? (
+            <ChevronRight className="h-4 w-4" />
+          ) : (
             <>
               <ChevronLeft className="h-4 w-4" />
               <span>Collapse</span>

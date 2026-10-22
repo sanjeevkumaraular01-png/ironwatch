@@ -2,70 +2,74 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Webyne IronWatch — "NOC / command center" theme.
+ * Deep navy surfaces with a cyan signal colour; dark is the default, light keeps the same accent.
+ */
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --background: 216 33% 97%;
+    --foreground: 222 47% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 221.2 83.2% 53.3%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221.2 83.2% 53.3%;
-    --radius: 0.5rem;
+    --popover-foreground: 222 47% 11%;
+    --primary: 192 91% 36%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 32% 93%;
+    --secondary-foreground: 222 47% 14%;
+    --muted: 214 32% 94%;
+    --muted-foreground: 215 19% 42%;
+    --accent: 199 60% 93%;
+    --accent-foreground: 222 47% 14%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 28% 88%;
+    --input: 214 28% 86%;
+    --ring: 192 91% 36%;
+    --radius: 0.75rem;
+    --glow: 192 91% 45%;
 
-    /* Sidebar */
-    --sidebar-background: 222 47% 11%;
-    --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 217.2 91.2% 59.8%;
-    --sidebar-primary-foreground: 222.2 47.4% 11.2%;
-    --sidebar-accent: 217.2 32.6% 17.5%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 217.2 32.6% 17.5%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 222 47% 14%;
+    --sidebar-primary: 192 91% 36%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 199 60% 94%;
+    --sidebar-accent-foreground: 222 47% 14%;
+    --sidebar-border: 214 28% 90%;
+    --sidebar-ring: 192 91% 36%;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
+    --background: 224 47% 5%;
+    --foreground: 210 40% 96%;
+    --card: 223 42% 9%;
+    --card-foreground: 210 40% 96%;
+    --popover: 224 44% 8%;
+    --popover-foreground: 210 40% 96%;
+    --primary: 189 94% 52%;
+    --primary-foreground: 224 47% 6%;
+    --secondary: 222 33% 14%;
+    --secondary-foreground: 210 40% 96%;
+    --muted: 222 33% 13%;
+    --muted-foreground: 216 18% 64%;
+    --accent: 214 40% 16%;
     --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 224.3 76.3% 48%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 217 33% 17%;
+    --input: 217 33% 19%;
+    --ring: 189 94% 52%;
+    --glow: 189 94% 52%;
 
-    /* Sidebar dark */
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --sidebar-background: 225 50% 6%;
+    --sidebar-foreground: 210 40% 96%;
+    --sidebar-primary: 189 94% 52%;
+    --sidebar-primary-foreground: 224 47% 6%;
+    --sidebar-accent: 214 40% 14%;
+    --sidebar-accent-foreground: 210 40% 98%;
+    --sidebar-border: 217 33% 14%;
+    --sidebar-ring: 189 94% 52%;
   }
 }
 
@@ -75,7 +79,28 @@
   }
 
   body {
-    @apply bg-background text-foreground font-sans;
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+
+  .dark body {
+    background-image:
+      radial-gradient(1100px 520px at 12% -8%, hsl(189 94% 45% / 0.10), transparent 60%),
+      radial-gradient(900px 480px at 100% 0%, hsl(252 85% 60% / 0.07), transparent 60%),
+      linear-gradient(hsl(214 60% 60% / 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(214 60% 60% / 0.035) 1px, transparent 1px);
+    background-size: auto, auto, 44px 44px, 44px 44px;
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.3);
+  }
+
+  /* Numbers line up in tables and counters */
+  table,
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 
   /* Custom scrollbar */
@@ -98,6 +123,64 @@
 }
 
 @layer utilities {
+  /* Glass panels: every bg-card surface in dark mode */
+  .dark .bg-card {
+    background-color: hsl(var(--card) / 0.62);
+    backdrop-filter: blur(14px) saturate(140%);
+    box-shadow:
+      inset 0 1px 0 hsl(210 40% 98% / 0.04),
+      0 12px 32px -16px hsl(224 80% 2% / 0.7);
+  }
+  .dark .bg-popover {
+    background-color: hsl(var(--popover) / 0.92);
+    backdrop-filter: blur(16px);
+  }
+  .bg-card {
+    box-shadow: 0 1px 2px hsl(222 47% 11% / 0.04);
+  }
+
+  .glow {
+    box-shadow: 0 0 0 1px hsl(var(--glow) / 0.35), 0 0 24px -4px hsl(var(--glow) / 0.45);
+  }
+  .text-glow {
+    text-shadow: 0 0 18px hsl(var(--glow) / 0.55);
+  }
+  .glow-ok {
+    box-shadow: 0 0 14px -2px hsl(142 71% 45% / 0.55);
+  }
+  .glow-warn {
+    box-shadow: 0 0 14px -2px hsl(38 92% 50% / 0.55);
+  }
+  .glow-crit {
+    box-shadow: 0 0 16px -2px hsl(0 84% 60% / 0.6);
+  }
+  .gradient-text {
+    background: linear-gradient(90deg, hsl(var(--primary)), hsl(252 85% 70%));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  /* A soft live pulse for status dots */
+  .live-dot {
+    position: relative;
+  }
+  .live-dot::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border-radius: 9999px;
+    background: currentColor;
+    opacity: 0.35;
+    animation: live-pulse 2s ease-out infinite;
+  }
+  @keyframes live-pulse {
+    0% { transform: scale(0.6); opacity: 0.45; }
+    100% { transform: scale(1.8); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .live-dot::after { animation: none; }
+  }
+
   .status-dot {
     @apply inline-block w-2 h-2 rounded-full;
   }

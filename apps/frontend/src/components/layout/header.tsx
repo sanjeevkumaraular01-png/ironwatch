@@ -1,7 +1,8 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { CommandPalette } from './command-palette';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Avatar from '@radix-ui/react-avatar';
 import { useAuthStore, useCurrentUser, useCurrentOrg } from '@/stores/auth.store';
@@ -18,6 +19,7 @@ import {
   ChevronDown,
   Check,
   AlertTriangle,
+  Search,
 } from 'lucide-react';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { formatDistanceToNow } from 'date-fns';
@@ -35,6 +37,19 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
   const { organizations, setCurrentOrg, clearAuth } = useAuthStore();
   const { theme, setTheme } = useTheme();
   const [notifOpen, setNotifOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  // Ctrl+K / ⌘K opens search from anywhere
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const { data: alertsData } = useRecentAlerts(5);
   const alerts = alertsData?.items ?? [];
@@ -50,7 +65,8 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
   };
 
   return (
-    <header className="flex h-14 items-center border-b border-border bg-background/80 px-4 backdrop-blur-sm">
+    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border/70 bg-background/60 px-4 backdrop-blur-xl md:px-6">
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       {/* Mobile menu button */}
       <button
         onClick={onMenuClick}
@@ -79,7 +95,19 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
         </nav>
       )}
 
-      <div className="ml-auto flex items-center gap-2">
+      <button
+        onClick={() => setPaletteOpen(true)}
+        className="group hidden h-10 w-full max-w-md items-center gap-2.5 rounded-xl border border-border bg-card/60 px-3 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground sm:flex"
+      >
+        <Search className="h-4 w-4 shrink-0" />
+        <span className="truncate">Search servers, IPs, serials…</span>
+        <kbd className="ml-auto hidden shrink-0 rounded-md border border-border bg-background/60 px-1.5 py-0.5 font-mono text-[10px] sm:inline">Ctrl K</kbd>
+      </button>
+
+      <div className="ml-auto flex items-center gap-1.5">
+        <button onClick={() => setPaletteOpen(true)} className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:hidden" aria-label="Search">
+          <Search className="h-4 w-4" />
+        </button>
         {/* Org switcher */}
         {organizations.length > 1 && (
           <DropdownMenu.Root>
@@ -113,7 +141,7 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
         {/* Theme toggle */}
         <button
           onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+          className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           title="Toggle theme"
         >
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -122,10 +150,10 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
         {/* Notifications */}
         <DropdownMenu.Root open={notifOpen} onOpenChange={setNotifOpen}>
           <DropdownMenu.Trigger asChild>
-            <button className="relative rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors">
+            <button className="relative rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <Bell className="h-4 w-4" />
               {unreadCount > 0 && (
-                <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white">
+                <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white shadow-[0_0_10px_hsl(0_84%_60%/0.7)]">
                   {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
@@ -190,9 +218,9 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <button className="flex items-center gap-2 rounded-md p-1 hover:bg-accent transition-colors">
-              <Avatar.Root className="h-7 w-7 overflow-hidden rounded-full bg-primary/10">
+              <Avatar.Root className="h-8 w-8 overflow-hidden rounded-full bg-primary/10 ring-2 ring-primary/30">
                 <Avatar.Image src={user?.avatarUrl ?? ''} alt={user?.username ?? ''} />
-                <Avatar.Fallback className="flex h-full w-full items-center justify-center bg-primary text-[11px] font-semibold text-primary-foreground">
+                <Avatar.Fallback className="flex h-full w-full items-center justify-center bg-gradient-to-br from-primary to-[hsl(252_85%_62%)] text-[11px] font-bold text-primary-foreground">
                   {initials}
                 </Avatar.Fallback>
               </Avatar.Root>
