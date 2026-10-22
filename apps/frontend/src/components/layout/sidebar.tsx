@@ -30,6 +30,7 @@ import {
   Building2,
   Plug,
   MapPin,
+  Network,
 } from 'lucide-react';
 
 export interface SidebarItem {
@@ -58,6 +59,7 @@ const sections: SidebarSection[] = [
       { label: 'Assets', href: '/assets', icon: Server },
       { label: 'Inventory', href: '/inventory', icon: Boxes },
       { label: 'Locations', href: '/locations', icon: MapPin },
+      { label: 'IP Addresses', href: '/ipam', icon: Network },
       { label: 'Customers', href: '/customers', icon: Building2 },
       { label: 'DC Agents', href: '/agents', icon: RadioTower },
       { label: 'Discovery', href: '/discovery', icon: Search, feature: 'discovery' },

@@ -51,6 +51,7 @@ import { SlaModule } from './modules/sla/sla.module';
 import { ApiKeysModule } from './modules/api-keys/api-keys.module';
 import { LocationsModule } from './modules/locations/locations.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { IpamModule } from './modules/ipam/ipam.module';
 import { AgentsModule } from './modules/agents/agents.module';
 import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
 
@@ -128,6 +129,7 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     ApiKeysModule,
     LocationsModule,
     DashboardModule,
+    IpamModule,
     AgentsModule,
     BmcConsoleModule,
 

@@ -16,6 +16,7 @@ import { CustomerField, DatacenterField, RackField, TagsField, EditableField, Ty
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ServerIdField, SuspensionField } from '@/components/assets/suspension-field';
+import { AssetIps } from '@/components/assets/asset-ips';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { AssetTypeIcon } from '@/components/assets/asset-type-icon';
 import { PageLoader } from '@/components/ui/loading-spinner';
@@ -318,6 +319,7 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
     { label: 'Hostname', value: <EditableField assetId={asset.id} field="hostname" label="Hostname" value={asset.hostname} maxLength={255} required /> },
     { label: 'IP Address', value: <EditableField assetId={asset.id} field="ipAddress" label="IP address" value={asset.ipAddress} placeholder="10.12.14.40" mono validate={addressCheck} /> },
     { label: 'IPMI/BMC Address', value: <EditableField assetId={asset.id} field="ipmiAddress" label="BMC address" value={asset.ipmiAddress} placeholder="iLO / iDRAC IP" mono validate={addressCheck} /> },
+    { label: 'Recorded IPs', value: <AssetIps assetId={asset.id} /> },
     { label: 'Reached via', value: <ReachedVia assetId={asset.id} agentId={asset.agentId ?? null} bmc={asset.ipmiAddress || asset.ipAddress} /> },
     { label: 'Type', value: <TypeField assetId={asset.id} value={asset.type}><AssetTypeIcon type={asset.type} showLabel /></TypeField> },
     { label: 'Status', value: <StatusBadge status={asset.status} /> },

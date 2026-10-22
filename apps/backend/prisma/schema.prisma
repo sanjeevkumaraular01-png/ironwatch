@@ -219,14 +219,15 @@ model ProjectTeam {
 // ============================================================
 
 model Asset {
-  id              String      @id @default(cuid())
+  id              String         @id @default(cuid())
   organizationId  String
   // Customer that rents this server (portal access, SLA reports, billing panel)
   customerId      String?
-  customer        Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customer        Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
   // Set by the billing system (unpaid invoice): the customer keeps seeing the server but cannot power or console it
   suspendedAt     DateTime?
   suspendReason   String?
+  ipAllocations   IpAllocation[]
   hostname        String?
   ipAddress       String?
   ipmiAddress     String?
@@ -238,7 +239,7 @@ model Asset {
   firmwareVersion String?
   biosVersion     String?
   assetType       AssetType
-  status          AssetStatus @default(UNKNOWN)
+  status          AssetStatus    @default(UNKNOWN)
   osType          String?
   osVersion       String?
   location        String?
@@ -254,14 +255,14 @@ model Asset {
   warrantyExpiry  DateTime?
   powerWatts      Float?
   notes           String?
-  tags            String[]    @default([])
-  metadata        Json        @default("{}")
-  isManaged       Boolean     @default(true)
+  tags            String[]       @default([])
+  metadata        Json           @default("{}")
+  isManaged       Boolean        @default(true)
   managementUrl   String?
   lastSeenAt      DateTime?
   discoveredAt    DateTime?
-  createdAt       DateTime    @default(now())
-  updatedAt       DateTime    @updatedAt
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
   // Relations
   organization       Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -1377,4 +1378,48 @@ model Rack {
   @@unique([locationId, name])
   @@index([organizationId])
   @@map("racks")
+}
+
+// An IPv4 block managed in IronWatch (IP address management).
+model Subnet {
+  id             String         @id @default(cuid())
+  organizationId String
+  // Network address and prefix, e.g. 163.227.190.0/24
+  cidr           String
+  name           String?
+  vlan           Int?
+  gateway        String?
+  // public | private | management | ipmi
+  purpose        String?
+  // Location name (as on servers), optional
+  location       String?
+  notes          String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  allocations    IpAllocation[]
+
+  @@unique([organizationId, cidr])
+  @@map("subnets")
+}
+
+// One address of a subnet that is given to a server / customer or held back.
+model IpAllocation {
+  id             String   @id @default(cuid())
+  organizationId String
+  subnetId       String
+  subnet         Subnet   @relation(fields: [subnetId], references: [id], onDelete: Cascade)
+  address        String
+  // ASSIGNED | RESERVED
+  status         String   @default("ASSIGNED")
+  assetId        String?
+  asset          Asset?   @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  customerId     String?
+  description    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([subnetId, address])
+  @@index([assetId])
+  @@index([organizationId])
+  @@map("ip_allocations")
 }
