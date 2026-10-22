@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { LogOut, Server, ShieldCheck, UserRound } from 'lucide-react';
+import { Activity, LogOut, Server, ShieldCheck, UserRound } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth.store';
 import { usePortalMe } from '@/components/portal/portal-shared';
 import { BlockedBanner } from '@/components/layout/blocked-banner';
@@ -26,6 +26,7 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
 
   const nav = [
     { href: '/portal', label: 'My servers', icon: Server },
+    { href: '/portal/uptime', label: 'Uptime', icon: Activity },
     { href: '/portal/account', label: 'Account & security', icon: UserRound },
   ];
 

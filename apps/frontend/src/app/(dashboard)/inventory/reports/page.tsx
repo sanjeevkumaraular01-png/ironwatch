@@ -1,11 +1,13 @@
 'use client';
 
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Download, FileSpreadsheet, FileText, HardDrive, Loader2, MemoryStick, Send, Server, Tag } from 'lucide-react';
 import { InventoryShell, FleetFilterBar } from '@/components/inventory/inventory-shell';
 import { downloadReport, useFleetServers, type FleetFilters } from '@/hooks/use-fleet';
-import { apiPost } from '@/lib/api';
+import { apiGet, apiPost } from '@/lib/api';
+import { UptimeReport } from '@/components/sla/uptime-report';
 
 type ReportType = 'servers' | 'memory' | 'storage' | 'assets';
 type Format = 'pdf' | 'xlsx' | 'csv';
@@ -78,6 +80,9 @@ export default function ReportCenterPage() {
     }
   };
 
+  // Only admins can list customers; others simply get no customer filter
+  const { data: customers } = useQuery({ queryKey: ['customers'], queryFn: () => apiGet<Array<{ id: string; name: string }>>('/customers'), retry: false });
+
   const scoped = Object.values(filters).some((v) => v !== undefined && v !== '');
 
   return (
@@ -124,6 +129,8 @@ export default function ReportCenterPage() {
           </section>
         ))}
       </div>
+
+      <UptimeReport customers={customers} />
 
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5">
         <div>
