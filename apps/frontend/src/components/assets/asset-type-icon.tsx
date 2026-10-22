@@ -9,6 +9,7 @@ import {
   Cpu,
   Plug,
   BatteryCharging,
+  LayoutGrid,
 } from 'lucide-react';
 import type { AssetType } from '@/hooks/use-assets';
 
@@ -24,6 +25,7 @@ const typeConfig: Record<AssetType, { label: string; Icon: React.ElementType; co
   SWITCH: { label: 'Switch', Icon: Network, colorClass: 'text-purple-500' },
   PDU: { label: 'PDU', Icon: Plug, colorClass: 'text-amber-500' },
   UPS: { label: 'UPS', Icon: BatteryCharging, colorClass: 'text-yellow-500' },
+  BLADE_CHASSIS: { label: 'Blade chassis', Icon: LayoutGrid, colorClass: 'text-violet-400' },
   UNKNOWN: { label: 'Unknown', Icon: Box, colorClass: 'text-slate-400' },
 };
 

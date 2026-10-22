@@ -110,7 +110,7 @@ export async function readSpreadsheet(buffer: Buffer, filename: string): Promise
 
 const TYPE_ALIASES: Record<string, AssetType> = {
   server: 'SERVER', ilo: 'ILO', hpeilo: 'ILO', hpe: 'ILO', idrac: 'IDRAC', dellidrac: 'IDRAC', dell: 'IDRAC',
-  bmc: 'BMC', ipmi: 'BMC', openbmc: 'OPENBMC', storage: 'STORAGE', switch: 'SWITCH', pdu: 'PDU', ups: 'UPS',
+  bmc: 'BMC', ipmi: 'BMC', openbmc: 'OPENBMC', storage: 'STORAGE', switch: 'SWITCH', pdu: 'PDU', ups: 'UPS', chassis: 'BLADE_CHASSIS', bladechassis: 'BLADE_CHASSIS', enclosure: 'BLADE_CHASSIS',
   vmware: 'VMWARE_HOST', esxi: 'VMWARE_HOST', vmwarehost: 'VMWARE_HOST', proxmox: 'PROXMOX_NODE', proxmoxnode: 'PROXMOX_NODE',
 };
 

@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost, apiPatch, apiDelete } from '@/lib/api';
 
 export type AssetStatus = 'ONLINE' | 'OFFLINE' | 'DEGRADED' | 'CRITICAL' | 'MAINTENANCE' | 'UNKNOWN';
-export type AssetType = 'SERVER' | 'BMC' | 'OPENBMC' | 'IDRAC' | 'ILO' | 'VMWARE_HOST' | 'PROXMOX_NODE' | 'STORAGE' | 'SWITCH' | 'PDU' | 'UPS' | 'UNKNOWN';
+export type AssetType = 'SERVER' | 'BMC' | 'OPENBMC' | 'IDRAC' | 'ILO' | 'VMWARE_HOST' | 'PROXMOX_NODE' | 'STORAGE' | 'SWITCH' | 'PDU' | 'UPS' | 'BLADE_CHASSIS' | 'UNKNOWN';
 
 export interface Asset {
   id: string;
@@ -57,6 +57,8 @@ export interface AssetStats {
 export interface AssetFilters {
   status?: AssetStatus;
   type?: AssetType;
+  /** Devices menu group */
+  category?: 'servers' | 'blades' | 'network' | 'power' | 'storage';
   datacenter?: string;
   vendor?: string;
   search?: string;

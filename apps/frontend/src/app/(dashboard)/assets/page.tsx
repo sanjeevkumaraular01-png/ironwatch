@@ -10,6 +10,7 @@ import { useAssets, useCreateAsset, useDeleteAsset, type AssetStatus, type Asset
 import { useAgents, suggestAgent, isPrivateIpv4 } from '@/hooks/use-agents';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { AssetTypeIcon, assetTypeLabel } from '@/components/assets/asset-type-icon';
+import { cn } from '@/lib/utils';
 import { DataCenterLoader } from '@/components/ui/data-center-loader';
 import { ImportAssetsDialog } from '@/components/assets/import-assets-dialog';
 import { BulkEditDialog } from '@/components/assets/bulk-edit-dialog';
@@ -33,7 +34,16 @@ import {
 } from 'lucide-react';
 
 const ASSET_STATUSES: AssetStatus[] = ['ONLINE', 'OFFLINE', 'DEGRADED', 'CRITICAL', 'MAINTENANCE', 'UNKNOWN'];
-const ASSET_TYPES: AssetType[] = ['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'UNKNOWN'];
+const DEVICE_GROUPS: Array<['' | NonNullable<AssetFilters['category']>, string]> = [
+  ['', 'All devices'],
+  ['servers', 'Servers'],
+  ['blades', 'Blade chassis'],
+  ['network', 'Network'],
+  ['power', 'Power'],
+  ['storage', 'Storage'],
+];
+
+const ASSET_TYPES: AssetType[] = ['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'BLADE_CHASSIS', 'UNKNOWN'];
 
 const HOST_HINT = 'Enter only the IP address or host name, e.g. 10.12.14.4 (no https:// or port)';
 /** IPv4/IPv6 address or DNS name, the same rule the API applies. */
@@ -49,7 +59,7 @@ const addAssetSchema = z.object({
   ipAddress: z.string().trim().min(1, 'IP address is required').refine(isHostOrIp, HOST_HINT),
   ipmiAddress: z.string().trim().optional().refine((v) => !v || isHostOrIp(v), HOST_HINT),
   agentId: z.string().optional(),
-  type: z.enum(['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'UNKNOWN']),
+  type: z.enum(['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'BLADE_CHASSIS', 'UNKNOWN']),
   vendor: z.string().optional(),
   model: z.string().optional(),
   datacenter: z.string().optional(),
@@ -101,11 +111,12 @@ function ReachedViaField({ form }: { form: UseFormReturn<AddAssetFormData> }) {
 export default function AssetsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(searchParams.get('search') ?? '');
   const [statusFilter, setStatusFilter] = useState<AssetStatus | ''>(
     (searchParams.get('status') as AssetStatus) || '',
   );
   const [typeFilter, setTypeFilter] = useState<AssetType | ''>('');
+  const [category, setCategory] = useState<AssetFilters['category'] | ''>((searchParams.get('category') as AssetFilters['category']) || '');
   const [datacenterFilter, setDatacenterFilter] = useState('');
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -119,6 +130,7 @@ export default function AssetsPage() {
     ...(search && { search }),
     ...(statusFilter && { status: statusFilter }),
     ...(typeFilter && { type: typeFilter }),
+    ...(category && { category }),
     ...(datacenterFilter && { datacenter: datacenterFilter }),
   };
 
@@ -271,6 +283,21 @@ export default function AssetsPage() {
           </Dialog.Portal>
         </Dialog.Root>
         </div>
+      </div>
+
+      {/* Device groups, as in the Devices menu */}
+      <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-card p-1" role="tablist" aria-label="Device group">
+        {DEVICE_GROUPS.map(([k, label]) => (
+          <button
+            key={k || 'all'}
+            role="tab"
+            aria-selected={category === k}
+            onClick={() => { setCategory(k); setTypeFilter(''); setPage(1); router.replace(k ? `/assets?category=${k}` : '/assets', { scroll: false }); }}
+            className={cn('rounded-md px-3 py-1.5 text-sm transition-colors', category === k ? 'bg-primary/15 font-medium text-foreground' : 'text-muted-foreground hover:text-foreground')}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {/* Filters */}

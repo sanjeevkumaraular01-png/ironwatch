@@ -36,7 +36,7 @@ export class FleetService {
   /** Every server of the organization with its stored inventory, as fleet rows. */
   async load(orgId: string): Promise<{ rows: FleetRow[]; inventories: Map<string, Partial<HwInventory>> }> {
     const assets = await this.prisma.asset.findMany({
-      where: { AND: [{ organizationId: orgId, assetType: { notIn: ['SWITCH', 'PDU', 'UPS'] } }, await this.access.assetWhere()] },
+      where: { AND: [{ organizationId: orgId, assetType: { notIn: ['SWITCH', 'PDU', 'UPS', 'BLADE_CHASSIS'] } }, await this.access.assetWhere()] },
       include: { hardwareInventory: { select: { data: true, collectedAt: true } } },
       orderBy: { hostname: 'asc' },
     });

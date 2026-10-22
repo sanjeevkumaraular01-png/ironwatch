@@ -228,6 +228,13 @@ model Asset {
   suspendedAt     DateTime?
   suspendReason   String?
   ipAllocations   IpAllocation[]
+  // Blade chassis this blade sits in, and its bay
+  parentId        String?
+  parent          Asset?         @relation("AssetChildren", fields: [parentId], references: [id], onDelete: SetNull)
+  children        Asset[]        @relation("AssetChildren")
+  slot            String?
+  // Values of the organization's custom fields, by field key
+  customFields    Json           @default("{}")
   // The order / service the server is rented under
   serviceId       String?
   service         Service?       @relation(fields: [serviceId], references: [id], onDelete: SetNull)
@@ -852,6 +859,7 @@ enum AssetType {
   SWITCH
   PDU
   UPS
+  BLADE_CHASSIS
   UNKNOWN
 }
 
@@ -1483,4 +1491,43 @@ model ServiceEvent {
 
   @@index([serviceId, createdAt])
   @@map("service_events")
+}
+
+// A hardware model in the catalog: its height, typical power and bays, used where a server does not say.
+model DeviceModel {
+  id             String    @id @default(cuid())
+  organizationId String
+  vendor         String
+  model          String
+  type           AssetType @default(SERVER)
+  heightU        Int?
+  // Typical draw, for power planning
+  powerWatts     Int?
+  // Blade chassis: number of bays
+  bladeSlots     Int?
+  networkPorts   Int?
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([organizationId, vendor, model])
+  @@map("device_models")
+}
+
+// An extra field the organization keeps on its devices (Asset.customFields[key]).
+model CustomField {
+  id             String      @id @default(cuid())
+  organizationId String
+  key            String
+  label          String
+  // text | number | date | select | url
+  type           String      @default("text")
+  options        String[]    @default([])
+  // Device types it shows on; empty = all
+  appliesTo      AssetType[] @default([])
+  position       Int         @default(0)
+  createdAt      DateTime    @default(now())
+
+  @@unique([organizationId, key])
+  @@map("custom_fields")
 }

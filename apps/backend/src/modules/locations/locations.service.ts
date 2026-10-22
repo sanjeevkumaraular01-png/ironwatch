@@ -39,6 +39,7 @@ const ASSET_FIELDS = {
   rack: true,
   rackUnit: true,
   heightU: true,
+  parentId: true,
   customer: { select: { name: true } },
 } satisfies Prisma.AssetSelect;
 type AssetRow = Prisma.AssetGetPayload<{ select: typeof ASSET_FIELDS }>;
@@ -55,8 +56,19 @@ export class LocationsService {
     private readonly audit: AuditService,
   ) {}
 
+  /** Servers in scope; a server without a height takes its model's height from the catalog. */
   private async assets(orgId: string, where: Prisma.AssetWhereInput = {}) {
-    return this.prisma.asset.findMany({ where: { AND: [{ organizationId: orgId }, await this.access.assetWhere(), where] }, select: ASSET_FIELDS });
+    const [rows, models] = await Promise.all([
+      this.prisma.asset.findMany({ where: { AND: [{ organizationId: orgId }, await this.access.assetWhere(), where] }, select: ASSET_FIELDS }),
+      this.prisma.deviceModel.findMany({ where: { organizationId: orgId, heightU: { not: null } }, select: { vendor: true, model: true, heightU: true } }),
+    ]);
+    const height = new Map(models.map((m) => [`${key(m.vendor)}|${key(m.model)}`, m.heightU!]));
+    return rows.map((a) => (a.heightU ? a : { ...a, heightU: height.get(`${key(a.vendor)}|${key(a.model)}`) ?? null }));
+  }
+
+  /** Blades sit in their chassis and take no rack units of their own. */
+  private racked<T extends { parentId: string | null }>(rows: T[]) {
+    return rows.filter((a) => !a.parentId);
   }
 
   /** Latest power reading (watts) of each server within the last 30 minutes. */
@@ -105,7 +117,7 @@ export class LocationsService {
       locations: locations.map((l) => {
         const here = assets.filter((a) => key(a.datacenter) === key(l.name));
         const totalU = l.racks.reduce((s, r) => s + r.heightU, 0);
-        const usedU = l.racks.reduce((s, r) => s + layout(here.filter((a) => key(a.rack) === key(r.name)), r.heightU).usedU, 0);
+        const usedU = l.racks.reduce((s, r) => s + layout(this.racked(here).filter((a) => key(a.rack) === key(r.name)), r.heightU).usedU, 0);
         const { racks, ...rest } = l;
         return {
           ...rest,
@@ -133,7 +145,7 @@ export class LocationsService {
       ...this.summary(here, watts),
       racks: l.racks.map((r) => {
         const inRack = here.filter((a) => key(a.rack) === key(r.name));
-        const lay = layout(inRack, r.heightU);
+        const lay = layout(this.racked(inRack), r.heightU);
         return { ...r, usedU: lay.usedU, percent: Math.round((lay.usedU / r.heightU) * 1000) / 10, conflicts: lay.placed.filter((p) => p.conflict).length, ...this.summary(inRack, watts) };
       }),
       racksOnServersOnly: [...unknownRacks].map(([name, devices]) => ({ name, devices })),
@@ -147,7 +159,7 @@ export class LocationsService {
     if (!r) throw new NotFoundException('Rack not found');
     const inRack = await this.assets(orgId, { datacenter: { equals: r.location.name, mode: 'insensitive' }, rack: { equals: r.name, mode: 'insensitive' } });
     const watts = await this.watts(inRack.map((a) => a.id));
-    const lay = layout(inRack, r.heightU);
+    const lay = layout(this.racked(inRack), r.heightU);
     const view = (a: AssetRow) => ({ ...a, customer: a.customer?.name ?? null, powerW: watts.get(a.id) ?? null });
     return {
       rack: { id: r.id, name: r.name, room: r.room, heightU: r.heightU, powerCapacityKw: r.powerCapacityKw, notes: r.notes, location: r.location },

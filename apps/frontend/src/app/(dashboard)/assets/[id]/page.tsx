@@ -17,6 +17,7 @@ import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmwar
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ServerIdField, SuspensionField } from '@/components/assets/suspension-field';
 import { AssetIps } from '@/components/assets/asset-ips';
+import { BladesPanel, ChassisField, CustomFieldsPanel } from '@/components/assets/device-extras';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { AssetTypeIcon } from '@/components/assets/asset-type-icon';
 import { PageLoader } from '@/components/ui/loading-spinner';
@@ -330,6 +331,7 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
     { label: 'Rack', value: <RackField assetId={asset.id} rack={asset.rack} rackUnit={asset.rackUnit} /> },
     { label: 'Tags', value: <TagsField assetId={asset.id} tags={asset.tags} /> },
     { label: 'Customer', value: <CustomerField assetId={asset.id} customerId={(asset as { customerId?: string | null }).customerId} /> },
+    ...(asset.type !== 'BLADE_CHASSIS' ? [{ label: 'Chassis', value: <ChassisField assetId={asset.id} parent={(asset as { parent?: { id: string; hostname: string | null } | null }).parent} slot={(asset as { slot?: string | null }).slot} /> }] : []),
     { label: 'Billing', value: <SuspensionField assetId={asset.id} hasCustomer={!!(asset as { customerId?: string | null }).customerId} suspendedAt={(asset as { suspendedAt?: string | null }).suspendedAt} reason={(asset as { suspendReason?: string | null }).suspendReason} /> },
     { label: 'IronWatch ID', value: <ServerIdField id={asset.id} /> },
     { label: 'Height', value: <EditableField assetId={asset.id} field="heightU" label="Height (U)" inputType="number" value={asset.heightU != null ? String(asset.heightU) : ''} placeholder="2" display={asset.heightU ? `${asset.heightU}U` : undefined} validate={(v) => (/^\d+$/.test(v) && +v >= 1 && +v <= 60 ? null : 'Whole number from 1 to 60')} /> },
@@ -341,7 +343,9 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
     { label: 'Updated', value: format(new Date(asset.updatedAt), 'PPpp') },
   ];
 
+  const extra = asset as { children?: Array<{ id: string; hostname: string | null; status: string; slot: string | null; vendor: string | null; model: string | null }>; customFields?: Record<string, unknown> };
   return (
+    <div className="space-y-4">
     <div className="rounded-xl border border-border bg-card p-5">
       <h2 className="mb-4 text-sm font-semibold text-foreground">Asset Details</h2>
       <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -352,6 +356,9 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
           </div>
         ))}
       </dl>
+    </div>
+    {asset.type === 'BLADE_CHASSIS' && <BladesPanel chassis={{ id: asset.id, vendor: asset.vendor, model: asset.model, children: extra.children }} />}
+    <CustomFieldsPanel assetId={asset.id} assetType={asset.type} values={extra.customFields} />
     </div>
   );
 }

@@ -10,7 +10,7 @@ import { apiPost } from '@/lib/api';
 import { useAgents } from '@/hooks/use-agents';
 import { assetTypeLabel } from '@/components/assets/asset-type-icon';
 
-const TYPES = ['SERVER', 'ILO', 'IDRAC', 'BMC', 'OPENBMC', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'VMWARE_HOST', 'PROXMOX_NODE'] as const;
+const TYPES = ['SERVER', 'ILO', 'IDRAC', 'BMC', 'OPENBMC', 'STORAGE', 'SWITCH', 'PDU', 'UPS', 'BLADE_CHASSIS', 'VMWARE_HOST', 'PROXMOX_NODE'] as const;
 const KEEP = '__keep__';
 const inputCls = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary';
 const splitTags = (s: string) => s.split(',').map((t) => t.trim()).filter(Boolean);

@@ -15,6 +15,7 @@ import {
   ValidateIf,
   Matches,
   MaxLength,
+  IsIn,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { AssetStatus, AssetType } from '@prisma/client';
@@ -173,9 +174,34 @@ export class UpdateAssetDto extends PartialType(CreateAssetDto) {
   @ValidateIf((_o, v) => v !== null)
   @IsString()
   customerId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Blade chassis this blade sits in; null to take it out' })
+  @IsOptional()
+  @Transform(({ value }) => (value === '' ? null : value))
+  @ValidateIf((_o, v) => v !== null)
+  @IsString()
+  parentId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Bay of the blade in its chassis, e.g. 3' })
+  @IsOptional()
+  @Transform(({ value }) => (value === '' ? null : value))
+  @ValidateIf((_o, v) => v !== null)
+  @IsString()
+  @MaxLength(10)
+  slot?: string | null;
 }
 
 export class AssetFilterDto extends PaginationDto {
+  @ApiPropertyOptional({ enum: ['servers', 'blades', 'network', 'power', 'storage'], description: 'Device group, as in the Devices menu' })
+  @IsOptional()
+  @IsIn(['servers', 'blades', 'network', 'power', 'storage'])
+  category?: 'servers' | 'blades' | 'network' | 'power' | 'storage';
+
+  @ApiPropertyOptional({ description: 'Blades of this chassis' })
+  @IsOptional()
+  @IsString()
+  parentId?: string;
+
   @ApiPropertyOptional({ enum: AssetType })
   @IsOptional()
   @IsEnum(AssetType)

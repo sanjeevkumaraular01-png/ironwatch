@@ -12,6 +12,15 @@ function withDates<T extends { purchaseDate?: string | null; warrantyExpiry?: st
   return { ...dto, purchaseDate: toDate(dto.purchaseDate), warrantyExpiry: toDate(dto.warrantyExpiry) };
 }
 
+/** Asset types in each group of the Devices menu. */
+const CATEGORY_TYPES: Record<string, AssetType[]> = {
+  servers: ['SERVER', 'BMC', 'OPENBMC', 'IDRAC', 'ILO', 'VMWARE_HOST', 'PROXMOX_NODE', 'UNKNOWN'],
+  blades: ['BLADE_CHASSIS'],
+  network: ['SWITCH'],
+  power: ['PDU', 'UPS'],
+  storage: ['STORAGE'],
+};
+
 @Injectable()
 export class AssetsService {
   constructor(
@@ -34,6 +43,8 @@ export class AssetsService {
     const where: Prisma.AssetWhereInput = {
       organizationId: orgId,
       ...(filters?.type && { assetType: filters.type }),
+      ...(filters?.category && { assetType: { in: CATEGORY_TYPES[filters.category] } }),
+      ...(filters?.parentId && { parentId: filters.parentId }),
       ...(filters?.status && { status: filters.status }),
       ...(filters?.datacenter && { datacenter: filters.datacenter }),
       ...(filters?.vendor && { vendor: { contains: filters.vendor, mode: 'insensitive' as const } }),
@@ -87,6 +98,9 @@ export class AssetsService {
           },
         },
         agent: { select: { id: true, name: true, location: true } },
+        parent: { select: { id: true, hostname: true } },
+        children: { select: { id: true, hostname: true, status: true, slot: true, vendor: true, model: true }, orderBy: { slot: 'asc' } },
+        service: { select: { id: true, number: true, status: true } },
         ipmiData: true,
         redfishData: true,
         vmwareHostData: true,
@@ -149,7 +163,12 @@ export class AssetsService {
 
   async update(id: string, orgId: string, dto: UpdateAssetDto, userId: string) {
     const existing = await this.findOne(id, orgId);
-    const { type, agentId, customerId, ...rest } = dto;
+    const { type, agentId, customerId, parentId, slot, ...rest } = dto;
+    if (parentId) {
+      const chassis = await this.prisma.asset.findFirst({ where: { id: parentId, organizationId: orgId }, select: { id: true, assetType: true } });
+      if (!chassis || chassis.assetType !== 'BLADE_CHASSIS') throw new BadRequestException('Pick a blade chassis of this organization');
+      if (parentId === id) throw new BadRequestException('A chassis cannot sit in itself');
+    }
     const resolvedAgentId = await this.resolveAgentId(orgId, agentId);
     // A customer of this organization only
     if (customerId) {
@@ -164,6 +183,8 @@ export class AssetsService {
         ...(type && { assetType: type }),
         ...(resolvedAgentId !== undefined && { agentId: resolvedAgentId }),
         ...(customerId !== undefined && { customerId }),
+        ...(parentId !== undefined && { parentId }),
+        ...(slot !== undefined && { slot: slot?.trim() || null }),
       },
     });
 

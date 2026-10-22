@@ -137,6 +137,7 @@ const TYPE_OPTIONS = [
   ['SWITCH', 'Switch'],
   ['PDU', 'PDU'],
   ['UPS', 'UPS'],
+  ['BLADE_CHASSIS', 'Blade chassis'],
   ['VMWARE_HOST', 'VMware host'],
   ['PROXMOX_NODE', 'Proxmox node'],
 ] as const;
