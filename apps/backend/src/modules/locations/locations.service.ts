@@ -60,7 +60,7 @@ export class LocationsService {
   }
 
   /** Latest power reading (watts) of each server within the last 30 minutes. */
-  private async watts(assetIds: string[]): Promise<Map<string, number>> {
+  async watts(assetIds: string[]): Promise<Map<string, number>> {
     const out = new Map<string, number>();
     if (!assetIds.length) return out;
     const rows = await this.prisma.metricReading.findMany({

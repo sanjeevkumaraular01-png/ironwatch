@@ -14,6 +14,7 @@ import { useCurrentUser } from '@/stores/auth.store';
 import { apiGet } from '@/lib/api';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { cn } from '@/lib/utils';
+import { ActivityFeed, LocationsPanel, OpsStrip, TopPowerPanel, useOverview } from '@/components/dashboard/overview-panels';
 
 interface ActivityItem {
   id: string;
@@ -52,6 +53,7 @@ export default function DashboardPage() {
   const { data: alertsData } = useRecentAlerts(6);
   const { data: fleet } = useFleetSummary();
   const { data: servers } = useAssets({ limit: 8 });
+  const { data: overview } = useOverview();
   const { data: activityData } = useQuery({
     queryKey: ['recent-activity'],
     queryFn: () => apiGet<{ items: ActivityItem[] }>('/assets/activity', { limit: 6 }),
@@ -97,6 +99,13 @@ export default function DashboardPage() {
         <Kpi loading={isLoading} label="Online" value={stats?.online ?? 0} sub={`${stats?.offline ?? 0} offline`} icon={CheckCircle2} tone="ok" onClick={() => router.push('/assets?status=ONLINE')} />
         <Kpi loading={isLoading} label="Needs attention" value={attention} sub={`${stats?.critical ?? 0} critical · ${stats?.degraded ?? 0} degraded`} icon={AlertTriangle} tone={attention ? 'warn' : 'muted'} onClick={() => router.push('/assets?status=CRITICAL')} />
         <Kpi loading={isLoading} label="Open alerts" value={stats?.activeAlerts ?? 0} sub="across all servers" icon={Bell} tone={stats?.activeAlerts ? 'crit' : 'muted'} onClick={() => router.push('/alerts')} />
+      </div>
+
+      <OpsStrip data={overview} />
+
+      <div className="grid gap-6 xl:grid-cols-3">
+        <LocationsPanel data={overview} />
+        <TopPowerPanel data={overview} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-3">
@@ -192,7 +201,9 @@ export default function DashboardPage() {
 
       <div className="grid gap-6 xl:grid-cols-3">
         <Panel title="Recent activity" icon={Zap} className="xl:col-span-2">
-          {activity.length === 0 ? (
+          {overview?.activity ? (
+            <ActivityFeed items={overview.activity} />
+          ) : activity.length === 0 ? (
             <Empty text="No recent activity" />
           ) : (
             <ol className="relative space-y-1 border-l border-border/70 pl-5">
