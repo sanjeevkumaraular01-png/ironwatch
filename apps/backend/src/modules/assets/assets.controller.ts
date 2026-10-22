@@ -18,6 +18,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 @ApiTags('Assets')
 @ApiBearerAuth('JWT-auth')
@@ -66,12 +67,14 @@ export class AssetsController {
     return this.assetsService.create(orgId, dto, user.sub);
   }
 
+  @RequireAssetAction('view', 'id')
   @Get(':id')
   @ApiOperation({ summary: 'Get asset details' })
   findOne(@Param('id') id: string, @OrganizationId() orgId: string) {
     return this.assetsService.findOne(id, orgId);
   }
 
+  @RequireAssetAction('manage', 'id')
   @Patch(':id')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Update asset' })
@@ -84,6 +87,7 @@ export class AssetsController {
     return this.assetsService.update(id, orgId, dto, user.sub);
   }
 
+  @RequireAssetAction('manage', 'id')
   @Delete(':id')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Delete asset' })
@@ -96,6 +100,7 @@ export class AssetsController {
   }
 
   // Credentials
+  @RequireAssetAction('manage', 'id')
   @Get(':id/credentials')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'List asset credentials (masked)' })
@@ -118,6 +123,7 @@ export class AssetsController {
     );
   }
 
+  @RequireAssetAction('manage', 'id')
   @Post(':id/credentials')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Add credential to asset' })
@@ -131,6 +137,7 @@ export class AssetsController {
     );
   }
 
+  @RequireAssetAction('manage', 'id')
   @Delete(':id/credentials/:credId')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Remove credential from asset' })

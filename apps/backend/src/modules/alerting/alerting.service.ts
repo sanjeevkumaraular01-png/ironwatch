@@ -8,6 +8,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AccessService } from '../../common/access/access.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { NotificationsService, SECRET_CONFIG_KEYS, stripSpaces } from '../notifications/notifications.service';
 
@@ -97,6 +98,7 @@ export class AlertingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly access: AccessService,
   ) {}
 
   // ── Alert Rules ────────────────────────────────────────────────────────────
@@ -228,8 +230,10 @@ export class AlertingService {
   async getEvents(orgId: string, pagination: PaginationDto, filters?: { status?: string; severity?: string }) {
     const status = filters?.status?.toUpperCase();
     const severity = filters?.severity?.toUpperCase();
+    const scope = await this.access.assetWhere();
     const where: Prisma.AlertEventWhereInput = {
       rule: { organizationId: orgId },
+      ...(Object.keys(scope).length && { asset: scope }),
       ...(status && (Object.values(AlertStatus) as string[]).includes(status) && { status: status as AlertStatus }),
       ...(severity && (Object.values(AlertSeverity) as string[]).includes(severity) && { severity: severity as AlertSeverity }),
     };
@@ -260,9 +264,18 @@ export class AlertingService {
     );
   }
 
-  async acknowledgeEvent(id: string, userId: string) {
-    const event = await this.prisma.alertEvent.findUnique({ where: { id } });
+  /** An alert of this organization that the user may see; anything else is "not found". */
+  private async ownEvent(id: string, orgId: string) {
+    const scope = await this.access.assetWhere();
+    const event = await this.prisma.alertEvent.findFirst({
+      where: { id, rule: { organizationId: orgId }, ...(Object.keys(scope).length && { asset: scope }) },
+    });
     if (!event) throw new NotFoundException('Alert event not found');
+    return event;
+  }
+
+  async acknowledgeEvent(id: string, userId: string, orgId: string) {
+    await this.ownEvent(id, orgId);
 
     return this.prisma.alertEvent.update({
       where: { id },
@@ -270,9 +283,8 @@ export class AlertingService {
     });
   }
 
-  async resolveEvent(id: string, _userId: string) {
-    const event = await this.prisma.alertEvent.findUnique({ where: { id } });
-    if (!event) throw new NotFoundException('Alert event not found');
+  async resolveEvent(id: string, _userId: string, orgId: string) {
+    await this.ownEvent(id, orgId);
 
     return this.prisma.alertEvent.update({
       where: { id },

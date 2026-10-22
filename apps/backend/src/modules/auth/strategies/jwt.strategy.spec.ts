@@ -14,10 +14,22 @@ describe('JwtStrategy.validate', () => {
     organizationMember.findFirst.mockReset();
   });
 
-  it('uses the organization from the token when no header is sent', async () => {
+  it('uses the organization from the token and the role from the current membership', async () => {
+    organizationMember.findFirst.mockResolvedValue({ role: 'MEMBER' });
     const r = await strategy.validate(req(), payload);
     expect(r).toMatchObject({ orgId: 'orgA', orgRole: 'MEMBER' });
-    expect(organizationMember.findFirst).not.toHaveBeenCalled();
+    expect(organizationMember.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ organizationId: 'orgA', isActive: true }) }));
+  });
+
+  it('applies a lowered role at once, whatever the token says', async () => {
+    organizationMember.findFirst.mockResolvedValue({ role: 'VIEWER' });
+    const r = await strategy.validate(req(), { ...payload, orgRole: 'OWNER' as never });
+    expect(r.orgRole).toBe('VIEWER');
+  });
+
+  it('rejects a token of someone removed from the organization', async () => {
+    organizationMember.findFirst.mockResolvedValue(null);
+    await expect(strategy.validate(req(), payload)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('rejects an X-Organization-Id the user is not a member of', async () => {
@@ -47,7 +59,7 @@ describe('JwtStrategy.validate', () => {
 describe('JwtStrategy session check', () => {
   const user = { findUnique: jest.fn().mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: false }) };
   const session = { findUnique: jest.fn() };
-  const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, session, organizationMember: { findFirst: jest.fn() } } as never);
+  const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, session, organizationMember: { findFirst: jest.fn().mockResolvedValue({ role: 'MEMBER' }) } } as never);
   const withSession = { ...payload, sessionId: 's1' };
 
   it('accepts a token whose session is active', async () => {

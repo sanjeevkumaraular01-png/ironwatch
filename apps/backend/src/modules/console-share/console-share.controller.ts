@@ -9,6 +9,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 /** Public address of the web app as the browser used it (nginx sets the forwarded headers). */
 function originOf(req: Request): string {
@@ -25,6 +26,7 @@ function originOf(req: Request): string {
 export class ConsoleShareController {
   constructor(private readonly shares: ConsoleShareService) {}
 
+  @RequireAssetAction('manage', 'id')
   @Get(':id/console-shares')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Console links handed out for this server' })
@@ -33,6 +35,7 @@ export class ConsoleShareController {
   }
 
   @AuditBmc({ action: 'KVM_SHARE_CREATE', assetParam: 'id' })
+  @RequireAssetAction('manage', 'id')
   @Post(':id/console-shares')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Create a link that gives a customer this server’s console for 5 minutes (link returned once)' })
@@ -41,6 +44,7 @@ export class ConsoleShareController {
   }
 
   @AuditBmc({ action: 'KVM_SHARE_END', assetParam: 'id' })
+  @RequireAssetAction('manage', 'id')
   @Delete(':id/console-shares/:shareId')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'End a console link now (closes the customer’s console)' })

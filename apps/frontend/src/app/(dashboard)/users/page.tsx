@@ -24,7 +24,9 @@ import {
   MoreVertical,
   Check,
   Ban,
+  Lock,
 } from 'lucide-react';
+import { AccessLimitsDialog } from '@/components/users/access-limits';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 
 interface OrgUser {
@@ -35,7 +37,7 @@ interface OrgUser {
   firstName?: string;
   lastName?: string;
   avatarUrl?: string;
-  role: 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER';
+  role: 'OWNER' | 'ADMIN' | 'MEMBER' | 'VIEWER' | 'CUSTOMER';
   status: 'ACTIVE' | 'SUSPENDED' | 'PENDING';
   mfaEnabled: boolean;
   lastLoginAt?: string;
@@ -45,7 +47,8 @@ interface OrgUser {
 const ROLES = ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER'] as const;
 type Role = typeof ROLES[number];
 
-const roleColors: Record<Role, string> = {
+const roleColors: Record<string, string> = {
+  CUSTOMER: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
   OWNER: 'bg-purple-500/10 text-purple-600 dark:text-purple-400',
   ADMIN: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
   MEMBER: 'bg-green-500/10 text-green-600 dark:text-green-400',
@@ -59,6 +62,7 @@ const inviteSchema = z.object({
 type InviteFormData = z.infer<typeof inviteSchema>;
 
 export default function UsersPage() {
+  const [limitsFor, setLimitsFor] = useState<{ userId: string; email: string; role: string } | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [search, setSearch] = useState('');
   const qc = useQueryClient();
@@ -135,6 +139,7 @@ export default function UsersPage() {
 
   return (
     <div className="space-y-5">
+      <AccessLimitsDialog user={limitsFor} onClose={() => setLimitsFor(null)} />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Users</h1>
@@ -308,8 +313,19 @@ export default function UsersPage() {
                       </DropdownMenu.Trigger>
                       <DropdownMenu.Portal>
                         <DropdownMenu.Content className="z-50 min-w-[160px] rounded-lg border border-border bg-popover p-1 shadow-lg" align="end">
-                          <DropdownMenu.Label className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">Change Role</DropdownMenu.Label>
-                          {ROLES.map((role) => (
+                          {(user.role === 'MEMBER' || user.role === 'VIEWER') && (
+                            <>
+                              <DropdownMenu.Item
+                                className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-foreground outline-none hover:bg-accent cursor-pointer"
+                                onSelect={() => setLimitsFor({ userId: user.userId, email: user.email, role: user.role })}
+                              >
+                                <Lock className="h-3.5 w-3.5" /> Access limits…
+                              </DropdownMenu.Item>
+                              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                            </>
+                          )}
+                          {user.role !== 'CUSTOMER' && <DropdownMenu.Label className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">Change Role</DropdownMenu.Label>}
+                          {(user.role === 'CUSTOMER' ? [] : ROLES).map((role) => (
                             <DropdownMenu.Item
                               key={role}
                               className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-foreground outline-none hover:bg-accent cursor-pointer"

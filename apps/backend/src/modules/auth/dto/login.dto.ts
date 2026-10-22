@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsNotEmpty, IsOptional, IsString, Length } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Length, Matches } from 'class-validator';
 
 export class LoginDto {
   @ApiPropertyOptional({ example: 'admin@nexusbmc.local' })
@@ -73,10 +73,11 @@ export class ChangePasswordDto {
   @IsString()
   currentPassword: string;
 
-  @ApiProperty({ description: 'New password', minLength: 8 })
+  @ApiProperty({ description: 'New password', minLength: 10 })
   @IsNotEmpty()
   @IsString()
-  @Length(8, 128)
+  @Length(10, 128)
+  @Matches(/^(?=.*[A-Za-z])(?=.*d).+$/, { message: 'New password needs at least 10 characters with letters and numbers' })
   newPassword: string;
 }
 
@@ -104,3 +105,4 @@ export class LdapLoginDto {
   @IsString()
   organizationId?: string;
 }
+

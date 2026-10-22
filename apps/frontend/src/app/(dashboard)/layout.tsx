@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { useAuthStore } from '@/stores/auth.store';
+import { useAuthStore, useCurrentOrg } from '@/stores/auth.store';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
 import { FeatureGate } from '@/components/layout/feature-gate';
@@ -22,13 +22,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // Connect socket for real-time updates
   useSocket();
 
+  const currentOrg = useCurrentOrg();
+  const isCustomer = currentOrg?.role === 'CUSTOMER';
+
   useEffect(() => {
     if (hydrated && !isAuthenticated) {
       router.replace('/login');
+    } else if (hydrated && isCustomer) {
+      // Customers have no staff console; the API refuses them there anyway
+      router.replace('/portal');
     }
-  }, [hydrated, isAuthenticated, router]);
+  }, [hydrated, isAuthenticated, isCustomer, router]);
 
-  if (!hydrated || !isAuthenticated) {
+  if (!hydrated || !isAuthenticated || isCustomer) {
     return null;
   }
 

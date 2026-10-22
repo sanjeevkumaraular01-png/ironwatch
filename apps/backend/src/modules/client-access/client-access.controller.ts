@@ -6,6 +6,7 @@ import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 @ApiTags('Assets')
 @ApiBearerAuth('JWT-auth')
@@ -13,6 +14,7 @@ import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 export class ClientAccessController {
   constructor(private readonly access: ClientAccessService) {}
 
+  @RequireAssetAction('manage', 'id')
   @Get(':id/client-access')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Recent temporary BMC logins created for customers on this server' })
@@ -21,6 +23,7 @@ export class ClientAccessController {
   }
 
   @AuditBmc({ action: 'BMC_CLIENT_LOGIN_CREATE', assetParam: 'id' })
+  @RequireAssetAction('manage', 'id')
   @Post(':id/client-access')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Create a 5-minute user inside the BMC for a customer (password returned once)' })
@@ -29,6 +32,7 @@ export class ClientAccessController {
   }
 
   @AuditBmc({ action: 'BMC_CLIENT_LOGIN_REVOKE', assetParam: 'id' })
+  @RequireAssetAction('manage', 'id')
   @Delete(':id/client-access/:accessId')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Remove a customer BMC login now' })

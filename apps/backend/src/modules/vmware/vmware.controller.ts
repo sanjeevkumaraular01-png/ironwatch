@@ -5,6 +5,7 @@ import { VmwareService } from './vmware.service';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 @ApiTags('VMware')
 @ApiBearerAuth('JWT-auth')
@@ -18,6 +19,7 @@ export class VmwareController {
     return this.vmwareService.listHosts(orgId);
   }
 
+  @RequireAssetAction('manage', 'assetId')
   @Post('hosts/:assetId/discover')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Discover VMware ESXi/vCenter host details' })
@@ -25,6 +27,7 @@ export class VmwareController {
     return this.vmwareService.discoverHost(orgId, assetId);
   }
 
+  @RequireAssetAction('manage', 'assetId')
   @Post('hosts/:assetId/sync')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Sync VMware host data' })
@@ -42,6 +45,7 @@ export class VmwareController {
     return this.vmwareService.getVMs(hostId, orgId, pagination);
   }
 
+  @RequireAssetAction('view', 'assetId')
   @Get('hosts/:assetId/metrics')
   @ApiOperation({ summary: 'Get VMware host metrics' })
   getHostMetrics(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {

@@ -7,6 +7,7 @@ import { MonitoringScheduler } from './monitoring.scheduler';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 class MetricQueryDto extends PaginationDto {
   @ApiPropertyOptional() @IsOptional() @IsString() type?: MetricType;
@@ -36,6 +37,7 @@ export class MonitoringController {
     return this.monitoringService.getDashboardMetrics(orgId);
   }
 
+  @RequireAssetAction('view', 'assetId')
   @Get('assets/:assetId/metrics')
   @ApiOperation({ summary: 'Get historical metrics for an asset' })
   getMetrics(
@@ -48,12 +50,14 @@ export class MonitoringController {
     return this.monitoringService.getMetrics(assetId, orgId, query.type, fromDate, toDate, query);
   }
 
+  @RequireAssetAction('view', 'assetId')
   @Get('assets/:assetId/latest')
   @ApiOperation({ summary: 'Get latest metrics snapshot for an asset' })
   getLatestMetrics(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
     return this.monitoringService.getLatestMetrics(assetId, orgId);
   }
 
+  @RequireAssetAction('view', 'assetId')
   @Post('assets/:assetId/collect')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Trigger immediate metrics collection for an asset' })

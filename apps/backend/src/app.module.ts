@@ -43,11 +43,15 @@ import { SecurityModule } from './modules/security/security.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { ClientAccessModule } from './modules/client-access/client-access.module';
 import { ConsoleShareModule } from './modules/console-share/console-share.module';
+import { AccessModule } from './common/access/access.module';
+import { CustomersModule } from './modules/customers/customers.module';
+import { PortalModule } from './modules/portal/portal.module';
 import { AgentsModule } from './modules/agents/agents.module';
 import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
 
 @Module({
   imports: [
+    AccessModule,
     // Configuration
     ConfigModule.forRoot({
       isGlobal: true,
@@ -112,6 +116,8 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     InventoryModule,
     ClientAccessModule,
     ConsoleShareModule,
+    CustomersModule,
+    PortalModule,
     AgentsModule,
     BmcConsoleModule,
 

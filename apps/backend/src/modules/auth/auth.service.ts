@@ -346,6 +346,18 @@ export class AuthService {
     );
   }
 
+  /** Changes the caller's password; every refresh token and every other session stops working. */
+  async changePassword(userId: string, currentPassword: string, newPassword: string, sessionId?: string): Promise<void> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true } });
+    if (!user.passwordHash) throw new BadRequestException('This account signs in through LDAP or SSO; change the password there');
+    if (!(await argon2.verify(user.passwordHash, currentPassword))) throw new BadRequestException('The current password is not correct');
+    if (currentPassword === newPassword) throw new BadRequestException('Choose a password different from the current one');
+    await this.prisma.user.update({ where: { id: userId }, data: { passwordHash: await argon2.hash(newPassword), failedLoginAttempts: 0, lockedUntil: null } });
+    await this.tokenService.revokeAllUserTokens(userId);
+    await this.prisma.session.updateMany({ where: { userId, ...(sessionId && { id: { not: sessionId } }) }, data: { isActive: false } });
+    await this.auditService.log({ userId, action: 'PASSWORD_CHANGE', resource: 'auth', resourceId: userId });
+  }
+
   async logout(userId: string, sessionId?: string, logoutAll = false, rawRefreshToken?: string): Promise<void> {
     // The refresh token of this browser must stop working, or it could mint new access tokens
     if (rawRefreshToken && !logoutAll) {

@@ -15,9 +15,12 @@ import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 
 import { AuthService } from './auth.service';
-import { LoginDto, RefreshTokenDto, VerifyMfaDto } from './dto/login.dto';
+import { ChangePasswordDto, LoginDto, RefreshTokenDto, VerifyMfaDto } from './dto/login.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { PortalRoute } from '../../common/decorators/portal-route.decorator';
+import { OrgRole } from '@prisma/client';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
 
 /** Scope of the refresh-token cookie: the auth endpoints that need it (refresh, logout). */
@@ -116,6 +119,7 @@ export class AuthController {
     return tokens;
   }
 
+  @PortalRoute()
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('JWT-auth')
@@ -136,11 +140,24 @@ export class AuthController {
     return { message: 'Logged out successfully' };
   }
 
+  @PortalRoute()
   @Get('me')
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Get current authenticated user profile' })
   async getMe(@CurrentUser() user: JwtPayload) {
     return this.authService.getMe(user.sub);
+  }
+
+  @PortalRoute()
+  @PortalRoute()
+  @Post('password')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({ summary: 'Change your own password (signs out your other sessions)' })
+  async changePassword(@CurrentUser() user: JwtPayload, @Body() dto: ChangePasswordDto) {
+    await this.authService.changePassword(user.sub, dto.currentPassword, dto.newPassword, user.sessionId);
+    return { message: 'Password changed. Other devices have been signed out.' };
   }
 
   @Post('mfa/setup')
@@ -150,6 +167,7 @@ export class AuthController {
     return this.authService.setupMfa(user.sub);
   }
 
+  @PortalRoute()
   @Post('mfa/verify')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('JWT-auth')
@@ -158,6 +176,7 @@ export class AuthController {
     return this.authService.verifyAndEnableMfa(user.sub, dto.code);
   }
 
+  @PortalRoute()
   @Post('mfa/disable')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('JWT-auth')
@@ -168,6 +187,7 @@ export class AuthController {
   }
 
   @Post('ldap/test')
+  @Roles(OrgRole.ADMIN)
   @ApiBearerAuth('JWT-auth')
   @ApiOperation({ summary: 'Test LDAP server connectivity with given settings' })
   async testLdap(

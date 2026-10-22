@@ -17,34 +17,35 @@ export class UsersController {
   @Get()
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'List all users' })
-  findAll(@Query() pagination: PaginationDto) {
-    return this.usersService.findAll(pagination);
+  findAll(@Query() pagination: PaginationDto, @CurrentUser() user: JwtPayload) {
+    return this.usersService.findAll(pagination, user);
   }
 
   @Post()
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Create a new user' })
-  create(@Body() createUserDto: CreateUserDto) {
-    return this.usersService.create(createUserDto);
+  create(@Body() createUserDto: CreateUserDto, @CurrentUser() user: JwtPayload) {
+    return this.usersService.create(createUserDto, user);
   }
 
   @Get(':id')
+  @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Get user by ID' })
-  findOne(@Param('id') id: string) {
-    return this.usersService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+    return this.usersService.findOneFor(id, user);
   }
 
   @Patch(':id')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Update user' })
   update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto, @CurrentUser() user: JwtPayload) {
-    return this.usersService.update(id, updateUserDto, user.sub);
+    return this.usersService.update(id, updateUserDto, user);
   }
 
   @Delete(':id')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Delete user' })
   remove(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-    return this.usersService.remove(id, user.sub);
+    return this.usersService.remove(id, user);
   }
 }

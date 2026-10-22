@@ -7,6 +7,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 @ApiTags('BMC web console')
 @ApiBearerAuth('JWT-auth')
@@ -15,6 +16,7 @@ export class BmcConsoleController {
   constructor(private readonly consoles: BmcConsoleService) {}
 
   /** Opens a console session; the browser follows the returned one-time URL in a new tab. */
+  @RequireAssetAction('kvm', 'assetId')
   @Post('assets/:assetId/session')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: "Open the BMC's own web interface (iLO, iDRAC, ...) through IronWatch" })

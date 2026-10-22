@@ -5,6 +5,7 @@ import { IpmiService } from './ipmi.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 @ApiTags('IPMI')
 @ApiBearerAuth('JWT-auth')
@@ -12,6 +13,7 @@ import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 export class IpmiController {
   constructor(private readonly ipmiService: IpmiService) {}
 
+  @RequireAssetAction('view', 'assetId')
   @Get(':assetId/status')
   @ApiOperation({ summary: 'Get combined IPMI status (power + sensors)' })
   getStatus(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
@@ -19,6 +21,7 @@ export class IpmiController {
   }
 
   @AuditBmc({ action: 'BMC_POWER', assetParam: 'assetId', bodyFields: ['action'] })
+  @RequireAssetAction('power', 'assetId')
   @Post(':assetId/power')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Execute a power action (power_on / power_off / power_cycle / reset)' })
@@ -31,6 +34,7 @@ export class IpmiController {
     return this.ipmiService.powerAction(assetId, orgId, action);
   }
 
+  @RequireAssetAction('view', 'assetId')
   @Get(':assetId/power')
   @ApiOperation({ summary: 'Get power status of asset via IPMI' })
   getPowerStatus(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
@@ -38,6 +42,7 @@ export class IpmiController {
   }
 
   @AuditBmc({ action: 'BMC_POWER_ON', assetParam: 'assetId' })
+  @RequireAssetAction('power', 'assetId')
   @Post(':assetId/power/on')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power on asset via IPMI' })
@@ -46,6 +51,7 @@ export class IpmiController {
   }
 
   @AuditBmc({ action: 'BMC_POWER_OFF', assetParam: 'assetId' })
+  @RequireAssetAction('power', 'assetId')
   @Post(':assetId/power/off')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power off asset via IPMI' })
@@ -54,6 +60,7 @@ export class IpmiController {
   }
 
   @AuditBmc({ action: 'BMC_POWER_CYCLE', assetParam: 'assetId' })
+  @RequireAssetAction('power', 'assetId')
   @Post(':assetId/power/cycle')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power cycle asset via IPMI' })
@@ -62,6 +69,7 @@ export class IpmiController {
   }
 
   @AuditBmc({ action: 'BMC_POWER_RESET', assetParam: 'assetId' })
+  @RequireAssetAction('power', 'assetId')
   @Post(':assetId/power/reset')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power reset asset via IPMI' })
@@ -69,6 +77,7 @@ export class IpmiController {
     return this.ipmiService.powerReset(assetId, orgId);
   }
 
+  @RequireAssetAction('view', 'assetId')
   @Get(':assetId/sensors')
   @ApiOperation({ summary: 'Get sensor readings from asset via IPMI' })
   getSensors(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
@@ -76,6 +85,7 @@ export class IpmiController {
   }
 
   @AuditBmc({ action: 'BMC_SEL_READ', assetParam: 'assetId' })
+  @RequireAssetAction('view', 'assetId')
   @Get(':assetId/sel')
   @ApiOperation({ summary: 'Get system event log (SEL) from asset via IPMI' })
   getSelLog(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
@@ -83,6 +93,7 @@ export class IpmiController {
   }
 
   @AuditBmc({ action: 'BMC_SEL_CLEAR', assetParam: 'assetId' })
+  @RequireAssetAction('manage', 'assetId')
   @Delete(':assetId/sel')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Clear the system event log (SEL) on asset via IPMI' })

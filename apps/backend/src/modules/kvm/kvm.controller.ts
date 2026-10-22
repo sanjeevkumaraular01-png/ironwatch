@@ -7,6 +7,7 @@ import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 /** Never send the stored VNC password of a shared console back to a browser. */
 const withoutSecrets = ({ vncPassword: _vnc, ...rest }: KvmSession) => rest;
@@ -24,6 +25,7 @@ export class KvmController {
   }
 
   @AuditBmc({ action: 'KVM_SESSION_OPEN', assetParam: 'assetId', bodyFields: ['port'] })
+  @RequireAssetAction('kvm', 'assetId')
   @Post('assets/:assetId/session')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Create a new KVM session for an asset' })

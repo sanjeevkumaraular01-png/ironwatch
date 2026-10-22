@@ -99,15 +99,15 @@ export class AlertingController {
   @Post('events/:id/acknowledge')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Acknowledge an alert event' })
-  acknowledgeEvent(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-    return this.alertingService.acknowledgeEvent(id, user.sub);
+  acknowledgeEvent(@Param('id') id: string, @CurrentUser() user: JwtPayload, @OrganizationId() orgId: string) {
+    return this.alertingService.acknowledgeEvent(id, user.sub, orgId);
   }
 
   @Post('events/:id/resolve')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Resolve an alert event' })
-  resolveEvent(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-    return this.alertingService.resolveEvent(id, user.sub);
+  resolveEvent(@Param('id') id: string, @CurrentUser() user: JwtPayload, @OrganizationId() orgId: string) {
+    return this.alertingService.resolveEvent(id, user.sub, orgId);
   }
 
   // ── Notification Channels ────────────────────────────────────────────────

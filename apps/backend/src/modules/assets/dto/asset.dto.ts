@@ -166,7 +166,14 @@ export class CreateAssetDto {
   managementUrl?: string;
 }
 
-export class UpdateAssetDto extends PartialType(CreateAssetDto) {}
+export class UpdateAssetDto extends PartialType(CreateAssetDto) {
+  @ApiPropertyOptional({ description: 'Customer that rents this server; empty string or null for none' })
+  @IsOptional()
+  @Transform(({ value }) => (value === '' ? null : value))
+  @ValidateIf((_o, v) => v !== null)
+  @IsString()
+  customerId?: string | null;
+}
 
 export class AssetFilterDto extends PaginationDto {
   @ApiPropertyOptional({ enum: AssetType })

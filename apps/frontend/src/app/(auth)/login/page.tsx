@@ -85,7 +85,8 @@ export default function LoginPage() {
       }
       setAuth(res.user, res.tokens.accessToken, res.tokens.refreshToken, res.organizations ?? []);
       toast.success(`Welcome back, ${res.user.firstName || res.user.username}!`);
-      router.push('/dashboard');
+      // Customer portal users land in their portal
+      router.push(res.organizations?.[0]?.role === 'CUSTOMER' ? '/portal' : '/dashboard');
     } catch (err: unknown) {
       const message =
         loginErrorMessage(err, 'Invalid credentials');
@@ -103,7 +104,8 @@ export default function LoginPage() {
       }
       setAuth(res.user, res.tokens.accessToken, res.tokens.refreshToken, res.organizations ?? []);
       toast.success(`Welcome, ${res.user.firstName || res.user.username}!`);
-      router.push('/dashboard');
+      // Customer portal users land in their portal
+      router.push(res.organizations?.[0]?.role === 'CUSTOMER' ? '/portal' : '/dashboard');
     } catch (err: unknown) {
       const message =
         loginErrorMessage(err, 'LDAP authentication failed');

@@ -9,5 +9,6 @@ import { ConsoleShareService } from './console-share.service';
   imports: [AssetsModule, KvmModule],
   controllers: [ConsoleShareController, PublicConsoleController],
   providers: [ConsoleShareService],
+  exports: [ConsoleShareService],
 })
 export class ConsoleShareModule {}

@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import { OrgRole } from '@prisma/client';
 import {
   IsBoolean,
   IsEmail,
+  IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -25,7 +27,8 @@ export class CreateUserDto {
   @ApiProperty({ minLength: 8 })
   @IsNotEmpty()
   @IsString()
-  @Length(8, 128)
+  @Length(10, 128)
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d).+$/, { message: 'Password needs at least 10 characters with letters and numbers' })
   password: string;
 
   @ApiPropertyOptional()
@@ -43,10 +46,20 @@ export class CreateUserDto {
   @IsBoolean()
   isActive?: boolean;
 
-  @ApiPropertyOptional({ default: false })
+  @ApiPropertyOptional({ default: false, description: 'Super admins only' })
   @IsOptional()
   @IsBoolean()
   isSuperAdmin?: boolean;
+
+  @ApiPropertyOptional({ enum: OrgRole, description: 'Role in the creating admin\'s organization (default MEMBER)' })
+  @IsOptional()
+  @IsEnum(OrgRole)
+  role?: OrgRole;
+
+  @ApiPropertyOptional({ description: 'For role CUSTOMER: the customer whose servers this user sees' })
+  @IsOptional()
+  @IsString()
+  customerId?: string;
 }
 
 export class UpdateUserDto extends PartialType(CreateUserDto) {

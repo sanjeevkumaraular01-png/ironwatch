@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { CreateAssetDto, UpdateAssetDto, AssetFilterDto } from './dto/asset.dto';
 import { AuditService } from '../audit/audit.service';
+import { AccessService } from '../../common/access/access.service';
 
 /** Date-only strings (2024-03-15) from the API become Dates; null clears the field. */
 function withDates<T extends { purchaseDate?: string | null; warrantyExpiry?: string | null }>(dto: T) {
@@ -16,6 +17,7 @@ export class AssetsService {
   constructor(
     private prisma: PrismaService,
     private auditService: AuditService,
+    private access: AccessService,
   ) {}
 
   async findAll(orgId: string, pagination: PaginationDto, filters?: AssetFilterDto) {
@@ -47,9 +49,13 @@ export class AssetsService {
       }),
     };
 
+    // Only the servers this user may see (customers, staff with access policies)
+    const scope = await this.access.assetWhere();
+    const scoped: Prisma.AssetWhereInput = Object.keys(scope).length ? { AND: [where, scope] } : where;
+
     const [items, total] = await Promise.all([
       this.prisma.asset.findMany({
-        where,
+        where: scoped,
         include: {
           agent: { select: { id: true, name: true, location: true } },
           _count: {
@@ -60,7 +66,7 @@ export class AssetsService {
         skip: pagination.skip,
         take: pagination.limit,
       }),
-      this.prisma.asset.count({ where }),
+      this.prisma.asset.count({ where: scoped }),
     ]);
 
     return paginate(items, total, pagination);
@@ -102,6 +108,7 @@ export class AssetsService {
     });
 
     if (!asset) throw new NotFoundException('Asset not found');
+    await this.access.assertVisible(asset);
     return asset;
   }
 
@@ -115,6 +122,7 @@ export class AssetsService {
   }
 
   async create(orgId: string, dto: CreateAssetDto, userId: string) {
+    await this.access.assertUnrestricted();
     const { type, agentId, ...rest } = dto;
     const resolvedAgentId = await this.resolveAgentId(orgId, agentId);
     const asset = await this.prisma.asset.create({
@@ -141,12 +149,22 @@ export class AssetsService {
 
   async update(id: string, orgId: string, dto: UpdateAssetDto, userId: string) {
     const existing = await this.findOne(id, orgId);
-    const { type, agentId, ...rest } = dto;
+    const { type, agentId, customerId, ...rest } = dto;
     const resolvedAgentId = await this.resolveAgentId(orgId, agentId);
+    // A customer of this organization only
+    if (customerId) {
+      const c = await this.prisma.customer.findFirst({ where: { id: customerId, organizationId: orgId }, select: { id: true } });
+      if (!c) throw new BadRequestException('Customer not found');
+    }
 
     const asset = await this.prisma.asset.update({
       where: { id },
-      data: { ...withDates(rest), ...(type && { assetType: type }), ...(resolvedAgentId !== undefined && { agentId: resolvedAgentId }) },
+      data: {
+        ...withDates(rest),
+        ...(type && { assetType: type }),
+        ...(resolvedAgentId !== undefined && { agentId: resolvedAgentId }),
+        ...(customerId !== undefined && { customerId }),
+      },
     });
 
     void this.auditService.log({
@@ -186,20 +204,21 @@ export class AssetsService {
   }
 
   async getStats(orgId: string) {
+    const where: Prisma.AssetWhereInput = { AND: [{ organizationId: orgId }, await this.access.assetWhere()] };
     const [total, byStatus, byType, activeAlerts] = await Promise.all([
-      this.prisma.asset.count({ where: { organizationId: orgId } }),
+      this.prisma.asset.count({ where }),
       this.prisma.asset.groupBy({
         by: ['status'],
-        where: { organizationId: orgId },
+        where,
         _count: { status: true },
       }),
       this.prisma.asset.groupBy({
         by: ['assetType'],
-        where: { organizationId: orgId },
+        where,
         _count: { assetType: true },
       }),
       this.prisma.alertEvent.count({
-        where: { asset: { organizationId: orgId }, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+        where: { asset: where, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
       }),
     ]);
 
@@ -213,7 +232,7 @@ export class AssetsService {
 
   async getRecentlyAdded(orgId: string, limit = 10) {
     return this.prisma.asset.findMany({
-      where: { organizationId: orgId },
+      where: { AND: [{ organizationId: orgId }, await this.access.assetWhere()] },
       orderBy: { createdAt: 'desc' },
       take: limit,
       select: {
@@ -230,8 +249,13 @@ export class AssetsService {
   }
 
   async getActivity(orgId: string, limit = 8) {
+    // Restricted users only see activity on their own servers
+    const scope = await this.access.assetWhere();
+    const visible = Object.keys(scope).length
+      ? (await this.prisma.asset.findMany({ where: { AND: [{ organizationId: orgId }, scope] }, select: { id: true } })).map((a) => a.id)
+      : null;
     const logs = await this.prisma.auditLog.findMany({
-      where: { orgId, resource: 'asset' },
+      where: { orgId, resource: 'asset', ...(visible && { resourceId: { in: visible } }) },
       orderBy: { createdAt: 'desc' },
       take: limit,
       include: { user: { select: { username: true, firstName: true, lastName: true } } },

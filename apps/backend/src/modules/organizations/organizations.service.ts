@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrgRole, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -204,7 +204,8 @@ export class OrganizationsService {
     return paginate(items, total, pagination);
   }
 
-  async inviteMember(orgId: string, dto: InviteMemberDto) {
+  async inviteMember(orgId: string, dto: InviteMemberDto, actor?: Actor) {
+    await this.assertMayAssign(orgId, actor, dto.role, null);
     let userId = dto.userId;
     if (!userId && dto.email) {
       const user = await this.prisma.user.findUnique({ where: { email: dto.email.toLowerCase() }, select: { id: true } });
@@ -224,17 +225,46 @@ export class OrganizationsService {
     });
   }
 
-  async removeMember(orgId: string, userId: string) {
+  async removeMember(orgId: string, userId: string, actor?: Actor) {
+    const target = await this.prisma.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: orgId, userId } }, select: { role: true } });
+    if (target) await this.assertMayAssign(orgId, actor, null, target.role);
+    await this.assertNotLastOwner(orgId, userId);
     await this.prisma.organizationMember.deleteMany({
       where: { organizationId: orgId, userId },
     });
     return { message: 'Member removed' };
   }
 
-  async updateMemberRole(orgId: string, userId: string, role: OrgRole) {
+  async updateMemberRole(orgId: string, userId: string, role: OrgRole, actor?: Actor) {
+    const target = await this.prisma.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: orgId, userId } }, select: { role: true } });
+    if (!target) throw new NotFoundException('Member not found');
+    await this.assertMayAssign(orgId, actor, role, target.role);
+    if (target.role === OrgRole.OWNER && role !== OrgRole.OWNER) await this.assertNotLastOwner(orgId, userId);
     return this.prisma.organizationMember.update({
       where: { organizationId_userId: { organizationId: orgId, userId } },
       data: { role },
     });
   }
+
+  /**
+   * Only owners hand out or take away OWNER and ADMIN, so an admin cannot raise themselves or others
+   * above their own level. Super admins may do anything.
+   */
+  private async assertMayAssign(orgId: string, actor: Actor | undefined, newRole: OrgRole | null, currentRole: OrgRole | null) {
+    if (!actor || actor.isSuperAdmin) return;
+    const me = await this.prisma.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: orgId, userId: actor.sub } }, select: { role: true } });
+    if (me?.role === OrgRole.OWNER) return;
+    const privileged = (r: OrgRole | null) => r === OrgRole.OWNER || r === OrgRole.ADMIN;
+    if (privileged(newRole) || privileged(currentRole)) {
+      throw new ForbiddenException('Only an owner can give, change or remove the Owner and Admin roles');
+    }
+  }
+
+  /** An organization always keeps at least one owner. */
+  private async assertNotLastOwner(orgId: string, userId: string) {
+    const owners = await this.prisma.organizationMember.findMany({ where: { organizationId: orgId, role: OrgRole.OWNER, isActive: true }, select: { userId: true } });
+    if (owners.length === 1 && owners[0].userId === userId) throw new BadRequestException('This is the last owner; make someone else owner first');
+  }
 }
+
+type Actor = { sub: string; isSuperAdmin?: boolean };

@@ -31,6 +31,7 @@ const PAGES = [
   { label: 'Assets', href: '/assets', icon: Server },
   { label: 'Inventory overview', href: '/inventory', icon: Boxes },
   { label: 'Asset explorer', href: '/inventory/explorer', icon: Boxes },
+  { label: 'Customers', href: '/customers', icon: Users },
   { label: 'Report center', href: '/inventory/reports', icon: FileText },
   { label: 'Capacity planning', href: '/inventory/capacity', icon: Gauge },
   { label: 'KVM consoles', href: '/kvm', icon: Monitor },

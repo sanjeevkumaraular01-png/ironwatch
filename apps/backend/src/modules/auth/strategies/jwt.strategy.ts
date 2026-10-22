@@ -57,23 +57,19 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     // The UI may switch organizations with the X-Organization-Id header. Only honour it for
     // organizations the user actually belongs to, and use the role from that membership.
-    let orgId = payload.orgId;
-    let orgRole = payload.orgRole;
+    // The role always comes from the current membership, never from the token, so removing someone
+    // or lowering their role takes effect on their next request.
     const header = req.headers['x-organization-id'];
     const requested = typeof header === 'string' && header.trim() ? header.trim() : undefined;
-    if (requested && requested !== payload.orgId) {
+    const orgId = requested ?? payload.orgId;
+    let orgRole: typeof payload.orgRole;
+    if (orgId) {
       const membership = await this.prisma.organizationMember.findFirst({
-        where: { userId: user.id, organizationId: requested, isActive: true },
+        where: { userId: user.id, organizationId: orgId, isActive: true },
         select: { role: true },
       });
-      if (membership) {
-        orgId = requested;
-        orgRole = membership.role;
-      } else if (user.isSuperAdmin) {
-        orgId = requested;
-      } else {
-        throw new ForbiddenException('You are not a member of this organization');
-      }
+      if (membership) orgRole = membership.role;
+      else if (!user.isSuperAdmin) throw new ForbiddenException('You are not a member of this organization');
     }
 
     return {

@@ -18,6 +18,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 @ApiTags('Virtual Media')
 @ApiBearerAuth('JWT-auth')
@@ -51,6 +52,7 @@ export class VirtualMediaController {
     return this.virtualMediaService.getActiveMounts(orgId);
   }
 
+  @RequireAssetAction('manage', 'assetId')
   @Post(':mediaId/mount/:assetId')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Mount virtual media to an asset' })

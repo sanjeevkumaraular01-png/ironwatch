@@ -15,6 +15,7 @@ import { LocalStrategy } from './strategies/local.strategy';
 import { SamlStrategy } from './strategies/saml.strategy';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { AssetActionGuard } from '../../common/access/asset-action.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { UsersModule } from '../users/users.module';
 import { AuditModule } from '../audit/audit.module';
@@ -53,6 +54,11 @@ import { AuditModule } from '../audit/audit.module';
     {
       provide: APP_GUARD,
       useClass: RolesGuard,
+    },
+    // After the login and role checks: per-server permissions (customers, staff policies)
+    {
+      provide: APP_GUARD,
+      useClass: AssetActionGuard,
     },
   ],
   exports: [AuthService, TokenService, JwtModule],

@@ -6,6 +6,7 @@ import { AssetsService } from '../assets.service';
 import { CredentialsService } from '../credentials.service';
 import { privateBmcRequiresAgent } from '../../../common/utils/network-policy';
 import { buildTemplate, checkRows, CheckedRow, ImportContext, MAX_IMPORT_ROWS, readSpreadsheet } from './asset-import.util';
+import { AccessService } from '../../../common/access/access.service';
 
 export interface ImportCredential {
   type?: CredentialType;
@@ -30,6 +31,7 @@ export class AssetImportService {
     private readonly assets: AssetsService,
     private readonly credentials: CredentialsService,
     private readonly audit: AuditService,
+    private readonly access: AccessService,
   ) {}
 
   private async context(orgId: string): Promise<ImportContext> {
@@ -75,6 +77,7 @@ export class AssetImportService {
 
   /** Creates the valid rows of the file (validated again here); duplicates and invalid rows are skipped. */
   async commit(orgId: string, userId: string, file: { buffer: Buffer; originalname: string; size: number } | undefined, credential?: ImportCredential) {
+    await this.access.assertUnrestricted();
     const { rows } = await this.check(orgId, file);
     const useCredential = !!credential?.username && !!credential?.password;
     const results: Array<{ row: number; status: 'created' | 'skipped' | 'failed'; id?: string; hostname?: string; message?: string }> = [];
@@ -123,6 +126,7 @@ export class AssetImportService {
 
   /** Same change on many servers: location, type, vendor/model, DC agent, tags added or removed. */
   async bulkUpdate(orgId: string, userId: string, dto: BulkUpdate) {
+    await this.access.assertUnrestricted();
     const ids = [...new Set(dto.ids ?? [])];
     if (!ids.length) throw new BadRequestException('Select at least one server');
     if (ids.length > MAX_IMPORT_ROWS) throw new BadRequestException(`At most ${MAX_IMPORT_ROWS} servers at once`);

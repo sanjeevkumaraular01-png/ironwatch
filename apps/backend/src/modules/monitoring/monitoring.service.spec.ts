@@ -1,3 +1,4 @@
+import { AccessService } from '../../common/access/access.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import { getQueueToken } from '@nestjs/bull';
@@ -66,6 +67,8 @@ describe('MonitoringService', () => {
       providers: [
         MonitoringService,
         { provide: PrismaService, useValue: prismaMock },
+        // Unrestricted access, as for an owner or a background job
+        { provide: AccessService, useValue: { assetWhere: async () => ({}), assertVisible: async () => undefined, assertUnrestricted: async () => undefined } },
         { provide: AssetsService, useValue: assetsServiceMock },
         { provide: getQueueToken('monitoring'), useValue: queueMock },
       ],

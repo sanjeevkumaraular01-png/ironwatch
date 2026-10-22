@@ -12,7 +12,7 @@ import { HardwareInventory } from '@/components/assets/hardware-inventory';
 import { ClientAccessCard } from '@/components/assets/client-access-card';
 import { ConsoleShareCard } from '@/components/assets/console-share-card';
 import { ConsoleRecordings } from '@/components/assets/console-recordings';
-import { DatacenterField, RackField, TagsField, EditableField, TypeField, WarrantyText, addressCheck } from '@/components/assets/asset-location-fields';
+import { CustomerField, DatacenterField, RackField, TagsField, EditableField, TypeField, WarrantyText, addressCheck } from '@/components/assets/asset-location-fields';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
@@ -323,6 +323,7 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
     { label: 'Datacenter', value: <DatacenterField assetId={asset.id} value={asset.datacenter} /> },
     { label: 'Rack', value: <RackField assetId={asset.id} rack={asset.rack} rackUnit={asset.rackUnit} /> },
     { label: 'Tags', value: <TagsField assetId={asset.id} tags={asset.tags} /> },
+    { label: 'Customer', value: <CustomerField assetId={asset.id} customerId={(asset as { customerId?: string | null }).customerId} /> },
     { label: 'Height', value: <EditableField assetId={asset.id} field="heightU" label="Height (U)" inputType="number" value={asset.heightU != null ? String(asset.heightU) : ''} placeholder="2" display={asset.heightU ? `${asset.heightU}U` : undefined} validate={(v) => (/^\d+$/.test(v) && +v >= 1 && +v <= 60 ? null : 'Whole number from 1 to 60')} /> },
     { label: 'Asset Tag', value: <EditableField assetId={asset.id} field="assetTag" label="Asset tag" value={asset.assetTag} placeholder="WEB-000123" maxLength={64} mono /> },
     { label: 'Purchase Date', value: <EditableField assetId={asset.id} field="purchaseDate" label="Purchase date" inputType="date" value={asset.purchaseDate?.slice(0, 10)} /> },

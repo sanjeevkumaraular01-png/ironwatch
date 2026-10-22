@@ -21,6 +21,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString } from 'class-validator';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 class FirmwareQueryDto extends PaginationDto {
   @ApiPropertyOptional() @IsOptional() @IsString() status?: string;
@@ -63,6 +64,7 @@ export class FirmwareController {
     };
   }
 
+  @RequireAssetAction('view', 'assetId')
   @Get('assets/:assetId')
   @ApiOperation({ summary: 'List firmware updates for an asset' })
   getUpdates(
@@ -73,6 +75,7 @@ export class FirmwareController {
     return this.firmwareService.getUpdates(assetId, orgId, pagination);
   }
 
+  @RequireAssetAction('manage', 'assetId')
   @Post('assets/:assetId/upload')
   @Roles(OrgRole.ADMIN)
   @UseInterceptors(FileInterceptor('file'))

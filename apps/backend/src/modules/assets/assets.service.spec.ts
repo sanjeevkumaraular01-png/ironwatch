@@ -1,3 +1,4 @@
+import { AccessService } from '../../common/access/access.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import { AssetStatus, AssetType } from '@prisma/client';
@@ -75,6 +76,8 @@ describe('AssetsService', () => {
       providers: [
         AssetsService,
         { provide: PrismaService, useValue: prismaMock },
+        // Unrestricted access, as for an owner or a background job
+        { provide: AccessService, useValue: { assetWhere: async () => ({}), assertVisible: async () => undefined, assertUnrestricted: async () => undefined } },
         { provide: AuditService, useValue: auditServiceMock },
       ],
     }).compile();

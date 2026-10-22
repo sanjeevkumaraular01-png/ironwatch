@@ -6,6 +6,7 @@ import { RecordingService } from './recording.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 @ApiTags('KVM')
 @ApiBearerAuth('JWT-auth')
@@ -13,6 +14,7 @@ import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 export class RecordingController {
   constructor(private readonly recordings: RecordingService) {}
 
+  @RequireAssetAction('manage', 'id')
   @Get('assets/:id/recordings')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Screen recordings of this server’s KVM sessions (kept 30 days)' })

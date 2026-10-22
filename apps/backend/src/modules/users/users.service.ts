@@ -1,10 +1,11 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import * as argon2 from 'argon2';
-import { AuthProvider } from '@prisma/client';
+import { AuthProvider, OrgRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
@@ -13,10 +14,13 @@ import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
 export class UsersService {
   constructor(private prisma: PrismaService) {}
 
-  async findAll(pagination: PaginationDto) {
+  async findAll(pagination: PaginationDto, actor?: Actor) {
     const search = pagination.search;
+    // Org admins see the people of their own organization; super admins see everyone
+    const inOrg = actor && !actor.isSuperAdmin ? { memberships: { some: { organizationId: actor.orgId ?? '-' } } } : {};
     const where = search
       ? {
+          ...inOrg,
           OR: [
             { email: { contains: search, mode: 'insensitive' as const } },
             { username: { contains: search, mode: 'insensitive' as const } },
@@ -24,7 +28,7 @@ export class UsersService {
             { lastName: { contains: search, mode: 'insensitive' as const } },
           ],
         }
-      : {};
+      : inOrg;
 
     const [items, total] = await Promise.all([
       this.prisma.user.findMany({
@@ -81,7 +85,21 @@ export class UsersService {
     return user;
   }
 
-  async create(dto: CreateUserDto) {
+  /** A user the caller may manage: same organization (or self); super admins any. */
+  async findOneFor(id: string, actor: Actor) {
+    const user = await this.findOne(id);
+    if (actor.isSuperAdmin || id === actor.sub) return user;
+    if (!user.memberships.some((m) => m.organizationId === actor.orgId)) throw new NotFoundException('User not found');
+    return { ...user, memberships: user.memberships.filter((m) => m.organizationId === actor.orgId) };
+  }
+
+  async create(dto: CreateUserDto, actor?: Actor) {
+    if (actor && !actor.isSuperAdmin) {
+      if (dto.isSuperAdmin) throw new ForbiddenException('Only a super administrator can create super administrators');
+      if (!actor.orgId) throw new ForbiddenException('No organization selected');
+      await this.assertMayGrant(actor, dto.role ?? OrgRole.MEMBER, null);
+    }
+    if (dto.role === OrgRole.CUSTOMER) await this.assertCustomer(dto.customerId, actor?.orgId);
     const existing = await this.prisma.user.findFirst({
       where: {
         OR: [
@@ -105,8 +123,19 @@ export class UsersService {
         firstName: dto.firstName,
         lastName: dto.lastName,
         isActive: dto.isActive ?? true,
-        isSuperAdmin: dto.isSuperAdmin ?? false,
+        isSuperAdmin: actor && !actor.isSuperAdmin ? false : dto.isSuperAdmin ?? false,
         emailVerified: true,
+        // New people join the creating admin's organization straight away
+        ...(actor?.orgId && {
+          memberships: {
+            create: {
+              organizationId: actor.orgId,
+              role: dto.role ?? OrgRole.MEMBER,
+              invitedById: actor.sub,
+              ...(dto.role === OrgRole.CUSTOMER && { customerId: dto.customerId }),
+            },
+          },
+        }),
       },
       select: {
         id: true,
@@ -121,8 +150,11 @@ export class UsersService {
     });
   }
 
-  async update(id: string, dto: UpdateUserDto, requesterId?: string) {
+  async update(id: string, dto: UpdateUserDto, actor?: Actor) {
+    const requesterId = actor?.sub;
     const target = await this.findOne(id);
+    if (actor && !actor.isSuperAdmin) await this.assertMayManage(actor, target);
+    if (actor && !actor.isSuperAdmin && dto.isSuperAdmin !== undefined) throw new ForbiddenException('Only a super administrator can change super administrator rights');
 
     if (dto.isActive === false) {
       if (requesterId && id === requesterId) {
@@ -144,6 +176,9 @@ export class UsersService {
     if (dto.avatarUrl !== undefined) data.avatarUrl = dto.avatarUrl;
 
     if (dto.password) {
+      if (actor && !actor.isSuperAdmin && id !== actor.sub && target.memberships.some((m) => m.organizationId !== actor.orgId)) {
+        throw new ForbiddenException('This person also belongs to another organization; only they or a super administrator can change their password');
+      }
       data.passwordHash = await argon2.hash(dto.password);
     }
 
@@ -163,13 +198,47 @@ export class UsersService {
     });
   }
 
-  async remove(id: string, requesterId: string) {
-    if (id === requesterId) {
+  async remove(id: string, actor: Actor) {
+    if (id === actor.sub) {
       throw new BadRequestException('Cannot delete your own account');
     }
-    await this.findOne(id);
+    const target = await this.findOne(id);
+    if (!actor.isSuperAdmin) {
+      await this.assertMayManage(actor, target);
+      // People in other organizations too only leave this one; their account stays
+      if (target.memberships.some((m) => m.organizationId !== actor.orgId)) {
+        await this.prisma.organizationMember.deleteMany({ where: { userId: id, organizationId: actor.orgId } });
+        return { message: 'User removed from this organization' };
+      }
+    }
     await this.prisma.user.delete({ where: { id } });
     return { message: 'User deleted successfully' };
+  }
+
+  /**
+   * An org admin may manage a person of their own organization who is not a super admin, not above them,
+   * and (for password or account changes) not also a member elsewhere, so no one can take over an account
+   * that other organizations rely on.
+   */
+  private async assertMayManage(actor: Actor, target: { id: string; isSuperAdmin: boolean; memberships: Array<{ organizationId: string; role: OrgRole }> }) {
+    const here = target.memberships.find((m) => m.organizationId === actor.orgId);
+    if (!here) throw new NotFoundException('User not found');
+    if (target.isSuperAdmin) throw new ForbiddenException('Super administrators can only be changed by a super administrator');
+    await this.assertMayGrant(actor, null, here.role);
+  }
+
+  /** Only owners create, change or remove owners and admins. */
+  private async assertMayGrant(actor: Actor, newRole: OrgRole | null, currentRole: OrgRole | null) {
+    const me = await this.prisma.organizationMember.findFirst({ where: { userId: actor.sub, organizationId: actor.orgId, isActive: true }, select: { role: true } });
+    if (me?.role === OrgRole.OWNER) return;
+    const privileged = (r: OrgRole | null) => r === OrgRole.OWNER || r === OrgRole.ADMIN;
+    if (privileged(newRole) || privileged(currentRole)) throw new ForbiddenException('Only an owner can create or change owners and admins');
+  }
+
+  private async assertCustomer(customerId: string | undefined, orgId: string | undefined) {
+    if (!customerId) throw new BadRequestException('A customer portal user needs a customer');
+    const c = await this.prisma.customer.findFirst({ where: { id: customerId, ...(orgId && { organizationId: orgId }) }, select: { id: true } });
+    if (!c) throw new BadRequestException('Customer not found');
   }
 
   async findByEmail(email: string) {
@@ -206,3 +275,5 @@ export class UsersService {
     });
   }
 }
+
+type Actor = { sub: string; orgId?: string; isSuperAdmin?: boolean };

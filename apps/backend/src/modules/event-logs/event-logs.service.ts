@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { LogSeverity, LogSource, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AccessService } from '../../common/access/access.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
 
@@ -26,6 +27,7 @@ export class EventLogsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly assetsService: AssetsService,
+    private readonly access: AccessService,
   ) {}
 
   async createLog(
@@ -84,7 +86,7 @@ export class EventLogsService {
   }
 
   async getOrgLogs(orgId: string, pagination: PaginationDto, filters?: EventLogFilters) {
-    const where = this.buildWhere({ asset: { organizationId: orgId } }, filters);
+    const where = this.buildWhere({ asset: { AND: [{ organizationId: orgId }, await this.access.assetWhere()] } }, filters);
 
     const [items, total] = await Promise.all([
       this.prisma.eventLog.findMany({
@@ -104,7 +106,7 @@ export class EventLogsService {
 
   async getLogStats(orgId: string) {
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const where: Prisma.EventLogWhereInput = { asset: { organizationId: orgId }, occurredAt: { gte: since24h } };
+    const where: Prisma.EventLogWhereInput = { asset: { AND: [{ organizationId: orgId }, await this.access.assetWhere()] }, occurredAt: { gte: since24h } };
 
     const [bySeverity, recentCount] = await Promise.all([
       this.prisma.eventLog.groupBy({

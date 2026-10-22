@@ -3,6 +3,7 @@ import { InjectQueue } from '@nestjs/bull';
 import type { Queue } from 'bull';
 import { MetricType as PrismaMetricType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AccessService } from '../../common/access/access.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
 
@@ -43,6 +44,7 @@ export class MonitoringService {
     private readonly prisma: PrismaService,
     private readonly assetsService: AssetsService,
     @InjectQueue('monitoring') private readonly monitoringQueue: Queue,
+    private readonly access: AccessService,
   ) {}
 
   async collectMetrics(assetId: string): Promise<{ queued: boolean; jobId: string | number }> {
@@ -111,7 +113,7 @@ export class MonitoringService {
 
   async getDashboardMetrics(orgId: string) {
     const assets = await this.prisma.asset.findMany({
-      where: { organizationId: orgId },
+      where: { AND: [{ organizationId: orgId }, await this.access.assetWhere()] },
       select: { id: true, hostname: true, status: true },
     });
 
@@ -130,7 +132,7 @@ export class MonitoringService {
         distinct: ['assetId'],
       }),
       this.prisma.alertEvent.count({
-        where: { asset: { organizationId: orgId }, status: 'OPEN' },
+        where: { assetId: { in: assetIds }, status: 'OPEN' },
       }),
     ]);
 

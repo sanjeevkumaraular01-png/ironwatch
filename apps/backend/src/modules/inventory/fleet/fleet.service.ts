@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { AccessService } from '../../../common/access/access.service';
 import { InventoryService } from '../inventory.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import type { HwInventory } from '../inventory.normalizer';
@@ -29,12 +30,13 @@ export class FleetService {
     private readonly prisma: PrismaService,
     private readonly inventory: InventoryService,
     private readonly notifications: NotificationsService,
+    private readonly access: AccessService,
   ) {}
 
   /** Every server of the organization with its stored inventory, as fleet rows. */
   async load(orgId: string): Promise<{ rows: FleetRow[]; inventories: Map<string, Partial<HwInventory>> }> {
     const assets = await this.prisma.asset.findMany({
-      where: { organizationId: orgId, assetType: { notIn: ['SWITCH', 'PDU', 'UPS'] } },
+      where: { AND: [{ organizationId: orgId, assetType: { notIn: ['SWITCH', 'PDU', 'UPS'] } }, await this.access.assetWhere()] },
       include: { hardwareInventory: { select: { data: true, collectedAt: true } } },
       orderBy: { hostname: 'asc' },
     });

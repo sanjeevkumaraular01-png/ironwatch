@@ -4,6 +4,7 @@ import { IsOptional, IsString } from 'class-validator';
 import { EventLogsService, EventLogFilters, EventSeverity, EventSource } from './event-logs.service';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
+import { RequireAssetAction } from '../../common/access/asset-action.guard';
 
 class EventLogQueryDto extends PaginationDto {
   @ApiPropertyOptional() @IsOptional() @IsString() severity?: EventSeverity;
@@ -40,6 +41,7 @@ export class EventLogsController {
     return this.eventLogsService.getLogStats(orgId);
   }
 
+  @RequireAssetAction('view', 'assetId')
   @Get('assets/:assetId')
   @ApiOperation({ summary: 'Get event logs for a specific asset' })
   getLogs(

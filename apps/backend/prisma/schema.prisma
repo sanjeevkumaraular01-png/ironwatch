@@ -133,14 +133,17 @@ model Organization {
 }
 
 model OrganizationMember {
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   organizationId String
   userId         String
-  role           OrgRole  @default(MEMBER)
-  isActive       Boolean  @default(true)
+  role           OrgRole   @default(MEMBER)
+  isActive       Boolean   @default(true)
   invitedById    String?
-  joinedAt       DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  // CUSTOMER role: the customer whose servers this user may see
+  customerId     String?
+  customer       Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  joinedAt       DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -218,6 +221,9 @@ model ProjectTeam {
 model Asset {
   id              String      @id @default(cuid())
   organizationId  String
+  // Customer that rents this server (portal access, SLA reports, billing panel)
+  customerId      String?
+  customer        Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
   hostname        String?
   ipAddress       String?
   ipmiAddress     String?
@@ -812,6 +818,8 @@ enum OrgRole {
   ADMIN
   MEMBER
   VIEWER
+  // Customer portal user: only /portal, only the servers of their customer
+  CUSTOMER
 }
 
 enum TeamRole {
@@ -1178,6 +1186,49 @@ model ConsoleRecording {
   @@index([assetId, startedAt])
   @@index([startedAt])
   @@map("console_recordings")
+}
+
+// A client of the organization (hosting customer). Their servers are assigned with Asset.customerId;
+// their portal users are OrganizationMembers with role CUSTOMER.
+model Customer {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  // Reference in the billing system, e.g. the WHMCS client id
+  externalRef    String?
+  email          String?
+  notes          String?
+  // What portal users may do: view, hardware, power, kvm
+  permissions    String[] @default(["view", "hardware", "power", "kvm"])
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  assets  Asset[]
+  members OrganizationMember[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("customers")
+}
+
+// Limits what a staff member (MEMBER / VIEWER) may touch. A user with no policies keeps full access
+// for their role; with policies, they see and act only on servers matching at least one of them.
+model AccessPolicy {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  // all | customer | datacenter | rack | tag | assets
+  scopeType      String
+  scopeValues    String[] @default([])
+  // view, hardware, power, kvm, manage
+  actions        String[] @default(["view"])
+  note           String?
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, userId])
+  @@map("access_policies")
 }
 
 // A small program running inside a data center (Yotta, CtrlS, NTT, ...). It dials OUT to IronWatch

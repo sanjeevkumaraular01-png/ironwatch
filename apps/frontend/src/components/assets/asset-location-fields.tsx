@@ -1,10 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Loader2, Pencil, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { apiPatch } from '@/lib/api';
+import { apiGet, apiPatch } from '@/lib/api';
 
 /** Tags people commonly use to group servers; any other text works too. */
 const SUGGESTED_TAGS = ['Production', 'Staging', 'Test', 'GPU', 'Compute', 'Storage', 'Network', 'Critical', 'Customer', 'Maintenance'];
@@ -339,5 +339,33 @@ export function TagsField({ assetId, tags }: { assetId: string; tags?: string[] 
         </div>
       )}
     </div>
+  );
+}
+
+/** The customer who rents this server (customer portal, SLA reports, billing panel). */
+export function CustomerField({ assetId, customerId }: { assetId: string; customerId?: string | null }) {
+  const save = useSaveAsset(assetId);
+  const { data: customers, error } = useQuery({
+    queryKey: ['customers'],
+    queryFn: () => apiGet<Array<{ id: string; name: string }>>('/customers'),
+    retry: false,
+  });
+  if (error) return <span>{customerId ? 'Assigned' : '—'}</span>;
+  return (
+    <select
+      id="asset-customer"
+      value={customerId ?? ''}
+      disabled={save.isPending || !customers}
+      onChange={(e) => save.mutate({ customerId: e.target.value || null })}
+      className={`${inputCls} max-w-xs`}
+      aria-label="Customer"
+    >
+      <option value="">No customer</option>
+      {customers?.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name}
+        </option>
+      ))}
+    </select>
   );
 }
