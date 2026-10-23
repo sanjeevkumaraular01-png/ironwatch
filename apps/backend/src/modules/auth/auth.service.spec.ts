@@ -455,4 +455,36 @@ describe('AuthService', () => {
       );
     });
   });
+describe('ldapLogin()', () => {
+    const dirEntry = { dn: 'uid=alice,ou=users', uid: 'alice', cn: 'Alice', mail: 'alice@example.com', memberOf: [] };
+    const membership = { organizationId: 'org-1', role: 'MEMBER', organization: { id: 'org-1', name: 'Org', slug: 'org' } };
+
+    beforeEach(() => ldapServiceMock.authenticate.mockResolvedValue(dirEntry));
+
+    it('never signs a directory user into a local account with the same email', async () => {
+      prismaMock.user.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...baseUser, authProvider: AuthProvider.LOCAL, memberships: [membership] });
+      await expect(service.ldapLogin({ username: 'alice', password: 'pw' })).rejects.toThrow(ForbiddenException);
+      expect(tokenServiceMock.generateTokenPair).not.toHaveBeenCalled();
+    });
+
+    it('refuses switched-off accounts and accounts no organization has added', async () => {
+      prismaMock.user.findFirst.mockResolvedValueOnce({ ...baseUser, authProvider: AuthProvider.LDAP, isActive: false, memberships: [membership] });
+      await expect(service.ldapLogin({ username: 'alice', password: 'pw' })).rejects.toThrow(ForbiddenException);
+      prismaMock.user.findFirst.mockResolvedValueOnce({ ...baseUser, authProvider: AuthProvider.LDAP, memberships: [] });
+      await expect(service.ldapLogin({ username: 'alice', password: 'pw' })).rejects.toThrow(ForbiddenException);
+    });
+
+    it('asks for the 2-step code when the account uses it', async () => {
+      prismaMock.user.findFirst.mockResolvedValueOnce({ ...baseUser, authProvider: AuthProvider.LDAP, mfaEnabled: true, mfaSecret: 's', memberships: [membership] });
+      await expect(service.ldapLogin({ username: 'alice', password: 'pw' })).resolves.toMatchObject({ requiresMfa: true, tokens: null });
+    });
+
+    it('signs an LDAP member in with a real session', async () => {
+      prismaMock.user.findFirst.mockResolvedValueOnce({ ...baseUser, authProvider: AuthProvider.LDAP, memberships: [membership] });
+      const r = await service.ldapLogin({ username: 'alice', password: 'pw' });
+      expect(r.tokens).toEqual(tokenPair);
+      expect(prismaMock.session.create).toHaveBeenCalled();
+      expect(tokenServiceMock.generateTokenPair).toHaveBeenLastCalledWith('user-1', 'alice@example.com', 'alice', false, 'org-1', 'MEMBER', false, 'session-1');
+    });
+  });
 });

@@ -15,7 +15,7 @@ import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 
 import { AuthService } from './auth.service';
-import { ChangePasswordDto, LoginDto, RefreshTokenDto, SsoLoginDto, VerifyMfaDto } from './dto/login.dto';
+import { ChangePasswordDto, LdapLoginDto, LoginDto, RefreshTokenDto, SsoLoginDto, VerifyMfaDto } from './dto/login.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -93,12 +93,19 @@ export class AuthController {
   }
 
   @Public()
+  @Get('ldap/enabled')
+  @ApiOperation({ summary: 'Whether directory (LDAP / Active Directory) sign-in is switched on' })
+  ldapEnabled() {
+    return { enabled: this.authService.ldapEnabled() };
+  }
+
+  @Public()
   @Post('ldap/login')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Login with LDAP / Active Directory credentials' })
   async ldapLogin(
-    @Body() dto: { username: string; password: string; organizationId?: string },
+    @Body() dto: LdapLoginDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {

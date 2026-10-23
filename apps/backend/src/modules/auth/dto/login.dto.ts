@@ -104,6 +104,12 @@ export class LdapLoginDto {
   @IsOptional()
   @IsString()
   organizationId?: string;
+
+  @ApiPropertyOptional({ description: '2-step code, when the account uses 2-step sign-in' })
+  @IsOptional()
+  @IsString()
+  @Length(6, 8)
+  mfaCode?: string;
 }
 
 

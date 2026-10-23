@@ -2,6 +2,9 @@ import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client } from 'ldapts';
 
+/** RFC 4515 escaping, so a username cannot change the search filter (e.g. "*" or ")(uid=*"). */
+export const escapeFilter = (v: string) => v.replace(/[\\*()\0]/g, (c) => '\\' + c.charCodeAt(0).toString(16).padStart(2, '0'));
+
 const createClient = (opts: { url: string }) => new Client({ ...opts, timeout: 10000, connectTimeout: 10000 });
 
 export interface LdapUser {
@@ -28,6 +31,11 @@ export class LdapService {
     if (!this.isEnabled) {
       throw new UnauthorizedException('LDAP authentication is not enabled');
     }
+    // An empty password is an "unauthenticated bind" that many directories accept: never allow it
+    if (!password) throw new UnauthorizedException('Invalid LDAP credentials');
+    // "DOMAIN\user" → "user"
+    username = username.includes('\\') ? username.split('\\').pop()!.trim() : username.trim();
+    if (!username || username.length > 128) throw new UnauthorizedException('Invalid LDAP credentials');
 
     const url = this.configService.get<string>('ldap.url');
     const bindDn = this.configService.get<string>('ldap.bindDn');
@@ -35,7 +43,7 @@ export class LdapService {
     const userSearchBase = this.configService.get<string>('ldap.userSearchBase');
     const userSearchFilter = this.configService
       .get<string>('ldap.userSearchFilter', '(uid={{username}})')
-      .replace('{{username}}', username);
+      .split('{{username}}').join(escapeFilter(username));
 
     const client = createClient({ url: url! });
 
@@ -50,8 +58,9 @@ export class LdapService {
         attributes: ['dn', 'uid', 'cn', 'sn', 'givenName', 'mail', 'memberOf'],
       });
 
-      if (searchEntries.length === 0) {
-        throw new UnauthorizedException('User not found in LDAP directory');
+      // Exactly one entry: an ambiguous match must never pick "the first" account
+      if (searchEntries.length !== 1) {
+        throw new UnauthorizedException('Invalid LDAP credentials');
       }
 
       const userEntry = searchEntries[0];

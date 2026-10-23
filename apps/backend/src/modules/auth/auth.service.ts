@@ -262,85 +262,77 @@ export class AuthService {
     };
   }
 
+  ldapEnabled() {
+    return this.ldapService.isEnabled;
+  }
+
   async ldapLogin(
-    dto: LdapLoginDto,
+    dto: LdapLoginDto & { mfaCode?: string },
     ipAddress?: string,
     userAgent?: string,
   ): Promise<AuthResult> {
-    const ldapUser = await this.ldapService.authenticate(dto.username, dto.password);
+    let ldapUser: Awaited<ReturnType<LdapService['authenticate']>>;
+    try {
+      ldapUser = await this.ldapService.authenticate(dto.username, dto.password);
+    } catch (err) {
+      this.reportLoginFailure(`ldap:${dto.username}`, ipAddress, userAgent, 'bad_password');
+      throw err;
+    }
+    const include = { memberships: { where: { isActive: true }, include: { organization: true } } } as const;
 
-    // Upsert user from LDAP
-    let user = await this.prisma.user.findFirst({
-      where: {
-        OR: [{ email: ldapUser.mail }, { externalId: ldapUser.uid }],
-      },
-      include: {
-        memberships: {
-          where: { isActive: true },
-          include: { organization: true },
-        },
-      },
-    });
-
+    // Only accounts that came from LDAP: a directory entry must never take over a local account with the same email
+    let user = await this.prisma.user.findFirst({ where: { authProvider: AuthProvider.LDAP, externalId: ldapUser.uid }, include });
     if (!user) {
-      user = await this.prisma.user.create({
-        data: {
-          email: ldapUser.mail,
-          username: ldapUser.uid,
-          firstName: ldapUser.givenName || null,
-          lastName: ldapUser.sn || null,
-          isActive: true,
-          authProvider: AuthProvider.LDAP,
-          externalId: ldapUser.uid,
-          emailVerified: true,
-        },
-        include: {
-          memberships: {
-            where: { isActive: true },
-            include: { organization: true },
+      const sameEmail = await this.prisma.user.findFirst({ where: { email: ldapUser.mail.toLowerCase() }, include });
+      if (sameEmail && sameEmail.authProvider !== AuthProvider.LDAP) {
+        this.reportLoginFailure(`ldap:${dto.username}`, ipAddress, userAgent, 'locked');
+        throw new ForbiddenException('This email belongs to an IronWatch account that signs in with a password; use Local sign-in');
+      }
+      user =
+        sameEmail ??
+        (await this.prisma.user.create({
+          data: {
+            email: ldapUser.mail.toLowerCase(),
+            username: ldapUser.uid,
+            firstName: ldapUser.givenName || null,
+            lastName: ldapUser.sn || null,
+            isActive: true,
+            authProvider: AuthProvider.LDAP,
+            externalId: ldapUser.uid,
+            emailVerified: true,
           },
-        },
-      });
+          include,
+        }));
+    }
+    if (!user.isActive) throw new ForbiddenException('This account is switched off');
+    if (!user.memberships.length && !user.isSuperAdmin) {
+      throw new ForbiddenException('Your directory account is recognised, but no organization has added you yet. Ask an IronWatch administrator.');
     }
 
-    const orgId = dto.organizationId || user.memberships[0]?.organizationId;
-    const orgMembership = user.memberships.find((m) => m.organizationId === orgId);
+    // 2-step sign-in applies to LDAP accounts too
+    if (user.mfaEnabled) {
+      if (!dto.mfaCode) return { user: this.formatUser(user), tokens: null as unknown as TokenPair, requiresMfa: true, organizations: [] };
+      if (!user.mfaSecret || !this.mfaService.verifyToken(dto.mfaCode, user.mfaSecret)) throw new UnauthorizedException('Invalid MFA code');
+    }
 
-    const tokens = await this.tokenService.generateTokenPair(
-      user.id,
-      user.email,
-      user.username,
-      user.isSuperAdmin,
-      orgId,
-      orgMembership?.role,
-    );
-
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date(), lastLoginIp: ipAddress },
+    const orgMembership = user.memberships.find((m) => m.organizationId === dto.organizationId) ?? user.memberships[0];
+    const orgId = orgMembership?.organizationId;
+    const session = await this.prisma.session.create({
+      data: { userId: user.id, token: crypto.randomBytes(32).toString('hex'), userAgent, ipAddress, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
     });
+    const tokens = await this.tokenService.generateTokenPair(user.id, user.email, user.username, user.isSuperAdmin, orgId, orgMembership?.role, user.mfaEnabled, session.id);
 
-    await this.auditService.log({
-      userId: user.id,
-      orgId,
-      action: 'LOGIN',
-      resource: 'auth',
-      ipAddress,
-      metadata: { provider: 'LDAP' },
-    });
+    await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: ipAddress } });
+    await this.auditService.log({ userId: user.id, orgId, action: 'LOGIN', resource: 'auth', resourceId: user.id, ipAddress, userAgent, metadata: { provider: 'LDAP' } });
 
     return {
       user: this.formatUser(user),
       tokens,
       requiresMfa: false,
-      organizations: user.memberships.map((m) => ({
-        id: m.organization.id,
-        name: m.organization.name,
-        slug: m.organization.slug,
-        role: m.role,
-      })),
+      organizations: user.memberships.map((m) => ({ id: m.organization.id, name: m.organization.name, slug: m.organization.slug, role: m.role })),
     };
   }
+
 
   async refreshTokens(rawRefreshToken: string, ipAddress?: string): Promise<TokenPair> {
     const tokens = await this.prisma.refreshToken.findMany({

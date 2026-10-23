@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -20,6 +20,7 @@ const loginSchema = z.object({
 const ldapLoginSchema = z.object({
   username: z.string().min(1, 'Username is required'),
   password: z.string().min(1, 'Password is required'),
+  mfaCode: z.string().optional(),
 });
 
 type LoginFormData = z.infer<typeof loginSchema>;
@@ -37,6 +38,15 @@ export default function LoginPage() {
   const { setAuth } = useAuthStore();
   const [showPassword, setShowPassword] = useState(false);
   const [isLdap, setIsLdap] = useState(false);
+  // The LDAP tab shows only when directory sign-in is switched on for this IronWatch
+  const [ldapEnabled, setLdapEnabled] = useState(false);
+  const [ldapNeedsMfa, setLdapNeedsMfa] = useState(false);
+  useEffect(() => {
+    api
+      .get<{ data: { enabled: boolean } }>('/auth/ldap/enabled')
+      .then((r) => setLdapEnabled(!!r.data.data?.enabled))
+      .catch(() => setLdapEnabled(false));
+  }, []);
   const [requiresMfa, setRequiresMfa] = useState(false);
   const [mfaToken, setMfaToken] = useState('');
 
@@ -98,6 +108,11 @@ export default function LoginPage() {
     try {
       const response = await api.post<{ data: LoginResponse }>('/auth/ldap/login', data);
       const res = response.data.data;
+      if (res.requiresMfa) {
+        setLdapNeedsMfa(true);
+        toast.info('Enter the 6-digit code from your authenticator app');
+        return;
+      }
       if (!res.tokens?.accessToken) {
         toast.error('Login succeeded but no session token was returned');
         return;
@@ -118,7 +133,8 @@ export default function LoginPage() {
       <div className="w-full">
         {/* Card (branding + backdrop live in the auth layout) */}
         <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-6 shadow-2xl shadow-black/50 backdrop-blur-md">
-          {/* LDAP toggle */}
+          {/* LDAP toggle (only when LDAP is switched on) */}
+          {ldapEnabled && (
           <div className="mb-5 flex rounded-lg bg-muted p-1">
             <button
               type="button"
@@ -145,8 +161,9 @@ export default function LoginPage() {
               </span>
             </button>
           </div>
+          )}
 
-          {!isLdap ? (
+          {!isLdap || !ldapEnabled ? (
             <form onSubmit={form.handleSubmit(handleLogin)} className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-foreground">Email or Username</label>
@@ -224,7 +241,7 @@ export default function LoginPage() {
                 <input
                   {...ldapForm.register('username')}
                   type="text"
-                  placeholder="DOMAIN\\username or username"
+                  placeholder={'DOMAIN\\username or username'}
                   autoComplete="username"
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                 />
@@ -255,6 +272,22 @@ export default function LoginPage() {
                   <p className="text-xs text-red-500">{ldapForm.formState.errors.password.message}</p>
                 )}
               </div>
+
+              {ldapNeedsMfa && (
+                <div className="space-y-1.5">
+                  <label htmlFor="ldap-mfa" className="text-sm font-medium text-foreground">2-step code</label>
+                  <input
+                    id="ldap-mfa"
+                    {...ldapForm.register('mfaCode')}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={8}
+                    autoFocus
+                    placeholder="123456"
+                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm tracking-widest placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                </div>
+              )}
 
               <button
                 type="submit"
