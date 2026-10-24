@@ -67,6 +67,20 @@ const nets = ALLOW.map((c) => {
 const allowedHost = (host) => net.isIP(host) === 4 && nets.some((n) => ((toInt(host) & n.mask) >>> 0) === n.net);
 const allowedPort = (port) => PORTS.includes(Number(port));
 
+/** Whether one of this machine's network cards is on the host's subnet (otherwise traffic goes to the default gateway). */
+function onLocalNetwork(host) {
+  if (net.isIP(host) !== 4) return true;
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list ?? []) {
+      if ((a.family !== 'IPv4' && a.family !== 4) || a.internal || !a.cidr) continue;
+      const bits = Number(a.cidr.split('/')[1]);
+      const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+      if (((toInt(host) & mask) >>> 0) === ((toInt(a.address) & mask) >>> 0)) return true;
+    }
+  }
+  return false;
+}
+
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 // ── Tunnel ─────────────────────────────────────────────────────────────────────────────────────
@@ -129,7 +143,9 @@ function openChannel({ ch, host, port }) {
   sock.on('data', (chunk) => sendData(ch, chunk));
   sock.on('error', (err) => {
     clearTimeout(timer);
-    if (channels.get(ch) === sock) send({ t: 'error', ch, msg: `${host}:${port} ${err.code ?? ''} ${err.message}`.trim() });
+    // Say plainly when the cause is this machine missing the BMC network card
+    const hint = onLocalNetwork(host) ? '' : ` (this agent's machine has no network card on ${host}'s network; check its BMC network adapter)`;
+    if (channels.get(ch) === sock) send({ t: 'error', ch, msg: `${host}:${port} ${err.code ?? ''} ${err.message}`.trim() + hint });
     channels.delete(ch);
   });
   sock.on('close', () => {

@@ -4,6 +4,7 @@ import * as https from 'https';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { BmcBreaker, UNREACHABLE } from './bmc-breaker';
 import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
 
 export type RedfishPowerAction = 'On' | 'ForceOff' | 'GracefulShutdown' | 'ForceRestart' | 'GracefulRestart';
@@ -94,6 +95,8 @@ export class RedfishService {
   private readonly logger = new Logger(RedfishService.name);
   /** Endpoints (host:port) found to serve Redfish over plain HTTP */
   private readonly protocolByEndpoint = new Map<string, 'http' | 'https'>();
+  /** Skips BMCs that are known to be unreachable for a while, so pages do not hang on timeouts */
+  private readonly breaker = new BmcBreaker();
 
   constructor(
     private readonly assetsService: AssetsService,
@@ -122,6 +125,8 @@ export class RedfishService {
     // port 80 or once an HTTPS handshake proved the endpoint is plain HTTP (test mocks, old boards).
     const protocol = this.protocolByEndpoint.get(endpoint) ?? (port === 80 ? 'http' : 'https');
     const baseUrl = `${protocol}://${endpoint}/redfish/v1`;
+    const breakerKey = `${asset.agentId ?? 'direct'}|${endpoint}`;
+    this.breaker.assertClosed(breakerKey, `BMC ${host}`);
 
     const client = axios.create({
       baseURL: baseUrl,
@@ -134,6 +139,19 @@ export class RedfishService {
       timeout: 45000,
       headers: { 'Content-Type': 'application/json' },
     });
+
+    // Remember whether the BMC answers at all (any HTTP answer counts as reachable)
+    client.interceptors.response.use(
+      (res) => {
+        this.breaker.success(breakerKey);
+        return res;
+      },
+      (error: AxiosError) => {
+        if (error.response) this.breaker.success(breakerKey);
+        else this.breaker.failure(breakerKey, describeAxiosError(error, '').message || error.message);
+        throw error;
+      },
+    );
 
     if (protocol === 'https') {
       client.interceptors.response.use(undefined, async (error: AxiosError) => {
@@ -197,7 +215,9 @@ export class RedfishService {
       return response.data;
     } catch (err) {
       const { status, message } = describeAxiosError(err, 'Redfish request failed');
-      this.logger.error(`Redfish GET ${path} failed [${status ?? '-'}]: ${message}`);
+      // A BMC nobody can reach is a known state (the server shows offline), not a fault for the error log
+      if (UNREACHABLE.test(message)) this.logger.warn(`Redfish GET ${path} failed: ${message}`);
+      else this.logger.error(`Redfish GET ${path} failed [${status ?? '-'}]: ${message}`);
       throw bmcHttpError('Redfish error', message);
     }
   }
