@@ -21,6 +21,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message = 'Internal server error';
     let errors: unknown = undefined;
+    // Machine-readable reason the web app acts on, e.g. MFA_SETUP_REQUIRED
+    let code: string | undefined;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -29,7 +31,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
       if (typeof exceptionResponse === 'string') {
         message = exceptionResponse;
       } else if (typeof exceptionResponse === 'object') {
-        const resp = exceptionResponse as { message?: string | string[]; error?: string };
+        const resp = exceptionResponse as { message?: string | string[]; error?: string; code?: string };
+        code = resp.code;
         if (Array.isArray(resp.message)) {
           message = 'Validation failed';
           errors = resp.message;
@@ -74,6 +77,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       statusCode: status,
       message,
       errors,
+      ...(code && { code }),
       path: request.url,
       timestamp: new Date().toISOString(),
     });

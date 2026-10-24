@@ -90,6 +90,12 @@ api.interceptors.response.use(
       window.dispatchEvent(new CustomEvent('iw-ip-blocked', { detail: { ip: blocked.ip, blockedUntil: blocked.blockedUntil } }));
     }
 
+    // The organization requires 2-step sign-in for owners/admins and this account has not set it up yet
+    const code = error.response?.status === 403 ? (error.response.data as { code?: string } | undefined)?.code : undefined;
+    if (code === 'MFA_SETUP_REQUIRED' && typeof window !== 'undefined' && window.location.pathname !== '/setup-2fa') {
+      window.location.assign('/setup-2fa');
+    }
+
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
         return new Promise((resolve) => {

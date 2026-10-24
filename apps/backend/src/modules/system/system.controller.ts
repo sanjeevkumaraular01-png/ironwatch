@@ -1,7 +1,7 @@
-import { Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 import { JobsService } from './jobs.service';
 import { SystemLogService } from './system-log.service';
 import { ChecklistService } from './checklist.service';
@@ -9,6 +9,10 @@ import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+
+class PolicyDto {
+  @IsBoolean() requireAdminMfa: boolean;
+}
 
 class ErrorQuery {
   @IsOptional() @IsString() @MaxLength(100) search?: string;
@@ -55,6 +59,18 @@ export class SystemController {
   clearErrors(@CurrentUser() user: JwtPayload) {
     if (!user.isSuperAdmin) throw new ForbiddenException('Only a super administrator can clear the error log');
     return this.logs.clear();
+  }
+
+  @Get('security-policy')
+  policy(@OrganizationId() orgId: string) {
+    return this.checklist.policy(orgId);
+  }
+
+  @Put('security-policy')
+  @Roles(OrgRole.OWNER)
+  @ApiOperation({ summary: 'Require 2-step sign-in for owners and admins (owners only; you need it on yourself first)' })
+  setPolicy(@OrganizationId() orgId: string, @Body() dto: PolicyDto, @CurrentUser() user: JwtPayload) {
+    return this.checklist.setPolicy(orgId, dto.requireAdminMfa, user);
   }
 
   @Get('checklist')

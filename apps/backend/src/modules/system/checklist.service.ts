@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CredentialType, OrgRole } from '@prisma/client';
+import { BadRequestException } from '@nestjs/common';
+import { CredentialType, OrgRole, Prisma } from '@prisma/client';
 import { isIP } from 'net';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
@@ -29,6 +30,25 @@ export class ChecklistService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
   ) {}
+
+  async policy(orgId: string) {
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+    return { requireAdminMfa: (org?.settings as { security?: { requireAdminMfa?: boolean } } | null)?.security?.requireAdminMfa === true };
+  }
+
+  /** Owners only; refuses to switch it on for someone who has not set up 2-step sign-in themselves. */
+  async setPolicy(orgId: string, requireAdminMfa: boolean, actor: { sub: string }) {
+    if (requireAdminMfa) {
+      const me = await this.prisma.user.findUnique({ where: { id: actor.sub }, select: { mfaEnabled: true } });
+      if (!me?.mfaEnabled) throw new BadRequestException('Turn on 2-step sign-in for your own account first (Settings → My account)');
+    }
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+    const settings = (org?.settings ?? {}) as Record<string, unknown>;
+    const security = { ...((settings.security as Record<string, unknown>) ?? {}), requireAdminMfa };
+    await this.prisma.organization.update({ where: { id: orgId }, data: { settings: { ...settings, security } as Prisma.InputJsonValue } });
+    await this.prisma.auditLog.create({ data: { orgId, userId: actor.sub, action: 'SECURITY_POLICY', resource: 'organization', resourceId: orgId, newValue: { requireAdminMfa } } });
+    return { requireAdminMfa };
+  }
 
   async run(orgId: string): Promise<{ checks: Check[]; serious: number; warnings: number; score: number }> {
     const [publicBmcs, weak, admins, openKeys, attacks] = await Promise.all([

@@ -72,6 +72,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       else if (!user.isSuperAdmin) throw new ForbiddenException('You are not a member of this organization');
     }
 
+    // Organizations can require 2-step sign-in for owners and admins (and super admins working in them)
+    let mfaSetupRequired = false;
+    if (orgId && !user.mfaEnabled && (user.isSuperAdmin || orgRole === 'OWNER' || orgRole === 'ADMIN')) {
+      const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+      mfaSetupRequired = (org?.settings as { security?: { requireAdminMfa?: boolean } } | null)?.security?.requireAdminMfa === true;
+    }
+
     return {
       sub: user.id,
       email: user.email,
@@ -81,6 +88,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       orgRole,
       mfaVerified: payload.mfaVerified,
       sessionId: payload.sessionId,
+      mfaSetupRequired,
     };
   }
 }

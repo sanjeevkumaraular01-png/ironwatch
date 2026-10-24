@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
+import { MfaSetupGuard } from '../../common/guards/mfa-setup.guard';
 
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -54,6 +55,11 @@ import { AuditModule } from '../audit/audit.module';
     {
       provide: APP_GUARD,
       useClass: RolesGuard,
+    },
+    // Owners/admins whose organization requires 2-step sign-in must set it up before anything else
+    {
+      provide: APP_GUARD,
+      useClass: MfaSetupGuard,
     },
     // After the login and role checks: per-server permissions (customers, staff policies)
     {

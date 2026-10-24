@@ -7,11 +7,30 @@ const req = (org?: string) => ({ headers: org ? { 'x-organization-id': org } : {
 describe('JwtStrategy.validate', () => {
   const user = { findUnique: jest.fn() };
   const organizationMember = { findFirst: jest.fn() };
-  const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, organizationMember } as never);
+  const organization = { findUnique: jest.fn().mockResolvedValue({ settings: {} }) };
+  const strategy = new JwtStrategy({ get: () => 'secret-for-tests-0123456789abcdef' } as never, { user, organizationMember, organization } as never);
 
   beforeEach(() => {
     user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: false });
     organizationMember.findFirst.mockReset();
+  });
+
+it('makes an owner without 2-step sign-in set it up when the organization requires it', async () => {
+    organizationMember.findFirst.mockResolvedValue({ role: 'OWNER' });
+    organization.findUnique.mockResolvedValueOnce({ settings: { security: { requireAdminMfa: true } } });
+    expect((await strategy.validate(req(), payload)).mfaSetupRequired).toBe(true);
+    organization.findUnique.mockResolvedValueOnce({ settings: {} });
+    expect((await strategy.validate(req(), payload)).mfaSetupRequired).toBe(false);
+  });
+
+  it('does not ask members, or owners who already use 2-step sign-in', async () => {
+    organization.findUnique.mockResolvedValue({ settings: { security: { requireAdminMfa: true } } });
+    organizationMember.findFirst.mockResolvedValue({ role: 'MEMBER' });
+    expect((await strategy.validate(req(), payload)).mfaSetupRequired).toBe(false);
+    user.findUnique.mockResolvedValueOnce({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: false, mfaEnabled: true });
+    organizationMember.findFirst.mockResolvedValue({ role: 'OWNER' });
+    expect((await strategy.validate(req(), payload)).mfaSetupRequired).toBe(false);
+    organization.findUnique.mockResolvedValue({ settings: {} });
   });
 
   it('uses the organization from the token and the role from the current membership', async () => {

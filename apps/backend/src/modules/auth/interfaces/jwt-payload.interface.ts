@@ -9,6 +9,8 @@ export interface JwtPayload {
   orgRole?: OrgRole;
   mfaVerified?: boolean;
   sessionId?: string;
+  /** The organization requires 2-step sign-in for this owner/admin, who has not set it up yet */
+  mfaSetupRequired?: boolean;
   iat?: number;
   exp?: number;
 }

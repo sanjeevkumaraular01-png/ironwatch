@@ -35,6 +35,7 @@ import { PageLoader } from '@/components/ui/loading-spinner';
 import { TrustedIpsSection } from '@/components/security/trusted-ips';
 import { PasswordVault } from '@/components/security/password-vault';
 import { SecurityChecklist } from '@/components/security/security-checklist';
+import { AdminMfaPolicy } from '@/components/security/admin-mfa-policy';
 
 const TYPE_LABEL: Record<SecurityEventType, string> = {
   LOGIN_FAILED: 'Failed login',
@@ -145,6 +146,7 @@ export default function SecurityPage() {
       </div>
 
       <SecurityChecklist />
+      <AdminMfaPolicy />
 
       {/* Totals */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
