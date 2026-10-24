@@ -6,6 +6,7 @@ import { createHash, randomInt, timingSafeEqual } from 'crypto';
 import { isIP } from 'net';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { API_KEY_SCOPES } from '../../common/access/access-rules';
 
 type Actor = { sub: string; isSuperAdmin?: boolean };
@@ -55,7 +56,12 @@ export class ApiKeysService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
+
+  private alert(orgId: string, title: string, message: string) {
+    void this.notifications.notifyOrganization(orgId, { title, message, severity: 'WARNING', timestamp: new Date() }).catch(() => undefined);
+  }
 
   list(orgId: string) {
     return this.prisma.apiKey.findMany({
@@ -100,6 +106,7 @@ export class ApiKeysService {
       select: { id: true, name: true, prefix: true, scopes: true, customerId: true, allowedIps: true, expiresAt: true, createdAt: true },
     });
     await this.audit.log({ orgId, userId: actor.sub, action: 'API_KEY_CREATE', resource: 'api_key', resourceId: row.id, ipAddress: ip, newValue: { name: row.name, scopes, customerId: row.customerId, allowedIps } });
+    this.alert(orgId, 'API key created', `API key "${row.name}" was created (${scopes.join(', ')}${allowedIps.length ? `; only from ${allowedIps.join(', ')}` : '; usable from any address'}).`);
     return { ...row, key };
   }
 
@@ -121,6 +128,7 @@ export class ApiKeysService {
     if (row.revokedAt || (row.expiresAt && row.expiresAt < new Date())) throw invalid;
     if (!ipAllowed(ip, row.allowedIps)) {
       await this.audit.log({ orgId: row.organizationId, action: 'API_KEY_BLOCKED_IP', resource: 'api_key', resourceId: row.id, ipAddress: ip, status: 'failure' });
+      this.alert(row.organizationId, 'API key used from an unknown address', `API key "${row.name}" was used from ${ip ?? 'an unknown address'}, which is not on its allow list. The request was refused. If you do not expect this, revoke the key on the Integrations page.`);
       throw new ForbiddenException(`This API key may not be used from ${ip ?? 'this address'}`);
     }
     // The creator must still be an admin of the organization: a key does not outlive its owner's rights

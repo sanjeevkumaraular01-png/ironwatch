@@ -202,6 +202,9 @@ export class AuthService {
       },
     });
 
+    // Owner/admin from an address never used before: alert (before this sign-in is recorded)
+    await this.security.noteSignIn({ userId: user.id, orgId, ip: ipAddress, email: user.email, role: orgMembership?.role, isSuperAdmin: user.isSuperAdmin, via: 'password' });
+
     // Audit log
     await this.auditService.log({
       userId: user.id,
@@ -323,6 +326,7 @@ export class AuthService {
     const tokens = await this.tokenService.generateTokenPair(user.id, user.email, user.username, user.isSuperAdmin, orgId, orgMembership?.role, user.mfaEnabled, session.id);
 
     await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastLoginIp: ipAddress } });
+    await this.security.noteSignIn({ userId: user.id, orgId, ip: ipAddress, email: user.email, role: orgMembership?.role, isSuperAdmin: user.isSuperAdmin, via: 'LDAP' });
     await this.auditService.log({ userId: user.id, orgId, action: 'LOGIN', resource: 'auth', resourceId: user.id, ipAddress, userAgent, metadata: { provider: 'LDAP' } });
 
     return {

@@ -98,6 +98,7 @@ const ldapServiceMock = {
 
 const securityServiceMock = {
   recordLoginFailure: jest.fn().mockResolvedValue(undefined),
+  noteSignIn: jest.fn().mockResolvedValue(undefined),
 };
 
 const auditServiceMock = {
@@ -484,6 +485,7 @@ describe('ldapLogin()', () => {
       const r = await service.ldapLogin({ username: 'alice', password: 'pw' });
       expect(r.tokens).toEqual(tokenPair);
       expect(prismaMock.session.create).toHaveBeenCalled();
+      expect(securityServiceMock.noteSignIn).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-1', via: 'LDAP' }));
       expect(tokenServiceMock.generateTokenPair).toHaveBeenLastCalledWith('user-1', 'alice@example.com', 'alice', false, 'org-1', 'MEMBER', false, 'session-1');
     });
   });

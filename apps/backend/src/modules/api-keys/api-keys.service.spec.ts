@@ -17,8 +17,9 @@ function service(row: Record<string, unknown> | null, role = 'ADMIN') {
     user: { findUnique: async () => ({ isSuperAdmin: false, isActive: true }) },
     customer: { findFirst: async () => ({ id: 'c1' }) },
   };
-  const svc = new ApiKeysService(prisma as never, { log: async (a: { action: string; status?: string }) => void audits.push(a) } as never);
-  return { svc, updates, audits };
+  const alerts: string[] = [];
+  const svc = new ApiKeysService(prisma as never, { log: async (a: { action: string; status?: string }) => void audits.push(a) } as never, { notifyOrganization: async (_o: string, a: { title: string }) => (alerts.push(a.title), 1) } as never);
+  return { svc, updates, audits, alerts };
 }
 
 const good = { id: 'k1', organizationId: 'o1', name: 'WHMCS', prefix: 'ABCDEFGHJKLM', keyHash: sha256(RAW), scopes: ['servers:read'], customerId: null, allowedIps: [], expiresAt: null, revokedAt: null, lastUsedAt: null, lastUsedIp: null, createdById: 'u1' };
@@ -48,11 +49,12 @@ describe('API keys', () => {
   });
 
   it('only works from allowed addresses when a list is set', async () => {
-    const { svc, audits } = service({ ...good, allowedIps: ['198.51.100.0/24', '2001:db8::1'] });
+    const { svc, audits, alerts } = service({ ...good, allowedIps: ['198.51.100.0/24', '2001:db8::1'] });
     await expect(svc.authenticate(RAW, '198.51.100.77')).resolves.toBeTruthy();
     await expect(svc.authenticate(RAW, '::ffff:198.51.100.8')).resolves.toBeTruthy();
     await expect(svc.authenticate(RAW, '203.0.113.5')).rejects.toBeInstanceOf(ForbiddenException);
     expect(audits.some((a) => a.action === 'API_KEY_BLOCKED_IP')).toBe(true);
+    expect(alerts).toContain('API key used from an unknown address');
   });
 
   it('checks IP list entries', () => {

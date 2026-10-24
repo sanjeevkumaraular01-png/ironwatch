@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { IpmiModule } from '../ipmi/ipmi.module';
 import { ConsoleShareModule } from '../console-share/console-share.module';
 import { CustomersModule } from '../customers/customers.module';
@@ -13,7 +14,7 @@ import { IntegrationsService } from './integrations.service';
 
 /** API keys and the integration API they unlock (WHMCS module, scripts). */
 @Module({
-  imports: [AuditModule, IpmiModule, ConsoleShareModule, CustomersModule, SlaModule, ServicesModule],
+  imports: [AuditModule, NotificationsModule, IpmiModule, ConsoleShareModule, CustomersModule, SlaModule, ServicesModule],
   controllers: [ApiKeysController, IntegrationsController],
   providers: [ApiKeysService, ApiKeyGuard, IntegrationsService],
 })

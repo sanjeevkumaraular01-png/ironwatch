@@ -475,6 +475,36 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /**
+   * Owner/admin (or super admin) signed in from an address never used by them before: warn the alert channels.
+   * First-ever sign-ins and allow-listed addresses are not reported.
+   */
+  async noteSignIn(s: { userId: string; orgId?: string; ip?: string; email: string; role?: string | null; isSuperAdmin: boolean; via: string }) {
+    try {
+      if (!s.ip || !(s.isSuperAdmin || s.role === 'OWNER' || s.role === 'ADMIN') || this.isAllowlisted(s.ip)) return;
+      const [before, here] = await Promise.all([
+        this.prisma.auditLog.count({ where: { userId: s.userId, action: 'LOGIN', status: 'success' } }),
+        this.prisma.auditLog.count({ where: { userId: s.userId, action: 'LOGIN', ipAddress: s.ip } }),
+      ]);
+      if (!before || here) return;
+      const intel = await Promise.race([this.intel.get(s.ip).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 4000))]);
+      const where = [intel?.org, intel?.country].filter(Boolean).join(', ');
+      await this.notify(s.orgId ?? null, {
+        title: 'Admin sign-in from a new address',
+        message: `${s.email} (${s.isSuperAdmin ? 'super admin' : s.role?.toLowerCase()}) signed in with ${s.via} from ${s.ip}${where ? ` (${where})` : ''}, an address they have not used before. If this was not them: end their sessions on the Users page and change the password.`,
+        severity: 'WARNING',
+        timestamp: new Date(),
+      });
+    } catch (err) {
+      this.logger.warn(`Sign-in alert failed: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  /** A sensitive action (password viewed, API key made or misused) for the organization's alert channels. */
+  async alertSensitive(orgId: string, title: string, message: string, severity: 'INFO' | 'WARNING' | 'CRITICAL' = 'WARNING') {
+    await this.notify(orgId, { title, message, severity, timestamp: new Date() }).catch((err) => this.logger.warn(`Alert failed: ${err instanceof Error ? err.message : err}`));
+  }
+
   /** Org incidents go to that org's channels; attacks on IronWatch itself go to orgs with a super admin. */
   private async notify(
     orgId: string | null,

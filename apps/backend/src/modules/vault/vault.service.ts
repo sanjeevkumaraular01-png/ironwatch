@@ -196,7 +196,7 @@ export class VaultService {
    * the 2-step code when they use 2-step login. Every reveal is in the audit log.
    */
   async reveal(credId: string, orgId: string, actor: Actor, proof: { password: string; code?: string }, ip?: string) {
-    const me = await this.prisma.user.findUnique({ where: { id: actor.sub }, select: { passwordHash: true, mfaEnabled: true, mfaSecret: true } });
+    const me = await this.prisma.user.findUnique({ where: { id: actor.sub }, select: { email: true, passwordHash: true, mfaEnabled: true, mfaSecret: true } });
     const membership = await this.prisma.organizationMember.findFirst({ where: { userId: actor.sub, organizationId: orgId, isActive: true }, select: { role: true } });
     if (!actor.isSuperAdmin && membership?.role !== OrgRole.OWNER) throw new ForbiddenException('Only owners can see stored BMC passwords');
     const passwordOk = !!me?.passwordHash && (await argon2.verify(me.passwordHash, proof.password).catch(() => false));
@@ -207,6 +207,16 @@ export class VaultService {
     }
     const c = await this.own(credId, orgId);
     await this.audit.log({ orgId, userId: actor.sub, action: 'BMC_PASSWORD_REVEAL', resource: 'asset', resourceId: c.asset.id, ipAddress: ip, newValue: { credentialId: credId } });
+    void this.notifications
+      .notifyOrganization(orgId, {
+        title: 'BMC password viewed',
+        message: `${me?.email ?? 'An owner'} viewed the stored BMC password of ${c.asset.hostname ?? 'a server'}${ip ? ` from ${ip}` : ''}.`,
+        severity: 'WARNING',
+        assetId: c.asset.id,
+        assetHostname: c.asset.hostname ?? undefined,
+        timestamp: new Date(),
+      })
+      .catch(() => undefined);
     return { username: c.username, password: this.decrypt(c.password) ?? '' };
   }
 
