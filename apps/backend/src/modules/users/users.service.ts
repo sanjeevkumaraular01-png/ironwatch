@@ -245,35 +245,6 @@ export class UsersService {
     return this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
   }
 
-  async upsertSsoUser(data: {
-    email: string;
-    username: string;
-    displayName: string;
-    provider: AuthProvider;
-    externalId: string;
-  }) {
-    const [firstName, ...rest] = data.displayName.split(' ');
-    const lastName = rest.join(' ') || undefined;
-
-    return this.prisma.user.upsert({
-      where: { email: data.email.toLowerCase() },
-      update: {
-        lastLoginAt: new Date(),
-        authProvider: data.provider,
-        externalId: data.externalId,
-      },
-      create: {
-        email: data.email.toLowerCase(),
-        username: data.username,
-        firstName,
-        lastName,
-        authProvider: data.provider,
-        externalId: data.externalId,
-        isActive: true,
-        emailVerified: true,
-      },
-    });
-  }
 }
 
 type Actor = { sub: string; orgId?: string; isSuperAdmin?: boolean };

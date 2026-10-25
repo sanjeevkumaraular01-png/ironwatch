@@ -235,29 +235,4 @@ export class AuthController {
       return { success: false, message: msg };
     }
   }
-
-  @Public()
-  @Get('saml/login')
-  @UseGuards()
-  @ApiOperation({ summary: 'Initiate SAML SSO login' })
-  samlLogin() {
-    // Handled by passport-saml strategy redirect
-  }
-
-  @Public()
-  @Post('saml/callback')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'SAML SSO callback endpoint' })
-  async samlCallback(
-    @Req() req: Request & { user: any },
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    if (!req.user) {
-      return (res as any).redirect('/login?error=saml_failed');
-    }
-    const result = await this.authService.handleSsoCallback(req.user, req.ip);
-    return (res as any).redirect(
-      `/dashboard?token=${result.tokens.accessToken}`,
-    );
-  }
 }

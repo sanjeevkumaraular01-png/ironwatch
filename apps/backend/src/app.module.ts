@@ -10,7 +10,6 @@ import jwtConfig from './config/jwt.config';
 import redisConfig from './config/redis.config';
 import smtpConfig from './config/smtp.config';
 import ldapConfig from './config/ldap.config';
-import samlConfig from './config/saml.config';
 import monitoringConfig from './config/monitoring.config';
 
 import { PrismaModule } from './prisma/prisma.module';
@@ -74,7 +73,6 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
         redisConfig,
         smtpConfig,
         ldapConfig,
-        samlConfig,
         monitoringConfig,
       ],
     }),

@@ -491,67 +491,6 @@ export class AuthService {
     });
   }
 
-  async handleSsoCallback(ssoUser: any, ipAddress?: string): Promise<AuthResult> {
-    const user = await this.prisma.user.findUniqueOrThrow({
-      where: { email: ssoUser.email },
-      include: {
-        memberships: {
-          where: { isActive: true },
-          include: { organization: true },
-        },
-      },
-    });
-
-    const orgId = user.memberships[0]?.organizationId;
-    const orgMembership = user.memberships[0];
-
-    const sessionToken = require('crypto').randomBytes(32).toString('hex');
-    const session = await this.prisma.session.create({
-      data: {
-        userId: user.id,
-        token: sessionToken,
-        ipAddress,
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      },
-    });
-
-    const tokens = await this.tokenService.generateTokenPair(
-      user.id,
-      user.email,
-      user.username,
-      user.isSuperAdmin,
-      orgId,
-      orgMembership?.role,
-      false,
-      session.id,
-    );
-
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date(), lastLoginIp: ipAddress },
-    });
-
-    await this.auditService.log({
-      userId: user.id,
-      orgId,
-      action: 'LOGIN',
-      resource: 'auth',
-      ipAddress,
-      metadata: { provider: user.authProvider },
-    });
-
-    return {
-      user: this.formatUser(user),
-      tokens,
-      requiresMfa: false,
-      organizations: user.memberships.map((m) => ({
-        id: m.organization.id,
-        name: m.organization.name,
-        slug: m.organization.slug,
-        role: m.role,
-      })),
-    };
-  }
 
   async getMe(userId: string) {
     const user = await this.prisma.user.findUniqueOrThrow({

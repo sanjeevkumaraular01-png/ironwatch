@@ -13,7 +13,6 @@ import { TokenService } from './token.service';
 
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { LocalStrategy } from './strategies/local.strategy';
-import { SamlStrategy } from './strategies/saml.strategy';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { AssetActionGuard } from '../../common/access/asset-action.guard';
@@ -47,7 +46,6 @@ import { AuditModule } from '../audit/audit.module';
     TokenService,
     JwtStrategy,
     LocalStrategy,
-    SamlStrategy,
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
