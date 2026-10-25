@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { CommandPalette } from './command-palette';
+import { EffectsToggle } from './effects-mode';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Avatar from '@radix-ui/react-avatar';
 import { useAuthStore, useCurrentUser, useCurrentOrg } from '@/stores/auth.store';
@@ -137,6 +138,8 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
         )}
+
+        <EffectsToggle />
 
         {/* Theme toggle */}
         <button

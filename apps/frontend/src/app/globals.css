@@ -247,3 +247,231 @@
     @apply opacity-60 cursor-not-allowed;
   }
 }
+
+/* ───────────────────────── IronWatch visual system ─────────────────────────
+   Three looks from one set of tokens:
+   - premium clean: everyday pages (.lift, .page-enter)
+   - holographic: dashboard and NOC wall (.holo-panel, .hud-corners, .holo-grid, .radar, .data-stream)
+   - 3D data center (Locations), drawn with Three.js
+   html[data-lite] (weak laptops, reduced motion, or chosen in the header) turns heavy effects off. */
+@layer base {
+  :root {
+    --neon-cyan: 189 94% 55%;
+    --neon-violet: 262 90% 68%;
+    --neon-pink: 322 90% 62%;
+    --neon-green: 152 80% 50%;
+    --neon-amber: 38 95% 56%;
+    --neon-red: 352 90% 60%;
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@layer utilities {
+  /* Premium clean */
+  .lift {
+    transition: transform 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out), border-color 0.25s;
+  }
+  .lift:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 18px 40px -22px hsl(var(--neon-cyan) / 0.45);
+  }
+  .page-enter {
+    animation: page-enter 0.45s var(--ease-out) both;
+  }
+  @keyframes page-enter {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  /* Holographic panel: glass, gradient hairline border, inner glow */
+  .holo-panel {
+    position: relative;
+    border-radius: 1rem;
+    background:
+      linear-gradient(160deg, hsl(220 60% 12% / 0.72), hsl(228 55% 7% / 0.78)) padding-box,
+      linear-gradient(135deg, hsl(var(--neon-cyan) / 0.55), hsl(var(--neon-violet) / 0.25) 45%, hsl(var(--neon-cyan) / 0.08) 70%, hsl(var(--neon-pink) / 0.35)) border-box;
+    border: 1px solid transparent;
+    backdrop-filter: blur(16px) saturate(150%);
+    box-shadow:
+      inset 0 0 40px -18px hsl(var(--neon-cyan) / 0.35),
+      0 20px 50px -28px hsl(224 90% 2% / 0.9);
+  }
+  .holo-panel.alarm {
+    background:
+      linear-gradient(160deg, hsl(350 60% 12% / 0.72), hsl(228 55% 7% / 0.8)) padding-box,
+      linear-gradient(135deg, hsl(var(--neon-red) / 0.8), hsl(var(--neon-red) / 0.15) 60%, hsl(var(--neon-pink) / 0.5)) border-box;
+    animation: alarm-breathe 2.4s ease-in-out infinite;
+  }
+  @keyframes alarm-breathe {
+    0%, 100% { box-shadow: inset 0 0 40px -18px hsl(var(--neon-red) / 0.35), 0 0 0 0 hsl(var(--neon-red) / 0); }
+    50% { box-shadow: inset 0 0 50px -14px hsl(var(--neon-red) / 0.5), 0 0 28px -6px hsl(var(--neon-red) / 0.55); }
+  }
+
+  /* HUD corner brackets */
+  .hud-corners::before,
+  .hud-corners::after {
+    content: '';
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    pointer-events: none;
+    border-color: hsl(var(--neon-cyan) / 0.9);
+    filter: drop-shadow(0 0 4px hsl(var(--neon-cyan) / 0.8));
+  }
+  .hud-corners::before {
+    top: -1px;
+    left: -1px;
+    border-top: 2px solid;
+    border-left: 2px solid;
+    border-top-left-radius: 1rem;
+  }
+  .hud-corners::after {
+    bottom: -1px;
+    right: -1px;
+    border-bottom: 2px solid;
+    border-right: 2px solid;
+    border-bottom-right-radius: 1rem;
+  }
+
+  .neon-text {
+    color: hsl(var(--neon-cyan));
+    text-shadow: 0 0 10px hsl(var(--neon-cyan) / 0.65), 0 0 28px hsl(var(--neon-cyan) / 0.35);
+  }
+  .neon-text-red {
+    color: hsl(var(--neon-red));
+    text-shadow: 0 0 10px hsl(var(--neon-red) / 0.7), 0 0 28px hsl(var(--neon-red) / 0.4);
+  }
+  .neon-text-green {
+    color: hsl(var(--neon-green));
+    text-shadow: 0 0 10px hsl(var(--neon-green) / 0.6);
+  }
+  .hud-label {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: hsl(var(--neon-cyan) / 0.75);
+  }
+
+  /* Moving perspective grid behind the holographic pages */
+  .holo-grid {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .holo-grid::before {
+    content: '';
+    position: absolute;
+    left: -50%;
+    right: -50%;
+    bottom: -10%;
+    height: 70%;
+    background-image:
+      linear-gradient(hsl(var(--neon-cyan) / 0.14) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(var(--neon-cyan) / 0.14) 1px, transparent 1px);
+    background-size: 56px 56px;
+    transform: perspective(520px) rotateX(64deg);
+    transform-origin: bottom;
+    mask-image: linear-gradient(to top, black 10%, transparent 85%);
+    animation: grid-travel 6s linear infinite;
+  }
+  .holo-grid::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(600px 300px at 20% 10%, hsl(var(--neon-cyan) / 0.12), transparent 70%),
+      radial-gradient(500px 300px at 85% 20%, hsl(var(--neon-violet) / 0.12), transparent 70%),
+      radial-gradient(700px 260px at 50% 100%, hsl(var(--neon-pink) / 0.06), transparent 70%);
+  }
+  @keyframes grid-travel {
+    from { background-position: 0 0, 0 0; }
+    to { background-position: 0 56px, 0 0; }
+  }
+
+  /* Faint scan line across a panel */
+  .scanline {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .scanline::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 40%;
+    background: linear-gradient(to bottom, transparent, hsl(var(--neon-cyan) / 0.07), transparent);
+    animation: scan 5s linear infinite;
+  }
+  @keyframes scan {
+    from { transform: translateY(-100%); }
+    to { transform: translateY(260%); }
+  }
+
+  /* Radar sweep */
+  .radar-sweep {
+    background: conic-gradient(from 0deg, hsl(var(--neon-cyan) / 0.45), hsl(var(--neon-cyan) / 0.05) 18%, transparent 30%);
+    border-radius: 9999px;
+    animation: radar-spin 4s linear infinite;
+  }
+  @keyframes radar-spin {
+    to { transform: rotate(360deg); }
+  }
+  .blip {
+    animation: blip 2s ease-out infinite;
+  }
+  @keyframes blip {
+    0% { box-shadow: 0 0 0 0 currentColor; }
+    70% { box-shadow: 0 0 0 10px transparent; }
+    100% { box-shadow: 0 0 0 0 transparent; }
+  }
+
+  /* Endless ticker */
+  .data-stream {
+    display: flex;
+    width: max-content;
+    animation: stream 45s linear infinite;
+  }
+  .data-stream:hover {
+    animation-play-state: paused;
+  }
+  @keyframes stream {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .holo-grid::before, .scanline::after, .radar-sweep, .blip, .data-stream, .holo-panel.alarm, .page-enter { animation: none; }
+  }
+}
+
+/* Lite mode: no blur, no animation, no glow (old or low-power machines) */
+html[data-lite] *,
+html[data-lite] *::before,
+html[data-lite] *::after {
+  animation: none !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+}
+html[data-lite] .holo-grid::before {
+  display: none;
+}
+
+/* Inside holographic pages every card turns into a holo panel */
+@layer utilities {
+  .dark .holo-scope .bg-card {
+    border-color: transparent;
+    background:
+      linear-gradient(160deg, hsl(220 60% 12% / 0.7), hsl(228 55% 7% / 0.78)) padding-box,
+      linear-gradient(135deg, hsl(var(--neon-cyan) / 0.45), hsl(var(--neon-violet) / 0.2) 50%, hsl(var(--neon-cyan) / 0.06) 75%, hsl(var(--neon-pink) / 0.3)) border-box;
+    box-shadow: inset 0 0 36px -18px hsl(var(--neon-cyan) / 0.3), 0 20px 50px -30px hsl(224 90% 2% / 0.9);
+  }
+  .holo-scope > .holo-grid {
+    z-index: -1;
+  }
+}

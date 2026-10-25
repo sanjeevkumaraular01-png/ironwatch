@@ -15,6 +15,7 @@ import { apiGet } from '@/lib/api';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { cn } from '@/lib/utils';
 import { ActivityFeed, LocationsPanel, OpsStrip, TopPowerPanel, useOverview } from '@/components/dashboard/overview-panels';
+import { CountUp, DataStream, FleetRadar, HoloBackdrop } from '@/components/dashboard/holo';
 import { SecurityBanner } from '@/components/security/security-checklist';
 
 interface ActivityItem {
@@ -71,11 +72,12 @@ export default function DashboardPage() {
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   return (
-    <div className="mx-auto max-w-[1600px] space-y-6">
+    <div className="holo-scope page-enter relative isolate mx-auto max-w-[1600px] space-y-6">
+      <HoloBackdrop />
       {/* Heading */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Command center</p>
+          <p className="hud-label">Command center</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground md:text-3xl">
             {greeting}
             {user?.firstName ? `, ${user.firstName}` : user?.username ? `, ${user.username}` : ''}
@@ -88,11 +90,16 @@ export default function DashboardPage() {
           <Link href="/assets" className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition-colors hover:border-primary/40">
             <Server className="h-4 w-4 text-primary" /> Servers
           </Link>
-          <Link href="/inventory" className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground glow transition-opacity hover:opacity-90">
-            <Boxes className="h-4 w-4" /> Inventory
+          <Link href="/inventory" className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition-colors hover:border-primary/40">
+            <Boxes className="h-4 w-4 text-primary" /> Inventory
+          </Link>
+          <Link href="/noc" className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground glow transition-opacity hover:opacity-90" title="Full-screen view for a TV">
+            <Monitor className="h-4 w-4" /> NOC wall
           </Link>
         </div>
       </div>
+
+      <DataStream data={overview} />
 
       {/* KPIs */}
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
@@ -107,8 +114,8 @@ export default function DashboardPage() {
       {overview?.security && <SecurityBanner serious={overview.security.serious} warnings={overview.security.warnings} />}
 
       <div className="grid gap-6 xl:grid-cols-3">
+        <FleetRadar data={overview} />
         <LocationsPanel data={overview} />
-        <TopPowerPanel data={overview} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-3">
@@ -191,15 +198,7 @@ export default function DashboardPage() {
           )}
         </Panel>
 
-        {/* Capacity */}
-        <Panel title="Hardware in the fleet" icon={Cpu} action={<PanelLink href="/inventory">Inventory</PanelLink>}>
-          <div className="grid grid-cols-2 gap-3">
-            <Metric icon={Cpu} label="CPU cores" value={fleet ? fleet.cores.toLocaleString() : '—'} sub={fleet ? `${fleet.sockets} sockets` : ''} />
-            <Metric icon={MemoryStick} label="Memory" value={fleet ? ramText(fleet.ramGiB) : '—'} sub={fleet ? `${fleet.dimmsPopulated}/${fleet.dimmSlots} DIMMs` : ''} />
-            <Metric icon={HardDrive} label="Raw storage" value={fleet ? `${fleet.storageTB} TB` : '—'} sub={fleet ? `${fleet.driveCount} drives` : ''} />
-            <Metric icon={AlertTriangle} label="Warranty soon" value={fleet ? String(fleet.warranty.expired + fleet.warranty.expiring30 + fleet.warranty.expiring90) : '—'} sub="expired or ≤ 90 days" />
-          </div>
-        </Panel>
+        <TopPowerPanel data={overview} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-3">
@@ -226,13 +225,13 @@ export default function DashboardPage() {
           )}
         </Panel>
 
-        <Panel title="Quick actions" icon={Zap}>
-          <div className="grid gap-2">
-            <Action href="/assets" icon={Server} label="Add or import servers" />
-            {isEnabled('kvm') && <Action href="/kvm" icon={Monitor} label="Open a KVM console" />}
-            <Action href="/inventory/reports" icon={Boxes} label="Download inventory report" />
-            {isEnabled('discovery') && <Action href="/discovery" icon={Activity} label="Run a discovery scan" />}
-            <Action href="/security" icon={ShieldAlert} label="Security overview" />
+        {/* Capacity */}
+        <Panel title="Hardware in the fleet" icon={Cpu} action={<PanelLink href="/inventory">Inventory</PanelLink>}>
+          <div className="grid grid-cols-2 gap-3">
+            <Metric icon={Cpu} label="CPU cores" value={fleet ? fleet.cores.toLocaleString() : '—'} sub={fleet ? `${fleet.sockets} sockets` : ''} />
+            <Metric icon={MemoryStick} label="Memory" value={fleet ? ramText(fleet.ramGiB) : '—'} sub={fleet ? `${fleet.dimmsPopulated}/${fleet.dimmSlots} DIMMs` : ''} />
+            <Metric icon={HardDrive} label="Raw storage" value={fleet ? `${fleet.storageTB} TB` : '—'} sub={fleet ? `${fleet.driveCount} drives` : ''} />
+            <Metric icon={AlertTriangle} label="Warranty soon" value={fleet ? String(fleet.warranty.expired + fleet.warranty.expiring30 + fleet.warranty.expiring90) : '—'} sub="expired or ≤ 90 days" />
           </div>
         </Panel>
       </div>
@@ -251,15 +250,15 @@ const TONES = {
 function Kpi({ label, value, sub, icon: Icon, tone, loading, onClick }: { label: string; value: number; sub: string; icon: React.ElementType; tone: keyof typeof TONES; loading?: boolean; onClick?: () => void }) {
   const t = TONES[tone];
   return (
-    <button onClick={onClick} className={cn('group relative overflow-hidden rounded-2xl border border-border bg-card p-5 text-left transition-all hover:-translate-y-0.5', t.ring)}>
-      <span className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-primary/10 blur-2xl transition-opacity group-hover:opacity-100" />
+    <button onClick={onClick} className={cn('holo-panel hud-corners lift group relative overflow-hidden p-5 text-left', tone === 'crit' && 'alarm')}>
+      <span className="scanline" />
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{label}</span>
+        <span className="hud-label">{label}</span>
         <span className={cn('flex h-9 w-9 items-center justify-center rounded-xl', t.icon)}>
           <Icon className="h-[18px] w-[18px]" />
         </span>
       </div>
-      {loading ? <div className="mt-3 h-9 w-16 animate-pulse rounded-lg bg-muted" /> : <p className={cn('mt-3 text-3xl font-bold tabular-nums tracking-tight text-foreground', t.value)}>{value.toLocaleString()}</p>}
+      {loading ? <div className="mt-3 h-9 w-16 animate-pulse rounded-lg bg-muted" /> : <p className={cn('mt-3 text-4xl font-bold tracking-tight', tone === 'crit' ? 'neon-text-red' : tone === 'ok' ? 'neon-text-green' : tone === 'warn' ? 'text-amber-300' : 'neon-text')}><CountUp value={value} /></p>}
       <p className="mt-1 truncate text-xs text-muted-foreground">{sub}</p>
     </button>
   );
@@ -295,10 +294,10 @@ function HealthRing({ pct }: { pct: number }) {
 
 function Panel({ title, icon: Icon, action, className, children }: { title: string; icon: React.ElementType; action?: React.ReactNode; className?: string; children: React.ReactNode }) {
   return (
-    <section className={cn('rounded-2xl border border-border bg-card p-5', className)}>
+    <section className={cn('holo-panel relative p-5', className)}>
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-          <Icon className="h-4 w-4 text-primary" /> {title}
+          <Icon className="h-4 w-4 text-cyan-300 drop-shadow-[0_0_6px_hsl(var(--neon-cyan))]" /> {title}
         </h2>
         {action}
       </div>
