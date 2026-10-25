@@ -87,6 +87,12 @@ export class LocationsController {
     return this.locations.addRack(id, orgId, dto, user);
   }
 
+  @Get(':id/scene')
+  @ApiOperation({ summary: 'Racks and servers of a location for the 3D view' })
+  scene(@Param('id') id: string, @OrganizationId() orgId: string) {
+    return this.locations.scene(id, orgId);
+  }
+
   @Get(':id/racks/:rackId')
   @ApiOperation({ summary: 'The rack view: servers by U position' })
   elevation(@Param('id') id: string, @Param('rackId') rackId: string, @OrganizationId() orgId: string) {

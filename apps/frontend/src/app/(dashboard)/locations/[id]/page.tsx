@@ -11,6 +11,14 @@ import { cn } from '@/lib/utils';
 import { errText, Field, inputCls, kw, Modal, RackRow, UpDown, UsageBar, useIsAdmin } from '@/components/locations/locations-shared';
 import { LocationForm } from '@/components/locations/location-form';
 import { Elevation, RackElevation } from '@/components/locations/rack-elevation';
+import type { Scene } from '@/components/locations/datacenter-3d';
+import dynamic from 'next/dynamic';
+
+// three.js loads only when someone opens the 3D view
+const Datacenter3D = dynamic(() => import('@/components/locations/datacenter-3d').then((m) => m.Datacenter3D), {
+  ssr: false,
+  loading: () => <div className="holo-panel flex h-[560px] items-center justify-center text-sm text-muted-foreground">Building the 3D room…</div>,
+});
 
 interface LocationDetail {
   id: string;
@@ -41,6 +49,8 @@ export default function LocationPage() {
   const admin = useIsAdmin();
   const [editing, setEditing] = useState(false);
   const [rackForm, setRackForm] = useState<RackRow | 'new' | null>(null);
+  const view = search.get('view') === '3d' ? '3d' : 'racks';
+  const { data: scene } = useQuery({ queryKey: ['location-scene', id], queryFn: () => apiGet<Scene>(`/locations/${id}/scene`), enabled: view === '3d', refetchInterval: 60_000 });
   const { data: l, isLoading, isError } = useQuery({ queryKey: ['location', id], queryFn: () => apiGet<LocationDetail>(`/locations/${id}`), refetchInterval: 60_000 });
   const selected = search.get('rack') ?? l?.racks[0]?.id ?? null;
   const { data: elevation, isFetching } = useQuery({
@@ -126,6 +136,28 @@ export default function LocationPage() {
         </div>
       )}
 
+      <div className="flex gap-1 self-start rounded-lg border border-border bg-card p-1" role="tablist" aria-label="View">
+        {(
+          [
+            ['racks', 'Racks'],
+            ['3d', '3D room'],
+          ] as const
+        ).map(([k, l]) => (
+          <button
+            key={k}
+            role="tab"
+            aria-selected={view === k}
+            onClick={() => router.replace(k === '3d' ? `/locations/${id}?view=3d` : `/locations/${id}`, { scroll: false })}
+            className={cn('rounded-md px-3 py-1.5 text-sm', view === k ? 'bg-primary/15 font-medium text-foreground' : 'text-muted-foreground hover:text-foreground')}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+
+      {view === '3d' && (scene ? scene.racks.length ? <Datacenter3D scene={scene} className="h-[560px]" /> : <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">Add racks to see the room in 3D.</p> : <div className="holo-panel flex h-[560px] items-center justify-center text-sm text-muted-foreground">Loading…</div>)}
+
+      {view === 'racks' && (
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold">Racks</h2>
@@ -169,7 +201,9 @@ export default function LocationPage() {
         )}
       </section>
 
-      {elevation && (
+      )}
+
+      {view === 'racks' && elevation && (
         <section className="rounded-2xl border border-border bg-card p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 text-sm font-semibold">

@@ -153,6 +153,45 @@ export class LocationsService {
     };
   }
 
+  /** Latest intake-air temperature (°C) of each server within the last 30 minutes. */
+  private async inletTemps(assetIds: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (!assetIds.length) return out;
+    const rows = await this.prisma.metricReading.findMany({
+      where: { assetId: { in: assetIds }, metricType: { in: ['INLET_TEMP', 'AMBIENT_TEMP'] }, timestamp: { gt: new Date(Date.now() - 30 * 60_000) } },
+      select: { assetId: true, value: true },
+      orderBy: { timestamp: 'desc' },
+    });
+    for (const r of rows) if (!out.has(r.assetId)) out.set(r.assetId, Math.round(r.value * 10) / 10);
+    return out;
+  }
+
+  /** Everything the 3D data-center view needs: each rack with its servers by U, status, power and intake air. */
+  async scene(locationId: string, orgId: string) {
+    const l = await this.prisma.location.findFirst({ where: { id: locationId, organizationId: orgId }, include: { racks: { orderBy: [{ room: 'asc' }, { name: 'asc' }] } } });
+    if (!l) throw new NotFoundException('Location not found');
+    const here = await this.assets(orgId, { datacenter: { equals: l.name, mode: 'insensitive' } });
+    const ids = here.map((a) => a.id);
+    const [watts, temps] = await Promise.all([this.watts(ids), this.inletTemps(ids)]);
+    const view = (a: AssetRow) => ({ id: a.id, hostname: a.hostname ?? a.ipAddress, status: a.status, type: a.assetType, model: [a.vendor, a.model].filter(Boolean).join(' '), customer: a.customer?.name ?? null, powerW: watts.get(a.id) ?? null, inletC: temps.get(a.id) ?? null });
+    return {
+      id: l.id,
+      name: l.name,
+      racks: l.racks.map((r) => {
+        const lay = layout(this.racked(here.filter((a) => key(a.rack) === key(r.name))), r.heightU);
+        return {
+          id: r.id,
+          name: r.name,
+          room: r.room,
+          heightU: r.heightU,
+          usedU: lay.usedU,
+          devices: lay.placed.map((p) => ({ bottom: p.bottom, units: p.units, conflict: p.conflict, ...view(p.item) })),
+          unplaced: lay.unplaced.map(view),
+        };
+      }),
+    };
+  }
+
   /** The rack drawn from top to bottom with the servers in it. */
   async elevation(locationId: string, rackId: string, orgId: string) {
     const r = await this.prisma.rack.findFirst({ where: { id: rackId, locationId, organizationId: orgId }, include: { location: { select: { id: true, name: true } } } });
