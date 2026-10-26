@@ -94,6 +94,8 @@ export default function AssetDetailPage() {
     if (action === 'off' && !confirm('Power off this server?')) return;
     try {
       const res = await powerAction.mutateAsync({ assetId: id, action });
+      // A slow BMC: the confirmation arrives later as a live notice
+      if (res?.pending) return void toast.info(res.message);
       toast.success(/already/i.test(res?.message ?? '') ? res.message : `Power ${action} command sent to ${asset?.hostname}`);
     } catch {
       // The app-wide mutation handler already shows the server's reason; a second toast only repeats it
@@ -819,7 +821,7 @@ function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] 
         const sys = await apiGet<{ Model?: string; Manufacturer?: string; PowerState?: string; SerialNumber?: string }>(`/redfish/${assetId}/system`);
         return `Redfish OK — ${[sys.Manufacturer, sys.Model].filter(Boolean).join(' ') || 'system reachable'}, power ${sys.PowerState ?? 'unknown'}`;
       }
-      const st = await apiGet<{ powerState: string; source?: string; error?: string }>(`/ipmi/${assetId}/status`);
+      const st = await apiGet<{ powerState: string; source?: string; error?: string }>(`/ipmi/${assetId}/status`, { fresh: 1 });
       if (st.powerState === 'unknown') throw new Error(st.error || 'BMC did not answer');
       return `${(st.source ?? 'ipmi').toUpperCase()} OK — power ${st.powerState}`;
     },

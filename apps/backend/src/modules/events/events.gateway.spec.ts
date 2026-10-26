@@ -27,11 +27,20 @@ describe('EventsGateway', () => {
     expect(c.join).not.toHaveBeenCalled();
   });
 
-  it('joins the organization from the token', async () => {
+  it('joins the organization from the token, and a room for the person', async () => {
+    findFirst.mockResolvedValue({ role: 'ADMIN' });
     const c = makeClient(token({ sub: 'u1', orgId: 'orgA' }));
     await gateway.handleConnection(c as never);
     expect(c.join).toHaveBeenCalledWith('org:orgA');
-    expect(findFirst).not.toHaveBeenCalled();
+    expect(c.join).toHaveBeenCalledWith('user:u1');
+  });
+
+  it('keeps customers out of organization-wide events', async () => {
+    findFirst.mockResolvedValue({ role: 'CUSTOMER' });
+    const c = makeClient(token({ sub: 'c1', orgId: 'orgA' }));
+    await gateway.handleConnection(c as never);
+    expect(c.join).toHaveBeenCalledWith('user:c1');
+    expect(c.join).not.toHaveBeenCalledWith('org:orgA');
   });
 
   it('refuses another organization the user is not a member of', async () => {
@@ -43,7 +52,7 @@ describe('EventsGateway', () => {
   });
 
   it('allows another organization for an active member', async () => {
-    findFirst.mockResolvedValue({ id: 'm1' });
+    findFirst.mockResolvedValue({ role: 'MEMBER' });
     const c = makeClient(token({ sub: 'u1', orgId: 'orgA' }), 'orgB');
     await gateway.handleConnection(c as never);
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'u1', organizationId: 'orgB', isActive: true } }));

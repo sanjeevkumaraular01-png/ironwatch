@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
 import { IpmiService } from './ipmi.service';
@@ -6,18 +6,43 @@ import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 import { RequireAssetAction } from '../../common/access/asset-action.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { EventsGateway } from '../events/events.gateway';
+import { BmcReadCache } from './bmc-read-cache';
+
+/** A power command answers within this time; a slower BMC finishes in the background and the result is pushed live. */
+const POWER_WAIT_MS = 6_000;
 
 @ApiTags('IPMI')
 @ApiBearerAuth('JWT-auth')
 @Controller('ipmi')
 export class IpmiController {
-  constructor(private readonly ipmiService: IpmiService) {}
+  constructor(
+    private readonly ipmiService: IpmiService,
+    private readonly cache: BmcReadCache,
+    private readonly events: EventsGateway,
+  ) {}
+
+  /**
+   * Runs a power command; if the BMC is slow, answers "sent" and tells the person the outcome over the live
+   * connection when it arrives. Errors within the wait time are returned as usual.
+   */
+  private async power(assetId: string, orgId: string, userId: string, action: string, run: () => Promise<{ success: boolean; message: string }>) {
+    this.cache.forget(orgId, assetId);
+    const job = run().finally(() => this.cache.forget(orgId, assetId));
+    const quick = await Promise.race([job.then((r) => ({ done: true as const, r })), new Promise<{ done: false }>((r) => setTimeout(() => r({ done: false }), POWER_WAIT_MS))]);
+    if (quick.done) return quick.r;
+    job
+      .then((r) => this.events.emitToUser(userId, 'bmc:power', { assetId, action, success: r.success, message: r.message }))
+      .catch((err: unknown) => this.events.emitToUser(userId, 'bmc:power', { assetId, action, success: false, message: err instanceof Error ? err.message : String(err) }));
+    return { success: true, pending: true, message: 'Sent to the BMC. It is slow to confirm; you will see the result here when it answers.' };
+  }
 
   @RequireAssetAction('view', 'assetId')
   @Get(':assetId/status')
   @ApiOperation({ summary: 'Get combined IPMI status (power + sensors)' })
-  getStatus(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
-    return this.ipmiService.getStatus(assetId, orgId);
+  getStatus(@Param('assetId') assetId: string, @OrganizationId() orgId: string, @Query('fresh') fresh?: string) {
+    return this.cache.read(orgId, assetId, 'status', () => this.ipmiService.getStatus(assetId, orgId), { fresh: !!fresh });
   }
 
   @AuditBmc({ action: 'BMC_POWER', assetParam: 'assetId', bodyFields: ['action'] })
@@ -29,16 +54,17 @@ export class IpmiController {
     @Param('assetId') assetId: string,
     @OrganizationId() orgId: string,
     @Body('action') action: string,
+    @CurrentUser('sub') userId: string,
   ) {
     if (!action) throw new BadRequestException('action is required');
-    return this.ipmiService.powerAction(assetId, orgId, action);
+    return this.power(assetId, orgId, userId, action, () => this.ipmiService.powerAction(assetId, orgId, action));
   }
 
   @RequireAssetAction('view', 'assetId')
   @Get(':assetId/power')
   @ApiOperation({ summary: 'Get power status of asset via IPMI' })
   getPowerStatus(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
-    return this.ipmiService.getPowerStatus(assetId, orgId);
+    return this.cache.read(orgId, assetId, 'power', () => this.ipmiService.getPowerStatus(assetId, orgId));
   }
 
   @AuditBmc({ action: 'BMC_POWER_ON', assetParam: 'assetId' })
@@ -46,8 +72,8 @@ export class IpmiController {
   @Post(':assetId/power/on')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power on asset via IPMI' })
-  powerOn(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
-    return this.ipmiService.powerOn(assetId, orgId);
+  powerOn(@Param('assetId') assetId: string, @OrganizationId() orgId: string, @CurrentUser('sub') userId: string) {
+    return this.power(assetId, orgId, userId, 'power_on', () => this.ipmiService.powerOn(assetId, orgId));
   }
 
   @AuditBmc({ action: 'BMC_POWER_OFF', assetParam: 'assetId' })
@@ -55,8 +81,8 @@ export class IpmiController {
   @Post(':assetId/power/off')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power off asset via IPMI' })
-  powerOff(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
-    return this.ipmiService.powerOff(assetId, orgId);
+  powerOff(@Param('assetId') assetId: string, @OrganizationId() orgId: string, @CurrentUser('sub') userId: string) {
+    return this.power(assetId, orgId, userId, 'power_off', () => this.ipmiService.powerOff(assetId, orgId));
   }
 
   @AuditBmc({ action: 'BMC_POWER_CYCLE', assetParam: 'assetId' })
@@ -64,8 +90,8 @@ export class IpmiController {
   @Post(':assetId/power/cycle')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power cycle asset via IPMI' })
-  powerCycle(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
-    return this.ipmiService.powerCycle(assetId, orgId);
+  powerCycle(@Param('assetId') assetId: string, @OrganizationId() orgId: string, @CurrentUser('sub') userId: string) {
+    return this.power(assetId, orgId, userId, 'power_cycle', () => this.ipmiService.powerCycle(assetId, orgId));
   }
 
   @AuditBmc({ action: 'BMC_POWER_RESET', assetParam: 'assetId' })
@@ -73,15 +99,15 @@ export class IpmiController {
   @Post(':assetId/power/reset')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Power reset asset via IPMI' })
-  powerReset(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
-    return this.ipmiService.powerReset(assetId, orgId);
+  powerReset(@Param('assetId') assetId: string, @OrganizationId() orgId: string, @CurrentUser('sub') userId: string) {
+    return this.power(assetId, orgId, userId, 'reset', () => this.ipmiService.powerReset(assetId, orgId));
   }
 
   @RequireAssetAction('view', 'assetId')
   @Get(':assetId/sensors')
   @ApiOperation({ summary: 'Get sensor readings from asset via IPMI' })
   getSensors(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
-    return this.ipmiService.getSensors(assetId, orgId);
+    return this.cache.read(orgId, assetId, 'sensors', () => this.ipmiService.getSensors(assetId, orgId));
   }
 
   @AuditBmc({ action: 'BMC_SEL_READ', assetParam: 'assetId' })
@@ -89,7 +115,7 @@ export class IpmiController {
   @Get(':assetId/sel')
   @ApiOperation({ summary: 'Get system event log (SEL) from asset via IPMI' })
   getSelLog(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
-    return this.ipmiService.getSelLog(assetId, orgId);
+    return this.cache.read(orgId, assetId, 'sel', () => this.ipmiService.getSelLog(assetId, orgId));
   }
 
   @AuditBmc({ action: 'BMC_SEL_CLEAR', assetParam: 'assetId' })
@@ -98,6 +124,7 @@ export class IpmiController {
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Clear the system event log (SEL) on asset via IPMI' })
   clearSel(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
+    this.cache.forget(orgId, assetId);
     return this.ipmiService.clearSel(assetId, orgId);
   }
 }

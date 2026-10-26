@@ -3,6 +3,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
@@ -79,6 +80,26 @@ export function useSocket() {
       queryClient.invalidateQueries({ queryKey: ['firmware'] });
     });
 
+    // A newer BMC reading arrived in the background: pages showing the older one fetch it
+    socketInstance.on('bmc:refreshed', (data: { assetId: string; kind: string }) => {
+      const keys: Record<string, string[]> = { sensors: ['asset-sensors'], sel: ['asset-sel'], status: ['ipmi-status'], power: ['ipmi-status'] };
+      for (const k of keys[data.kind] ?? []) queryClient.invalidateQueries({ queryKey: [k, data.assetId] });
+    });
+
+    // A power command that the BMC confirmed after the page had already been told "sent"
+    socketInstance.on('bmc:power', (data: { assetId: string; action: string; success: boolean; message: string }) => {
+      const what = data.action.replace(/^power_/, 'power ').replace(/_/g, ' ');
+      if (data.success) toast.success(`BMC confirmed: ${what}`);
+      else toast.error(`Power command failed: ${data.message}`);
+      queryClient.invalidateQueries({ queryKey: ['asset', data.assetId] });
+      queryClient.invalidateQueries({ queryKey: ['ipmi-status', data.assetId] });
+    });
+
+    socketInstance.on('metrics:update', (data: { assetId: string }) => {
+      queryClient.invalidateQueries({ queryKey: ['asset-metrics', data.assetId] });
+      queryClient.invalidateQueries({ queryKey: ['asset', data.assetId] });
+    });
+
     return () => {
       if (socketInstance) {
         socketInstance.off('asset:update');
@@ -87,6 +108,9 @@ export function useSocket() {
         socketInstance.off('alert:acknowledged');
         socketInstance.off('discovery:progress');
         socketInstance.off('firmware:update');
+        socketInstance.off('bmc:refreshed');
+        socketInstance.off('bmc:power');
+        socketInstance.off('metrics:update');
       }
     };
   }, [isAuthenticated, accessToken, currentOrgId, queryClient]);

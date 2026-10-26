@@ -290,7 +290,7 @@ export function useAssetPowerAction() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ assetId, action }: { assetId: string; action: 'on' | 'off' | 'cycle' | 'reset' | 'nmi' }) =>
-      apiPost<{ success: boolean; message: string }>(`/ipmi/${assetId}/power`, {
+      apiPost<{ success: boolean; message: string; pending?: boolean }>(`/ipmi/${assetId}/power`, {
         action: POWER_ACTION_MAP[action] ?? action,
       }),
     onSuccess: (_, variables) => {

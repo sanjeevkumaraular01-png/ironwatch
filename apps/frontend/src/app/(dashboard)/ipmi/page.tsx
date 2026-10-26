@@ -71,9 +71,10 @@ function useIpmiStatus(assetId: string | undefined) {
 function usePowerAction(asset: BrowserAsset | null) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (action: string) => apiPost(`/ipmi/${asset?.id}/power`, { action }),
-    onSuccess: (_, action) => {
+    mutationFn: (action: string) => apiPost<{ pending?: boolean; message?: string }>(`/ipmi/${asset?.id}/power`, { action }),
+    onSuccess: (res, action) => {
       qc.invalidateQueries({ queryKey: ['ipmi-status', asset?.id] });
+      if (res?.pending) return void toast.info(res.message);
       toast.success(`${POWER_ACTIONS.find((p) => p.action === action)?.label ?? 'Power'} sent to ${asset?.hostname}`);
     },
     // errors are shown by the app-wide handler with the BMC's reason

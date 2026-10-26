@@ -56,21 +56,24 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
 
-    // Another organization than the one in the token: only for its members (or super admins)
-    if (orgId !== claims.orgId && !claims.isSuperAdmin) {
-      const member = await this.prisma.organizationMember
-        .findFirst({ where: { userId: claims.sub, organizationId: orgId, isActive: true }, select: { id: true } })
-        .catch(() => null);
-      if (!member) {
-        this.logger.warn(`Rejected socket ${client.id}: user ${claims.sub} is not a member of org ${orgId}`);
-        client.disconnect(true);
-        return;
-      }
+    const member = claims.isSuperAdmin
+      ? null
+      : await this.prisma.organizationMember
+          .findFirst({ where: { userId: claims.sub, organizationId: orgId, isActive: true }, select: { role: true } })
+          .catch(() => null);
+    // Only members of the organization (or super admins) get its events
+    if (!claims.isSuperAdmin && !member) {
+      this.logger.warn(`Rejected socket ${client.id}: user ${claims.sub} is not a member of org ${orgId}`);
+      client.disconnect(true);
+      return;
     }
 
     client.data.userId = claims.sub;
     client.data.orgId = orgId;
-    void client.join(`org:${orgId}`);
+    // Results of this person's own actions (e.g. a power command that finished later)
+    void client.join(`user:${claims.sub}`);
+    // Customers do not get organization-wide events: they would reveal other customers' servers
+    if (member?.role !== 'CUSTOMER') void client.join(`org:${orgId}`);
     this.logger.debug(`Socket ${client.id} joined org:${orgId}`);
   }
 
@@ -80,6 +83,10 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   emitToOrg(orgId: string, event: string, payload: unknown) {
     this.server?.to(`org:${orgId}`).emit(event, payload);
+  }
+
+  emitToUser(userId: string, event: string, payload: unknown) {
+    this.server?.to(`user:${userId}`).emit(event, payload);
   }
 
   private bearerFromHeader(client: Socket): string | undefined {
