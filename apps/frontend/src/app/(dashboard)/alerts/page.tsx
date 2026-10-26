@@ -194,8 +194,8 @@ export default function AlertsPage() {
       </div>
 
       <Tabs.Root value={activeTab} onValueChange={(v) => { setActiveTab(v); setPage(1); }}>
-        <div className="flex items-center justify-between gap-4">
-          <Tabs.List className="flex rounded-lg border border-border bg-muted p-1">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Tabs.List className="flex max-w-full overflow-x-auto rounded-lg border border-border bg-muted p-1">
             {[
               { value: 'open', label: 'Open' },
               { value: 'acked', label: 'Acknowledged' },
@@ -206,7 +206,7 @@ export default function AlertsPage() {
               <Tabs.Trigger
                 key={value}
                 value={value}
-                className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+                className="whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
               >
                 {label}
               </Tabs.Trigger>
@@ -214,7 +214,7 @@ export default function AlertsPage() {
           </Tabs.List>
 
           {(activeTab === 'open' || activeTab === 'acked' || activeTab === 'all') && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {SEVERITIES.map((sev) => (
                 <button
                   key={sev}

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
@@ -6,6 +6,7 @@ import * as nodemailer from 'nodemailer';
 import { firstValueFrom } from 'rxjs';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PushService } from './push.service';
 
 /** A file sent along with a notice (email attachment, Telegram document). */
 export interface Attachment {
@@ -93,7 +94,8 @@ export class NotificationsService {
   constructor(
     private readonly httpService: HttpService,
     private readonly configService: ConfigService,
-    private readonly prisma?: PrismaService,
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly pushService?: PushService,
   ) {
     this.initializeSmtp();
   }
@@ -334,6 +336,7 @@ export class NotificationsService {
   /** Sends one notice to every active alert channel of an organization; a failing channel does not stop the others. */
   async notifyOrganization(orgId: string, alert: AlertNotification, attachment?: Attachment): Promise<number> {
     if (!this.prisma) return 0;
+    await this.push(orgId, alert);
     const channels = await this.prisma.alertChannel.findMany({ where: { organizationId: orgId, isActive: true } });
     let sent = 0;
     for (const ch of channels) {
@@ -356,6 +359,11 @@ export class NotificationsService {
     return sent;
   }
 
+
+  /** Alert to the IronWatch app on people's phones (never throws; push is extra to the channels). orgId null = super admins. */
+  async push(orgId: string | null, alert: AlertNotification): Promise<void> {
+    await this.pushService?.notify(orgId, alert).catch((err) => this.logger.warn(`Push "${alert.title}" failed: ${err instanceof Error ? err.message : err}`));
+  }
 
   /** Sends one alert through a channel; throws with a readable reason when it cannot be delivered. */
   async sendAlert(channel: { type: string; config: Record<string, unknown> }, alert: AlertNotification): Promise<void> {

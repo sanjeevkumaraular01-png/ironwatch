@@ -19,6 +19,14 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // A new app version must reach phones on their next visit
+        source: '/sw.js',
+        headers: [
+          { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
+          { key: 'Service-Worker-Allowed', value: '/' },
+        ],
+      },
+      {
         source: '/(.*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#070b14" />
+    <title>Offline · IronWatch</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        box-sizing: border-box;
+        background: radial-gradient(ellipse at top, #0e2236 0%, #070b14 60%);
+        color: #e2e8f0;
+        font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        text-align: center;
+      }
+      img { width: 72px; height: 72px; border-radius: 18px; box-shadow: 0 0 40px rgba(6, 182, 212, 0.35); }
+      h1 { margin: 20px 0 6px; font-size: 20px; }
+      p { margin: 0 auto; max-width: 320px; color: #94a3b8; }
+      button {
+        margin-top: 22px;
+        border: 0;
+        border-radius: 12px;
+        padding: 11px 22px;
+        font: inherit;
+        font-weight: 600;
+        color: #fff;
+        background: linear-gradient(135deg, #06b6d4, #6d4df0);
+        cursor: pointer;
+      }
+      button:focus-visible { outline: 2px solid #67e8f9; outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="/icons/icon-192.png" alt="" />
+      <h1>No connection</h1>
+      <p>IronWatch needs the internet to show live server data. Alerts will still arrive as notifications when you are back online.</p>
+      <button onclick="location.reload()">Try again</button>
+    </main>
+    <script>
+      window.addEventListener('online', () => location.reload());
+    </script>
+  </body>
+</html>

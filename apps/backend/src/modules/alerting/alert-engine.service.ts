@@ -190,6 +190,18 @@ export class AlertEngineService {
     message: string,
     severityOverride?: 'INFO',
   ) {
+    const notice = {
+      title,
+      message,
+      severity: severityOverride ?? toNotificationSeverity(rule.severity),
+      assetId: asset.id,
+      assetHostname: asset.hostname ?? undefined,
+      ruleId: rule.id,
+      ruleName: rule.name,
+      timestamp: new Date(),
+    };
+    // The IronWatch app gets every rule alert, whichever channels the rule uses
+    await this.notifications.push(asset.organizationId, notice);
     if (rule.channelIds.length === 0) return;
     const channels = await this.prisma.alertChannel.findMany({
       where: { id: { in: rule.channelIds }, isActive: true },
@@ -200,16 +212,7 @@ export class AlertEngineService {
       try {
         await this.notifications.sendAlert(
           { type: channel.type, config: (channel.config ?? {}) as Record<string, unknown> },
-          {
-            title,
-            message,
-            severity: severityOverride ?? toNotificationSeverity(rule.severity),
-            assetId: asset.id,
-            assetHostname: asset.hostname ?? undefined,
-            ruleId: rule.id,
-            ruleName: rule.name,
-            timestamp: new Date(),
-          },
+          notice,
         );
         sent = true;
       } catch (err) {

@@ -6,6 +6,14 @@ import { ThemeProvider } from 'next-themes';
 import { Toaster } from 'sonner';
 import { getQueryClient } from '@/lib/query-client';
 import { EffectsBoot } from '@/components/layout/effects-mode';
+import { useEffect } from 'react';
+import { bootPwa } from '@/lib/pwa';
+
+/** Installable app: service worker, install prompt, push notifications. */
+function PwaBoot() {
+  useEffect(() => bootPwa(), []);
+  return null;
+}
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const queryClient = getQueryClient();
@@ -19,6 +27,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         disableTransitionOnChange
       >
         <EffectsBoot />
+        <PwaBoot />
         {children}
         <Toaster
           position="top-right"

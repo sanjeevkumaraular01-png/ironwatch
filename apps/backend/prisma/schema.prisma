@@ -53,6 +53,7 @@ model User {
   createdDiscoveries   DiscoveryJob[]
   uploadedFirmware     FirmwareUpdate[]
   createdAlertChannels AlertChannel[]
+  pushSubscriptions    PushSubscription[]
 
   @@index([email])
   @@index([username])
@@ -127,6 +128,7 @@ model Organization {
   securityEvents     SecurityEvent[]
   agents             Agent[]
   inventorySnapshots InventorySnapshot[]
+  pushSubscriptions  PushSubscription[]
 
   @@index([slug])
   @@map("organizations")
@@ -1612,4 +1614,34 @@ model PortSample {
   @@index([assetId, port, at])
   @@index([at])
   @@map("port_samples")
+}
+
+/// A phone or browser that gets IronWatch alerts as push notifications (Web Push)
+model PushSubscription {
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  endpoint       String       @unique
+  p256dh         String
+  auth           String
+  deviceName     String?
+  /// Lowest severity sent to this device: CRITICAL, WARNING or INFO
+  minSeverity    String       @default("WARNING")
+  createdAt      DateTime     @default(now())
+  lastSentAt     DateTime?
+
+  @@index([organizationId])
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+/// Keys IronWatch creates for itself once (e.g. the Web Push VAPID key pair); secret values are encrypted
+model AppKey {
+  name      String   @id
+  value     String
+  createdAt DateTime @default(now())
+
+  @@map("app_keys")
 }

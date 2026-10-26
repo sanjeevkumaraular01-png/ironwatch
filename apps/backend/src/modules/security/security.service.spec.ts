@@ -28,7 +28,7 @@ function makePrisma() {
 
 function setup() {
   const prisma = makePrisma();
-  const notifications = { sendAlert: jest.fn().mockResolvedValue(undefined) };
+  const notifications = { sendAlert: jest.fn().mockResolvedValue(undefined), push: jest.fn().mockResolvedValue(undefined) };
   const intel = {
     lookup: jest.fn().mockResolvedValue({ ip: '45.148.10.22', org: 'Example Hosting Ltd', networkName: 'EX-NET', country: 'NL', reverseDns: null }),
     getMany: jest.fn().mockResolvedValue(new Map()),

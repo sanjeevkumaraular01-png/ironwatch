@@ -24,7 +24,12 @@ export function middleware(request: NextRequest) {
     pathname.startsWith('/api/') ||
     pathname.startsWith('/_next/') ||
     pathname.startsWith('/favicon') ||
-    pathname.startsWith('/static/')
+    pathname.startsWith('/static/') ||
+    // The installable app's files: phones fetch them without the sign-in cookie
+    pathname === '/manifest.webmanifest' ||
+    pathname === '/sw.js' ||
+    pathname === '/offline.html' ||
+    pathname.startsWith('/icons/')
   ) {
     return NextResponse.next();
   }

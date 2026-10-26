@@ -9,6 +9,7 @@ import { FeatureGate } from '@/components/layout/feature-gate';
 import { useSocket } from '@/hooks/use-socket';
 import { cn } from '@/lib/utils';
 import { BlockedBanner } from '@/components/layout/blocked-banner';
+import { MobileNav } from '@/components/layout/mobile-nav';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -34,6 +35,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       router.replace('/portal');
     }
   }, [hydrated, isAuthenticated, isCustomer, router]);
+
+  // The phone menu closes once a page is chosen
+  useEffect(() => setMobileSidebarOpen(false), [pathname]);
 
   if (!hydrated || !isAuthenticated || isCustomer) {
     return null;
@@ -74,13 +78,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <Header
           onMenuClick={() => setMobileSidebarOpen(!mobileSidebarOpen)}
         />
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
+        <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-6 lg:p-8">
           {/* Each page fades in when you open it */}
           <div key={pathname} className="page-enter">
             <FeatureGate>{children}</FeatureGate>
           </div>
         </main>
       </div>
+      <MobileNav onMore={() => setMobileSidebarOpen(true)} />
     </div>
   );
 }

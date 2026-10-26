@@ -146,13 +146,14 @@ export default function AssetDetailPage() {
 
         {/* Power actions (servers only; switches have no BMC) */}
         {asset.type !== 'SWITCH' && (
-        <div className="flex flex-col items-end gap-1.5">
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-col gap-1.5 sm:w-auto sm:items-end">
+        {/* Phones: a 2×2 grid of big buttons; wider screens: one row */}
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
           <button
             onClick={() => handlePower('on')}
             disabled={powerAction.isPending || !canPower}
             title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
-            className="flex items-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2 text-sm font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2.5 text-sm sm:py-2 font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
           >
             <Power className="h-4 w-4 text-green-500" />
             Power On
@@ -161,7 +162,7 @@ export default function AssetDetailPage() {
             onClick={() => handlePower('off')}
             disabled={powerAction.isPending || !canPower}
             title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
-            className="flex items-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2 text-sm font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2.5 text-sm sm:py-2 font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
           >
             <Power className="h-4 w-4 text-red-500" />
             Power Off
@@ -170,7 +171,7 @@ export default function AssetDetailPage() {
             onClick={() => handlePower('cycle')}
             disabled={powerAction.isPending || !canPower}
             title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
-            className="flex items-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2 text-sm font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2.5 text-sm sm:py-2 font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
           >
             <RefreshCw className="h-4 w-4 text-yellow-500" />
             Cycle
@@ -179,7 +180,7 @@ export default function AssetDetailPage() {
             onClick={() => handlePower('reset')}
             disabled={powerAction.isPending || !canPower}
             title={canPower ? undefined : "Add a Redfish or IPMI credential first"}
-            className="flex items-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2 text-sm font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background/40 px-3 py-2.5 text-sm sm:py-2 font-medium text-foreground transition-all hover:border-primary/40 hover:bg-accent disabled:opacity-50"
           >
             <Zap className="h-4 w-4 text-orange-500" />
             Reset

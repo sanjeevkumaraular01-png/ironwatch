@@ -48,7 +48,7 @@ const asset = (status: string) => ({
 
 function setup() {
   const prisma = makePrisma();
-  const notifications = { sendAlert: jest.fn().mockResolvedValue(undefined) };
+  const notifications = { sendAlert: jest.fn().mockResolvedValue(undefined), push: jest.fn().mockResolvedValue(undefined) };
   const events = { emitToOrg: jest.fn() };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const engine = new AlertEngineService(prisma as any, notifications as any, events as any);

@@ -10,10 +10,11 @@ import { useAuthStore, useCurrentOrg } from '@/stores/auth.store';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Switch from '@radix-ui/react-switch';
 import { toast } from 'sonner';
-import { Loader2, Building2, Shield, Mail, Key, LogIn, Save, ToggleRight, UserRound } from 'lucide-react';
+import { Loader2, Building2, Shield, Mail, Key, LogIn, Save, ToggleRight, UserRound, Smartphone } from 'lucide-react';
 import { FEATURES, FEATURE_KEYS } from '@/lib/features';
 import { useFeatures, useSetFeature } from '@/hooks/use-features';
 import { TwoStepLogin } from '@/components/settings/two-step-login';
+import { MobileAppSettings } from '@/components/settings/mobile-app';
 
 interface OrgSettings {
   id: string;
@@ -79,6 +80,7 @@ export default function SettingsPage() {
         <Tabs.List className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted p-1">
           {[
             { value: 'account', label: 'My account', icon: UserRound },
+            { value: 'app', label: 'Mobile app', icon: Smartphone },
             { value: 'organization', label: 'Organization', icon: Building2 },
             { value: 'ldap', label: 'LDAP', icon: LogIn },
             { value: 'notifications', label: 'Email / Notifications', icon: Mail },
@@ -113,6 +115,9 @@ export default function SettingsPage() {
             </Tabs.Content>
             <Tabs.Content value="account" className="mt-5">
               <TwoStepLogin />
+            </Tabs.Content>
+            <Tabs.Content value="app" className="mt-5">
+              <MobileAppSettings />
             </Tabs.Content>
             <Tabs.Content value="security" className="mt-5">
               <SecuritySettingsTab settings={settings} qc={qc} />

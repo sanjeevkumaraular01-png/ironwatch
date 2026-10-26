@@ -26,7 +26,7 @@ export function useOverview() {
 export function OpsStrip({ data }: { data?: Overview }) {
   const allOnline = !!data && data.agents.total > 0 && data.agents.online === data.agents.total;
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
       <Link href="/agents" className="group rounded-2xl border border-border bg-card p-5 transition-colors hover:border-primary/40">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">

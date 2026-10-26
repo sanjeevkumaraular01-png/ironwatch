@@ -113,12 +113,12 @@ export default function DashboardPage() {
 
       {overview?.security && <SecurityBanner serious={overview.security.serious} warnings={overview.security.warnings} />}
 
-      <div className="grid gap-6 xl:grid-cols-3">
+      <div className="grid gap-6 xl:grid-cols-3 [&>*]:min-w-0">
         <FleetRadar data={overview} />
         <LocationsPanel data={overview} />
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-3">
+      <div className="grid gap-6 xl:grid-cols-3 [&>*]:min-w-0">
         {/* Fleet health */}
         <Panel title="Fleet health" icon={Activity}>
           <div className="flex flex-col items-center gap-5 py-2 sm:flex-row xl:flex-col 2xl:flex-row">
@@ -173,7 +173,7 @@ export default function DashboardPage() {
         </Panel>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-3">
+      <div className="grid gap-6 xl:grid-cols-3 [&>*]:min-w-0">
         {/* Alerts */}
         <Panel title="Open alerts" icon={ShieldAlert} action={<PanelLink href="/alerts">View all</PanelLink>} className="xl:col-span-2">
           {alerts.length === 0 ? (
@@ -201,7 +201,7 @@ export default function DashboardPage() {
         <TopPowerPanel data={overview} />
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-3">
+      <div className="grid gap-6 xl:grid-cols-3 [&>*]:min-w-0">
         <Panel title="Recent activity" icon={Zap} className="xl:col-span-2">
           {overview?.activity ? (
             <ActivityFeed items={overview.activity} />
