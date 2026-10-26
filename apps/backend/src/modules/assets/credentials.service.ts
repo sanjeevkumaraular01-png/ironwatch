@@ -58,7 +58,11 @@ export class CredentialsService {
       data.privPassword = EncryptionUtil.encrypt(dto.privPassword, this.encKey);
     }
 
-    return this.prisma.assetCredential.create({ data: data as Parameters<typeof this.prisma.assetCredential.create>[0]['data'] });
+    // Never send secrets back, not even encrypted
+    return this.prisma.assetCredential.create({
+      data: data as Parameters<typeof this.prisma.assetCredential.create>[0]['data'],
+      select: { id: true, assetId: true, type: true, username: true, port: true, isDefault: true, createdAt: true },
+    });
   }
 
   async getDecrypted(credentialId: string): Promise<{

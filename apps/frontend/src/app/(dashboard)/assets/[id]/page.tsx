@@ -17,6 +17,7 @@ import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmwar
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ServerIdField, SuspensionField } from '@/components/assets/suspension-field';
 import { AssetIps } from '@/components/assets/asset-ips';
+import { SwitchConnections, SwitchPorts } from '@/components/assets/switch-ports';
 import { BladesPanel, ChassisField, CustomFieldsPanel } from '@/components/assets/device-extras';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { AssetTypeIcon } from '@/components/assets/asset-type-icon';
@@ -54,17 +55,19 @@ import {
   Loader2,
   PlugZap,
   MemoryStick,
+  Network,
 } from 'lucide-react';
 
 const TABS = [
   { value: 'overview', label: 'Overview', icon: Activity },
-  { value: 'hardware', label: 'Hardware', icon: MemoryStick },
-  { value: 'ipmi', label: 'IPMI', icon: Cpu, feature: 'ipmi' as const },
+  { value: 'ports', label: 'Ports', icon: Network, only: 'SWITCH' as const },
+  { value: 'hardware', label: 'Hardware', icon: MemoryStick, notFor: 'SWITCH' as const },
+  { value: 'ipmi', label: 'IPMI', icon: Cpu, feature: 'ipmi' as const, notFor: 'SWITCH' as const },
   { value: 'monitoring', label: 'Monitoring', icon: Thermometer },
   { value: 'events', label: 'Events', icon: FileText },
-  { value: 'firmware', label: 'Firmware', icon: HardDrive, feature: 'firmware' as const },
+  { value: 'firmware', label: 'Firmware', icon: HardDrive, feature: 'firmware' as const, notFor: 'SWITCH' as const },
   { value: 'credentials', label: 'Credentials', icon: Key },
-  { value: 'kvm', label: 'KVM', icon: Monitor, feature: 'kvm' as const },
+  { value: 'kvm', label: 'KVM', icon: Monitor, feature: 'kvm' as const, notFor: 'SWITCH' as const },
 ];
 
 export default function AssetDetailPage() {
@@ -141,7 +144,8 @@ export default function AssetDetailPage() {
           </div>
         </div>
 
-        {/* Power actions */}
+        {/* Power actions (servers only; switches have no BMC) */}
+        {asset.type !== 'SWITCH' && (
         <div className="flex flex-col items-end gap-1.5">
         <div className="flex items-center gap-2">
           <button
@@ -190,6 +194,7 @@ export default function AssetDetailPage() {
           </p>
         )}
         </div>
+        )}
       </div>
         {/* Quick facts */}
         <dl className="relative mt-5 grid grid-cols-2 gap-3 border-t border-border/70 pt-4 sm:grid-cols-3 lg:grid-cols-6">
@@ -214,7 +219,7 @@ export default function AssetDetailPage() {
       {/* Tabs */}
       <Tabs.Root value={activeTab} onValueChange={setActiveTab}>
         <Tabs.List className="flex gap-0 rounded-xl border border-border bg-muted p-1 overflow-x-auto">
-          {TABS.filter((t) => !('feature' in t) || !t.feature || isEnabled(t.feature)).map(({ value, label, icon: Icon }) => (
+          {TABS.filter((t) => (!('feature' in t) || !t.feature || isEnabled(t.feature)) && (!('only' in t) || t.only === asset.type) && (!('notFor' in t) || t.notFor !== asset.type)).map(({ value, label, icon: Icon }) => (
             <Tabs.Trigger
               key={value}
               value={value}
@@ -228,6 +233,9 @@ export default function AssetDetailPage() {
 
         <Tabs.Content value="overview" className="mt-5">
           <OverviewTab asset={asset} />
+        </Tabs.Content>
+        <Tabs.Content value="ports" className="mt-5">
+          <SwitchPorts assetId={id} onAddCredential={() => setActiveTab('credentials')} />
         </Tabs.Content>
         <Tabs.Content value="hardware" className="mt-5">
           <HardwareInventory
@@ -321,6 +329,7 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
     { label: 'IP Address', value: <EditableField assetId={asset.id} field="ipAddress" label="IP address" value={asset.ipAddress} placeholder="10.12.14.40" mono validate={addressCheck} /> },
     { label: 'IPMI/BMC Address', value: <EditableField assetId={asset.id} field="ipmiAddress" label="BMC address" value={asset.ipmiAddress} placeholder="iLO / iDRAC IP" mono validate={addressCheck} /> },
     { label: 'Recorded IPs', value: <AssetIps assetId={asset.id} /> },
+    ...(asset.type === 'SWITCH' ? [] : [{ label: 'Switch ports', value: <SwitchConnections assetId={asset.id} /> }]),
     { label: 'Reached via', value: <ReachedVia assetId={asset.id} agentId={asset.agentId ?? null} bmc={asset.ipmiAddress || asset.ipAddress} /> },
     { label: 'Type', value: <TypeField assetId={asset.id} value={asset.type}><AssetTypeIcon type={asset.type} showLabel /></TypeField> },
     { label: 'Status', value: <StatusBadge status={asset.status} /> },
@@ -739,7 +748,7 @@ function FirmwareTab({ assetId }: { assetId: string }) {
 
 interface StoredCredential {
   id: string;
-  type: 'IPMI' | 'REDFISH' | 'SSH' | 'SNMP_V2C' | 'SNMP_V3' | 'VMWARE' | 'PROXMOX' | 'API_KEY' | 'VNC';
+  type: 'IPMI' | 'REDFISH' | 'SSH' | 'SNMP_V2C' | 'SNMP_V3' | 'VMWARE' | 'PROXMOX' | 'API_KEY' | 'VNC' | 'EAPI';
   username?: string | null;
   port?: number | null;
   isDefault: boolean;
@@ -752,13 +761,14 @@ const CREDENTIAL_TYPES: Array<{ value: StoredCredential['type']; label: string; 
   { value: 'SSH', label: 'SSH', defaultPort: 22, hint: 'Host OS access' },
   { value: 'SNMP_V2C', label: 'SNMP v2c', defaultPort: 161, hint: 'Community string goes in the password field' },
   { value: 'VMWARE', label: 'VMware / vCenter', defaultPort: 443, hint: 'Used by the VMware page for this host' },
+  { value: 'EAPI', label: 'Arista eAPI (switch)', defaultPort: 443, hint: 'Switch login for eAPI over HTTPS. A read-only user is enough: username ironwatch role network-operator, plus "management api http-commands / no shutdown" on the switch.' },
   { value: 'VNC', label: 'VNC (KVM console)', defaultPort: 5901, hint: "The BMC's VNC server password (Dell iDRAC: iDRAC Settings → Services → VNC Server, port 5901). IronWatch enters it for customers who open a console link. No username needed." },
 ];
 
 function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] }) {
   const assetId = asset?.id ?? '';
   const qc = useQueryClient();
-  const [type, setType] = useState<StoredCredential['type']>('REDFISH');
+  const [type, setType] = useState<StoredCredential['type']>(asset?.type === 'SWITCH' ? 'EAPI' : 'REDFISH');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [port, setPort] = useState<number>(443);

@@ -228,6 +228,8 @@ model Asset {
   suspendedAt     DateTime?
   suspendReason   String?
   ipAllocations   IpAllocation[]
+  switchState     SwitchState?
+  portSamples     PortSample[]
   // Blade chassis this blade sits in, and its bay
   parentId        String?
   parent          Asset?         @relation("AssetChildren", fields: [parentId], references: [id], onDelete: SetNull)
@@ -874,6 +876,8 @@ enum AssetStatus {
 
 enum CredentialType {
   IPMI
+  // Arista eAPI (HTTPS JSON-RPC), read-only network-operator user
+  EAPI
   SSH
   REDFISH
   SNMP_V1
@@ -1576,4 +1580,36 @@ model StaffGroupMember {
   @@id([groupId, userId])
   @@index([userId])
   @@map("staff_group_members")
+}
+
+// Latest reading of a network switch (Arista eAPI): ports, neighbours, environment. One row per switch.
+model SwitchState {
+  assetId     String   @id
+  asset       Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  collectedAt DateTime @default(now())
+  // { model, serial, eos, uptimeSec, macAddress }
+  system      Json     @default("{}")
+  // [{ name, description, status, speedMbps, vlan, mode, inBps, outBps, neighbor: { systemName, port, chassisId, assetId? } }]
+  ports       Json     @default("[]")
+  // { temperatures: [...], fans: [...], powerSupplies: [...] }
+  environment Json     @default("{}")
+  // Last collection error; null when the last read worked
+  error       String?
+
+  @@map("switch_states")
+}
+
+// Traffic of one switch port every 5 minutes (bits per second), kept 40 days for graphs and monthly usage.
+model PortSample {
+  id      String   @id @default(cuid())
+  assetId String
+  asset   Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  port    String
+  inBps   Float
+  outBps  Float
+  at      DateTime @default(now())
+
+  @@index([assetId, port, at])
+  @@index([at])
+  @@map("port_samples")
 }
