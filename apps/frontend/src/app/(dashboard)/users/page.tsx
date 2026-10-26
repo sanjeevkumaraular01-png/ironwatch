@@ -25,9 +25,12 @@ import {
   Check,
   Ban,
   Lock,
+  Link2,
 } from 'lucide-react';
 import { AccessLimitsDialog } from '@/components/users/access-limits';
 import { StaffGroups } from '@/components/users/staff-groups';
+import { InviteLink, InviteLinkDialog } from '@/components/users/invite-link-dialog';
+import { AxiosError } from 'axios';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 
 interface OrgUser {
@@ -62,9 +65,16 @@ const inviteSchema = z.object({
 });
 type InviteFormData = z.infer<typeof inviteSchema>;
 
+/** The server's own explanation of a failed request. */
+const serverReason = (err: unknown) => {
+  const m = err instanceof AxiosError ? ((err.response?.data as { errors?: string[] } | undefined)?.errors?.[0] ?? (err.response?.data as { message?: string | string[] } | undefined)?.message) : undefined;
+  return (Array.isArray(m) ? m[0] : m) ?? (err instanceof Error ? err.message : 'unknown error');
+};
+
 export default function UsersPage() {
   const [limitsFor, setLimitsFor] = useState<{ userId?: string; groupId?: string; email: string; role: string } | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteLink, setInviteLink] = useState<InviteLink | null>(null);
   const [search, setSearch] = useState('');
   const qc = useQueryClient();
   const currentOrg = useCurrentOrg();
@@ -75,7 +85,7 @@ export default function UsersPage() {
     queryFn: async () => {
       const raw = await apiGet<{ items: Array<{
         id: string; userId: string; role: string; isActive: boolean; createdAt?: string; joinedAt?: string;
-        user: { id: string; email: string; username: string; firstName?: string; lastName?: string; avatarUrl?: string; lastLoginAt?: string; isActive: boolean; mfaEnabled?: boolean };
+        user: { id: string; email: string; username: string; firstName?: string; lastName?: string; avatarUrl?: string; lastLoginAt?: string; isActive: boolean; mfaEnabled?: boolean; invitePending?: boolean };
       }> }>(`/organizations/${currentOrg!.id}/members`, search ? { search } : undefined);
       const items: OrgUser[] = (raw.items ?? []).map((m) => ({
         id: m.id,
@@ -86,7 +96,7 @@ export default function UsersPage() {
         lastName: m.user?.lastName,
         avatarUrl: m.user?.avatarUrl,
         role: m.role as OrgUser['role'],
-        status: m.user?.isActive ? 'ACTIVE' : 'SUSPENDED',
+        status: m.user?.invitePending ? 'PENDING' : m.user?.isActive ? 'ACTIVE' : 'SUSPENDED',
         mfaEnabled: m.user?.mfaEnabled ?? false,
         lastLoginAt: m.user?.lastLoginAt,
         joinedAt: m.joinedAt ?? m.createdAt ?? '',
@@ -98,14 +108,23 @@ export default function UsersPage() {
   });
 
   const inviteUser = useMutation({
-    mutationFn: (data: InviteFormData) => apiPost<void>(`/organizations/${currentOrg?.id}/members`, data),
-    onSuccess: () => {
+    mutationFn: (data: InviteFormData) =>
+      apiPost<{ invite: { token: string; expiresAt: string; emailed: boolean } | null }>(`/organizations/${currentOrg?.id}/members`, data),
+    onSuccess: (res, data) => {
       qc.invalidateQueries({ queryKey: ['org-users', currentOrg?.id] });
-      toast.success('Invitation sent');
       setInviteOpen(false);
       form.reset();
+      // Someone new gets a link to choose their password; an existing account is simply added
+      if (res?.invite) setInviteLink({ email: data.email, ...res.invite });
+      else toast.success(`${data.email} already had an IronWatch account and was added`);
     },
-    onError: () => toast.error('Failed to send invite'),
+    onError: (err) => toast.error(`Invite failed: ${serverReason(err)}`),
+  });
+
+  const renewLink = useMutation({
+    mutationFn: (u: OrgUser) => apiPost<{ token: string; expiresAt: string; emailed: boolean }>(`/organizations/${currentOrg?.id}/members/${u.userId}/invite-link`),
+    onSuccess: (res, u) => setInviteLink({ email: u.email, ...res }),
+    onError: (err) => toast.error(serverReason(err)),
   });
 
   const updateRole = useMutation({
@@ -140,6 +159,7 @@ export default function UsersPage() {
 
   return (
     <div className="space-y-5">
+      <InviteLinkDialog invite={inviteLink} onClose={() => setInviteLink(null)} />
       <AccessLimitsDialog user={limitsFor} onClose={() => setLimitsFor(null)} />
       <div className="flex items-center justify-between">
         <div>
@@ -190,6 +210,9 @@ export default function UsersPage() {
                   <p className="text-xs text-muted-foreground">
                     Admin: full access. Member: manage assets. Viewer: read-only.
                   </p>
+                  <p className="text-xs text-muted-foreground">
+                    Someone new gets a one-time link to choose their own password; you can copy it or send it on WhatsApp.
+                  </p>
                 </div>
                 <div className="flex justify-end gap-3 pt-2">
                   <Dialog.Close asChild>
@@ -201,7 +224,7 @@ export default function UsersPage() {
                     className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
                   >
                     {inviteUser.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    Send Invite
+                    Invite
                   </button>
                 </div>
               </form>
@@ -286,7 +309,7 @@ export default function UsersPage() {
                         <Switch.Thumb className="block h-4 w-4 rounded-full bg-white shadow transition-transform translate-x-0.5 data-[state=checked]:translate-x-4.5" />
                       </Switch.Root>
                       <span className={`text-xs ${user.status === 'ACTIVE' ? 'text-green-500' : user.status === 'SUSPENDED' ? 'text-red-500' : 'text-yellow-500'}`}>
-                        {user.status}
+                        {user.status === 'PENDING' ? 'INVITED' : user.status}
                       </span>
                     </div>
                   </td>
@@ -314,6 +337,17 @@ export default function UsersPage() {
                       </DropdownMenu.Trigger>
                       <DropdownMenu.Portal>
                         <DropdownMenu.Content className="z-50 min-w-[160px] rounded-lg border border-border bg-popover p-1 shadow-lg" align="end">
+                          {user.status === 'PENDING' && (
+                            <>
+                              <DropdownMenu.Item
+                                className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-foreground outline-none hover:bg-accent cursor-pointer"
+                                onSelect={() => renewLink.mutate(user)}
+                              >
+                                <Link2 className="h-3.5 w-3.5" /> New invitation link
+                              </DropdownMenu.Item>
+                              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                            </>
+                          )}
                           {(user.role === 'MEMBER' || user.role === 'VIEWER') && (
                             <>
                               <DropdownMenu.Item

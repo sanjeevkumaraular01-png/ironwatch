@@ -80,6 +80,14 @@ export class OrganizationsController {
     return this.organizationsService.inviteMember(id, dto, user);
   }
 
+  @Post(':id/members/:userId/invite-link')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'New invitation link for a member who has not set a password yet' })
+  renewInvite(@Param('id') id: string, @Param('userId') userId: string, @CurrentUser() user: JwtPayload) {
+    ownOrg(id, user);
+    return this.organizationsService.renewInvite(id, userId, user);
+  }
+
   @Delete(':id/members/:userId')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Remove member from organization' })

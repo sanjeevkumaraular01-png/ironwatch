@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { CreateOrganizationDto, InviteMemberDto, UpdateOrganizationDto } from './dto/organization.dto';
+import { InvitesService } from './invites.service';
 
 export { CreateOrganizationDto, InviteMemberDto, UpdateOrganizationDto } from './dto/organization.dto';
 
@@ -56,6 +57,7 @@ export class OrganizationsService {
   constructor(
     private prisma: PrismaService,
     private configService: ConfigService,
+    private invites: InvitesService,
   ) {}
 
   private get encKey(): string {
@@ -192,6 +194,7 @@ export class OrganizationsService {
               id: true, email: true, username: true,
               firstName: true, lastName: true, avatarUrl: true,
               lastLoginAt: true, isActive: true, mfaEnabled: true,
+              passwordHash: true, authProvider: true,
             },
           },
         },
@@ -201,28 +204,72 @@ export class OrganizationsService {
       }),
       this.prisma.organizationMember.count({ where: { organizationId: orgId } }),
     ]);
-    return paginate(items, total, pagination);
+    // Never send password hashes out; only whether the person has chosen a password yet
+    const safe = items.map(({ user, ...m }) => {
+      const { passwordHash, authProvider, ...rest } = user;
+      return { ...m, user: { ...rest, invitePending: authProvider === 'LOCAL' && !passwordHash } };
+    });
+    return paginate(safe, total, pagination);
   }
 
-  async inviteMember(orgId: string, dto: InviteMemberDto, actor?: Actor) {
+  /**
+   * Adds a person to the organization. Someone without an IronWatch account gets one, without a password,
+   * plus a one-time link to choose it (emailed when email is set up; the admin can also copy it).
+   */
+  async inviteMember(orgId: string, dto: InviteMemberDto, actor?: Actor & { username?: string }) {
     await this.assertMayAssign(orgId, actor, dto.role, null);
+    if (dto.role === OrgRole.CUSTOMER) throw new BadRequestException('Customer logins are created on the Customers page');
     let userId = dto.userId;
+    let created = false;
     if (!userId && dto.email) {
-      const user = await this.prisma.user.findUnique({ where: { email: dto.email.toLowerCase() }, select: { id: true } });
-      if (!user) throw new NotFoundException(`No user account exists for ${dto.email}. Create the user first, then invite them.`);
-      userId = user.id;
+      const email = dto.email.trim().toLowerCase();
+      const user = await this.prisma.user.findUnique({ where: { email }, select: { id: true } });
+      if (user) userId = user.id;
+      else {
+        const fresh = await this.prisma.user.create({
+          data: { email, username: await this.freeUsername(email), passwordHash: null, isActive: true, emailVerified: false },
+          select: { id: true },
+        });
+        userId = fresh.id;
+        created = true;
+      }
     }
     if (!userId) throw new BadRequestException('userId or email is required');
 
     const existing = await this.prisma.organizationMember.findUnique({
       where: { organizationId_userId: { organizationId: orgId, userId } },
     });
-    if (existing) throw new BadRequestException('User is already a member');
+    if (existing) throw new BadRequestException('This person is already a member');
 
-    return this.prisma.organizationMember.create({
-      data: { organizationId: orgId, userId, role: dto.role },
+    const member = await this.prisma.organizationMember.create({
+      data: { organizationId: orgId, userId, role: dto.role, invitedById: actor?.sub },
       include: { user: { select: { id: true, email: true, username: true } } },
     });
+    if (!created) return { ...member, invite: null };
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { name: true } });
+    return { ...member, invite: await this.invites.issue(userId, org?.name ?? 'IronWatch', actor?.username) };
+  }
+
+  /** A new invitation link for someone who has not chosen a password yet (the old link stops working). */
+  async renewInvite(orgId: string, userId: string, actor?: Actor & { username?: string }) {
+    const m = await this.prisma.organizationMember.findUnique({
+      where: { organizationId_userId: { organizationId: orgId, userId } },
+      select: { role: true, organization: { select: { name: true } }, user: { select: { passwordHash: true, authProvider: true } } },
+    });
+    if (!m) throw new NotFoundException('Member not found');
+    await this.assertMayAssign(orgId, actor, m.role, null);
+    if (m.user.passwordHash || m.user.authProvider !== 'LOCAL') throw new BadRequestException('This person has already set a password');
+    return this.invites.issue(userId, m.organization.name, actor?.username);
+  }
+
+  /** sanjeeb.kumar@webyne.com → "sanjeeb.kumar", or "sanjeeb.kumar2" when taken. */
+  private async freeUsername(email: string) {
+    const base = email.split('@')[0].replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 40) || 'user';
+    for (let i = 0; i < 50; i++) {
+      const name = i ? `${base}${i + 1}` : base;
+      if (!(await this.prisma.user.findUnique({ where: { username: name }, select: { id: true } }))) return name;
+    }
+    return `${base}-${Date.now().toString(36)}`;
   }
 
   async removeMember(orgId: string, userId: string, actor?: Actor) {

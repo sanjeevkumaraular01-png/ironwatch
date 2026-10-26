@@ -10,7 +10,7 @@ function setup(storedSettings: Record<string, unknown> = {}) {
   };
   const config = { get: jest.fn().mockReturnValue('0'.repeat(64)) };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const svc = new OrganizationsService(prisma as any, config as any);
+  const svc = new OrganizationsService(prisma as any, config as any, {} as any);
   return { prisma, svc };
 }
 

@@ -67,6 +67,28 @@ export class ResetPasswordDto {
   password: string;
 }
 
+/** Someone invited to IronWatch sets their name and password from the invitation link. */
+export class AcceptInviteDto {
+  @ApiProperty({ description: 'New password', minLength: 10 })
+  @IsNotEmpty()
+  @IsString()
+  @Length(10, 128)
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d).+$/, { message: 'Password needs at least 10 characters with letters and numbers' })
+  password: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @Length(1, 60)
+  firstName?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @Length(1, 60)
+  lastName?: string;
+}
+
 export class ChangePasswordDto {
   @ApiProperty({ description: 'Current password' })
   @IsNotEmpty()
@@ -77,7 +99,7 @@ export class ChangePasswordDto {
   @IsNotEmpty()
   @IsString()
   @Length(10, 128)
-  @Matches(/^(?=.*[A-Za-z])(?=.*d).+$/, { message: 'New password needs at least 10 characters with letters and numbers' })
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d).+$/, { message: 'New password needs at least 10 characters with letters and numbers' })
   newPassword: string;
 }
 
