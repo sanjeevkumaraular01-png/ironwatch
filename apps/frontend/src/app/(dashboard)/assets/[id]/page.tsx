@@ -18,6 +18,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { ServerIdField, SuspensionField } from '@/components/assets/suspension-field';
 import { AssetIps } from '@/components/assets/asset-ips';
 import { SwitchConnections, SwitchPorts } from '@/components/assets/switch-ports';
+import { AssetMaintenance } from '@/components/maintenance/maintenance-badge';
 import { BladesPanel, ChassisField, CustomFieldsPanel } from '@/components/assets/device-extras';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { AssetTypeIcon } from '@/components/assets/asset-type-icon';
@@ -132,9 +133,10 @@ export default function AssetDetailPage() {
             <AssetTypeIcon type={asset.type} size="lg" />
           </div>
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-2xl font-bold tracking-tight text-foreground">{asset.hostname}</h1>
               <StatusBadge status={asset.status} />
+              <AssetMaintenance assetId={asset.id} hostname={asset.hostname} />
               {(asset as { suspendedAt?: string | null }).suspendedAt && (
                 <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-300">Suspended</span>
               )}

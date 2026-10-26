@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Tracked } from '../../common/ops/ops-registry';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { MaintenanceService } from '../maintenance/maintenance.service';
 import type { InventoryChange } from './inventory.history';
 
 /** Days before the warranty end on which IronWatch reminds (0 = the day it ends). */
@@ -42,6 +43,7 @@ export class HardwareAlertsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly maintenance?: MaintenanceService,
   ) {}
 
   /** After an inventory read found different hardware than the read before. */
@@ -62,6 +64,14 @@ export class HardwareAlertsService {
         },
       })
       .catch((e) => this.logger.warn(`Event log for hardware change failed: ${e}`));
+    // Parts changed during planned work are expected: recorded above, not announced
+    const facts = this.maintenance
+      ? await this.prisma.asset.findUnique({ where: { id: assetId }, select: { id: true, customerId: true, datacenter: true, rack: true, tags: true } })
+      : null;
+    if (facts && (await this.maintenance?.windowFor(orgId, facts))) {
+      this.logger.log(`Hardware change on ${hostname} during maintenance: not announced`);
+      return;
+    }
     const sent = await this.notifications.notifyOrganization(orgId, {
       title: `Hardware changed on ${hostname}`,
       message,

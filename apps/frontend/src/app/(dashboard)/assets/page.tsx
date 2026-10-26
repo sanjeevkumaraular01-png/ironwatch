@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { DataCenterLoader } from '@/components/ui/data-center-loader';
 import { ImportAssetsDialog } from '@/components/assets/import-assets-dialog';
 import { BulkEditDialog } from '@/components/assets/bulk-edit-dialog';
+import { MaintenanceDialog } from '@/components/maintenance/maintenance-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Select from '@radix-ui/react-select';
@@ -31,6 +32,7 @@ import {
   Loader2,
   FileSpreadsheet,
   Pencil,
+  Wrench,
 } from 'lucide-react';
 
 const ASSET_STATUSES: AssetStatus[] = ['ONLINE', 'OFFLINE', 'DEGRADED', 'CRITICAL', 'MAINTENANCE', 'UNKNOWN'];
@@ -123,6 +125,7 @@ export default function AssetsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
 
   const filters: AssetFilters = {
     page,
@@ -359,6 +362,18 @@ export default function AssetsPage() {
             Edit
           </button>
           <BulkEditDialog ids={Array.from(selectedIds)} open={bulkEditOpen} onOpenChange={setBulkEditOpen} />
+          <button
+            onClick={() => setMaintenanceOpen(true)}
+            className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent transition-colors"
+          >
+            <Wrench className="h-3.5 w-3.5" />
+            Maintenance
+          </button>
+          <MaintenanceDialog
+            open={maintenanceOpen}
+            onOpenChange={setMaintenanceOpen}
+            preset={{ scopeType: 'assets', scopeValues: Array.from(selectedIds), label: `${selectedIds.size} selected server${selectedIds.size === 1 ? '' : 's'}` }}
+          />
           <button
             onClick={() => setSelectedIds(new Set())}
             className="ml-auto text-xs text-muted-foreground hover:text-foreground"

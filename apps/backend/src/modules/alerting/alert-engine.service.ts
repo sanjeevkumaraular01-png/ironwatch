@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { AlertCondition, AlertRule, AlertSeverity, Asset, MetricType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EventsGateway } from '../events/events.gateway';
+import { MaintenanceService } from '../maintenance/maintenance.service';
 
 const NUMERIC_CONDITIONS: AlertCondition[] = [
   'GREATER_THAN',
@@ -45,6 +46,7 @@ export class AlertEngineService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly events: EventsGateway,
+    @Optional() private readonly maintenance?: MaintenanceService,
   ) {}
 
   async evaluateOrg(orgId: string): Promise<EvaluationSummary> {
@@ -80,6 +82,8 @@ export class AlertEngineService {
 
   private async evaluateAssetWithRules(asset: Asset, rules: AlertRule[]): Promise<EvaluationSummary> {
     const summary: EvaluationSummary = { evaluated: 0, raised: 0, resolved: 0 };
+    // Planned work on this server: no new alerts and no notices until the window ends
+    const maintenance = rules.length ? await this.maintenance?.windowFor(asset.organizationId, asset) : null;
 
     for (const rule of rules) {
       if (!this.ruleAppliesTo(rule, asset)) continue;
@@ -94,6 +98,7 @@ export class AlertEngineService {
       });
 
       if (verdict.breached && !open) {
+        if (maintenance) continue;
         const last = await this.prisma.alertEvent.findFirst({
           where: { ruleId: rule.id, assetId: asset.id },
           orderBy: { createdAt: 'desc' },
@@ -120,7 +125,7 @@ export class AlertEngineService {
         });
         summary.resolved++;
         this.events.emitToOrg(asset.organizationId, 'alert:acknowledged', { id: open.id, assetId: asset.id, status: 'RESOLVED' });
-        if (rule.notifyOnResolve) {
+        if (rule.notifyOnResolve && !maintenance) {
           await this.notify(rule, asset, open.id, `Resolved: ${rule.name}`, `${verdict.message} (condition cleared)`, 'INFO');
         }
       }

@@ -34,4 +34,15 @@ describe('hardware and warranty alerts', () => {
     expect(sent[0].message).toContain('DIMM A2 removed');
     expect(events).toHaveLength(1);
   });
+
+  it('records but does not announce hardware changed during maintenance', async () => {
+    const notifyOrganization = jest.fn();
+    const events: unknown[] = [];
+    const prisma = { eventLog: { create: async (q: unknown) => events.push(q) }, asset: { findUnique: async () => ({ id: 'a1', datacenter: 'WDC-80' }) } };
+    const maintenance = { windowFor: async () => ({ id: 'mw1', title: 'Disk swap' }) };
+    const svc = new HardwareAlertsService(prisma as never, { notifyOrganization } as never, maintenance as never);
+    await svc.hardwareChanged('o1', 'a1', 'Dell', [{ component: 'Drive', action: 'replaced', item: 'Disk 1', before: 'S/N 1', after: 'S/N 2' }]);
+    expect(events).toHaveLength(1);
+    expect(notifyOrganization).not.toHaveBeenCalled();
+  });
 });

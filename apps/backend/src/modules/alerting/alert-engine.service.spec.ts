@@ -46,12 +46,13 @@ const asset = (status: string) => ({
   isManaged: true,
 });
 
-function setup() {
+function setup(maintenanceWindow: unknown = null) {
   const prisma = makePrisma();
+  const maintenance = { windowFor: jest.fn().mockResolvedValue(maintenanceWindow) };
   const notifications = { sendAlert: jest.fn().mockResolvedValue(undefined), push: jest.fn().mockResolvedValue(undefined) };
   const events = { emitToOrg: jest.fn() };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const engine = new AlertEngineService(prisma as any, notifications as any, events as any);
+  const engine = new AlertEngineService(prisma as any, notifications as any, events as any, maintenance as any);
   return { prisma, notifications, events, engine };
 }
 
@@ -60,6 +61,35 @@ function setup() {
 // ---------------------------------------------------------------------------
 
 describe('AlertEngineService', () => {
+  describe('maintenance windows', () => {
+    const offlineRule = { ...baseRule, name: 'Server Offline', condition: 'OFFLINE' };
+
+    it('raises nothing and sends nothing while the server is in maintenance', async () => {
+      const { prisma, notifications, engine } = setup({ id: 'mw-1', title: 'RAM upgrade' });
+      prisma.asset.findUnique.mockResolvedValue(asset('OFFLINE'));
+      prisma.alertRule.findMany.mockResolvedValue([offlineRule]);
+
+      const summary = await engine.evaluateAsset('asset-1');
+
+      expect(summary.raised).toBe(0);
+      expect(prisma.alertEvent.create).not.toHaveBeenCalled();
+      expect(notifications.sendAlert).not.toHaveBeenCalled();
+      expect(notifications.push).not.toHaveBeenCalled();
+    });
+
+    it('still closes an alert that cleared during maintenance, without a notice', async () => {
+      const { prisma, notifications, engine } = setup({ id: 'mw-1', title: 'RAM upgrade' });
+      prisma.asset.findUnique.mockResolvedValue(asset('ONLINE'));
+      prisma.alertRule.findMany.mockResolvedValue([offlineRule]);
+      prisma.alertEvent.findFirst.mockResolvedValue({ id: 'evt-open', status: 'OPEN', createdAt: new Date() });
+
+      const summary = await engine.evaluateAsset('asset-1');
+
+      expect(summary.resolved).toBe(1);
+      expect(notifications.sendAlert).not.toHaveBeenCalled();
+    });
+  });
+
   describe('server offline rule', () => {
     const offlineRule = { ...baseRule, name: 'Server Offline', condition: 'OFFLINE' };
 

@@ -129,6 +129,7 @@ model Organization {
   agents             Agent[]
   inventorySnapshots InventorySnapshot[]
   pushSubscriptions  PushSubscription[]
+  maintenanceWindows MaintenanceWindow[]
 
   @@index([slug])
   @@map("organizations")
@@ -1644,4 +1645,25 @@ model AppKey {
   createdAt DateTime @default(now())
 
   @@map("app_keys")
+}
+
+/// Planned work: alerts for the covered servers are paused from startsAt to endsAt
+model MaintenanceWindow {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  title          String
+  notes          String?
+  startsAt       DateTime
+  endsAt         DateTime
+  /// all | assets | datacenter | rack | tag | customer (same meaning as access policies)
+  scopeType      String
+  scopeValues    String[]
+  createdById    String?
+  createdByName  String?
+  createdAt      DateTime     @default(now())
+  cancelledAt    DateTime?
+
+  @@index([organizationId, endsAt])
+  @@map("maintenance_windows")
 }

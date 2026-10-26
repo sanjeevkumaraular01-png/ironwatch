@@ -95,6 +95,10 @@ export function useSocket() {
       queryClient.invalidateQueries({ queryKey: ['ipmi-status', data.assetId] });
     });
 
+    socketInstance.on('maintenance:changed', () => {
+      queryClient.invalidateQueries({ queryKey: ['maintenance'] });
+    });
+
     socketInstance.on('metrics:update', (data: { assetId: string }) => {
       queryClient.invalidateQueries({ queryKey: ['asset-metrics', data.assetId] });
       queryClient.invalidateQueries({ queryKey: ['asset', data.assetId] });
@@ -111,6 +115,7 @@ export function useSocket() {
         socketInstance.off('bmc:refreshed');
         socketInstance.off('bmc:power');
         socketInstance.off('metrics:update');
+        socketInstance.off('maintenance:changed');
       }
     };
   }, [isAuthenticated, accessToken, currentOrgId, queryClient]);
