@@ -359,6 +359,9 @@ export class AlertingService {
     const channel = await this.prisma.alertChannel.findFirst({ where: { id, organizationId: orgId } });
     if (!channel) throw new NotFoundException('Channel not found');
     await this.prisma.alertChannel.delete({ where: { id } });
+    // Rules must not keep pointing at a channel that is gone
+    const rules = await this.prisma.alertRule.findMany({ where: { organizationId: orgId, channelIds: { has: id } }, select: { id: true, channelIds: true } });
+    for (const r of rules) await this.prisma.alertRule.update({ where: { id: r.id }, data: { channelIds: r.channelIds.filter((c) => c !== id) } });
     return { message: 'Channel deleted' };
   }
 

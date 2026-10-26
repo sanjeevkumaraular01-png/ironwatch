@@ -50,8 +50,20 @@ export class ChecklistService {
     return { requireAdminMfa };
   }
 
+  /** Active rules that reach no active channel, in an organization where nobody gets alerts in the app either. */
+  private async silentRules(orgId: string): Promise<string[]> {
+    const [rules, channels, devices] = await Promise.all([
+      this.prisma.alertRule.findMany({ where: { organizationId: orgId, isActive: true }, select: { name: true, channelIds: true } }),
+      this.prisma.alertChannel.findMany({ where: { organizationId: orgId, isActive: true }, select: { id: true } }),
+      this.prisma.pushSubscription.count({ where: { organizationId: orgId } }).catch(() => 0),
+    ]);
+    if (devices > 0) return [];
+    const live = new Set(channels.map((c) => c.id));
+    return rules.filter((r) => !r.channelIds.some((id) => live.has(id))).map((r) => r.name);
+  }
+
   async run(orgId: string): Promise<{ checks: Check[]; serious: number; warnings: number; score: number }> {
-    const [publicBmcs, weak, admins, openKeys, attacks] = await Promise.all([
+    const [publicBmcs, weak, admins, openKeys, attacks, silentRules] = await Promise.all([
       this.publicBmcs(orgId),
       this.weakPasswords(orgId),
       this.prisma.organizationMember.findMany({
@@ -60,6 +72,7 @@ export class ChecklistService {
       }),
       this.prisma.apiKey.findMany({ where: { organizationId: orgId, revokedAt: null, allowedIps: { isEmpty: true } }, select: { name: true } }),
       this.prisma.securityEvent.count({ where: { organizationId: orgId, createdAt: { gt: new Date(Date.now() - 86_400_000) }, severity: { in: ['WARNING', 'ERROR', 'CRITICAL'] } } }).catch(() => 0),
+      this.silentRules(orgId),
     ]);
 
     const appUrl = process.env.APP_URL ?? process.env.PUBLIC_APP_URL ?? '';
@@ -75,6 +88,15 @@ export class ChecklistService {
     const offsite = !!process.env.OFFSITE_BACKUP_TARGET;
 
     const checks: Check[] = [
+      {
+        id: 'alerts-delivered',
+        severity: 'critical',
+        ok: silentRules.length === 0,
+        title: silentRules.length ? `${silentRules.length} alert rule${silentRules.length === 1 ? ' sends' : 's send'} to nobody` : 'Every alert rule reaches someone',
+        detail: 'A rule without a working channel fires silently: a server can go down and nobody is told. Add a Telegram, WhatsApp or email channel under Alerts → Channels and choose it in each rule.',
+        href: '/alerts',
+        items: silentRules,
+      },
       {
         id: 'public-bmc',
         severity: 'critical',

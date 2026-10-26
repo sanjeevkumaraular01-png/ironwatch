@@ -39,6 +39,13 @@ export class KvmController {
     return { ...withoutSecrets(session), wsPath: `/kvm/ws?sessionId=${session.id}&token=${session.token}` };
   }
 
+  @RequireAssetAction('kvm', 'assetId')
+  @Get('assets/:assetId/vnc')
+  @ApiOperation({ summary: 'Does this BMC offer VNC, or only its own web console?' })
+  vncCheck(@Param('assetId') assetId: string, @OrganizationId() orgId: string) {
+    return this.kvmService.vncCheck(assetId, orgId);
+  }
+
   @Get('sessions/:sessionId')
   @ApiOperation({ summary: 'Get KVM session details' })
   getSession(@Param('sessionId') sessionId: string) {

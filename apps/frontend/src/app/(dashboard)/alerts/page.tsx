@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Dialog from '@radix-ui/react-dialog';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   useAlerts,
   useAlertRules,
@@ -14,6 +15,7 @@ import {
   useResolveAlert,
   useCreateAlertRule,
   useDeleteAlertRule,
+  useUpdateAlertRule,
   useDeleteAlertChannel,
   useTestAlertChannel,
   type AlertChannel,
@@ -41,6 +43,8 @@ import {
   Send,
   MessageCircle,
   Zap,
+  BellOff,
+  Check,
 } from 'lucide-react';
 
 const SEVERITIES: AlertSeverity[] = ['INFO', 'WARNING', 'ERROR', 'CRITICAL'];
@@ -123,6 +127,7 @@ export default function AlertsPage() {
   const resolve = useResolveAlert();
   const createRule = useCreateAlertRule();
   const deleteRule = useDeleteAlertRule();
+  const updateRule = useUpdateAlertRule();
   const deleteChannel = useDeleteAlertChannel();
   const testChannel = useTestAlertChannel();
 
@@ -426,6 +431,21 @@ export default function AlertsPage() {
             </Dialog.Root>
           </div>
 
+          {(() => {
+            // Rules whose channels are all gone or switched off fire without telling anyone
+            const live = new Set(channels.filter((c) => c.enabled !== false).map((c) => c.id));
+            const silent = rules.filter((r) => r.enabled && !r.channels.some((id) => live.has(id)));
+            return silent.length > 0 ? (
+              <div className="mb-3 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm text-red-700 dark:text-red-300">
+                <BellOff className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  {silent.length} rule{silent.length === 1 ? ' sends' : 's send'} to nobody: if {silent.length === 1 ? 'it fires' : 'they fire'}, no one is told.{' '}
+                  {channels.length === 0 ? 'Add a channel on the Channels tab, then choose it with "Channels" on each rule.' : 'Choose a channel with "Channels" on each rule.'}
+                </span>
+              </div>
+            ) : null;
+          })()}
+
           {rules.length === 0 ? (
             <EmptyState icon={Settings} title="No alert rules" description="Create rules to get notified when metrics exceed thresholds." />
           ) : (
@@ -439,13 +459,52 @@ export default function AlertsPage() {
                       <p className="text-xs text-muted-foreground">
                         {describeRule(rule)}
                         {' · '}
-                        {rule.channels.length === 0
-                          ? 'no notifications'
-                          : rule.channels.map((id) => channels.find((c) => c.id === id)?.name ?? 'removed channel').join(', ')}
+                        {rule.channels.some((id) => channels.some((c) => c.id === id && c.enabled !== false)) ? (
+                          rule.channels.map((id) => channels.find((c) => c.id === id)?.name).filter(Boolean).join(', ')
+                        ) : (
+                          <span className="font-medium text-red-600 dark:text-red-400">sends to nobody</span>
+                        )}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger asChild>
+                        <button className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent">Channels</button>
+                      </DropdownMenu.Trigger>
+                      <DropdownMenu.Portal>
+                        <DropdownMenu.Content align="end" className="z-50 min-w-[200px] rounded-lg border border-border bg-popover p-1 shadow-lg">
+                          {channels.length === 0 ? (
+                            <p className="px-2.5 py-2 text-xs text-muted-foreground">No channels yet: add one on the Channels tab.</p>
+                          ) : (
+                            channels.map((ch) => {
+                              const on = rule.channels.includes(ch.id);
+                              return (
+                                <DropdownMenu.CheckboxItem
+                                  key={ch.id}
+                                  checked={on}
+                                  onSelect={(e) => e.preventDefault()}
+                                  onCheckedChange={(v) =>
+                                    updateRule.mutate(
+                                      {
+                                        id: rule.id,
+                                        // Ids of deleted channels are dropped on the way
+                                        data: { channels: v ? [...rule.channels.filter((c) => channels.some((x) => x.id === c)), ch.id] : rule.channels.filter((c) => c !== ch.id) },
+                                      },
+                                      { onSuccess: () => toast.success(v ? `${rule.name} now sends to ${ch.name}` : `${rule.name} no longer sends to ${ch.name}`) },
+                                    )
+                                  }
+                                  className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-sm text-foreground outline-none hover:bg-accent"
+                                >
+                                  <span className="flex h-4 w-4 items-center justify-center rounded border border-border">{on && <Check className="h-3 w-3 text-primary" />}</span>
+                                  {ch.name}
+                                </DropdownMenu.CheckboxItem>
+                              );
+                            })
+                          )}
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Portal>
+                    </DropdownMenu.Root>
                     <SeverityBadge severity={rule.severity} showIcon={false} />
                     <button
                       onClick={() => { if (confirm('Delete this rule?')) deleteRule.mutate(rule.id); }}

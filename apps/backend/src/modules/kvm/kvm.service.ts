@@ -34,6 +34,7 @@ export class KvmService {
   private readonly logger = new Logger(KvmService.name);
   // In-memory session store (use Redis in production)
   private readonly sessions = new Map<string, KvmSession>();
+  private readonly vncChecks = new Map<string, { at: number; result: { vnc: boolean; web: boolean; checked: boolean } }>();
   /** 'terminate' (sessionId, reason): the WebSocket proxy closes that console */
   readonly events = new EventEmitter();
 
@@ -63,6 +64,12 @@ export class KvmService {
       throw new BadGatewayException('The DC agent for this server is offline. Start the agent in that data center, then try again.');
     }
     if (!(await this.tunnel.probe(agentId, host, port, 4000))) {
+      // The BMC itself answers, only its VNC port is shut: it keeps its console inside its own web page
+      if (port === 5900 && (await this.tunnel.probe(agentId, host, 443, 4000))) {
+        throw new BadGatewayException(
+          `${host} answers, but it has no VNC console on port 5900 (common on Gigabyte / AMI and Supermicro BMCs). Use "Open BMC web console" for its own HTML5 console, or turn on VNC in the BMC's settings.`,
+        );
+      }
       throw new BadGatewayException(
         agentId
           ? `The DC agent cannot reach ${host}:${port}. Check the BMC IP, that its VNC/KVM service is on port ${port}, and that ${host} is inside the agent's allowed networks.`
@@ -102,6 +109,21 @@ export class KvmService {
     }).catch((err: unknown) => this.logger.warn(`Failed to log KVM session: ${err instanceof Error ? err.message : err}`));
 
     return session;
+  }
+
+  /** Whether this server's BMC offers VNC (IronWatch's console) or only its own web console. Kept 10 minutes. */
+  async vncCheck(assetId: string, orgId: string) {
+    const hit = this.vncChecks.get(assetId);
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.result;
+    const asset = await this.assetsService.findOne(assetId, orgId);
+    const host = (asset.ipmiAddress || asset.ipAddress)?.trim();
+    if (!host) return { vnc: false, web: false, checked: false };
+    const agentId = asset.agentId ?? null;
+    if (agentId && !this.tunnel.isOnline(agentId)) return { vnc: false, web: false, checked: false };
+    const [vnc, web] = await Promise.all([5900, 443].map((port) => this.tunnel.probe(agentId, host, port, 4000).catch(() => false)));
+    const result = { vnc, web, checked: true };
+    this.vncChecks.set(assetId, { at: Date.now(), result });
+    return result;
   }
 
   getSession(sessionId: string): KvmSession {

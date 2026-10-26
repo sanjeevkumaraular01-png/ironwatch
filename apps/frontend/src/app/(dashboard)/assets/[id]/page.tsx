@@ -950,6 +950,16 @@ function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] 
 }
 
 function KvmTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname: string; ipmiAddress?: string }) {
+  const { isEnabled } = useFeatures();
+  // Some BMCs (Gigabyte / AMI, Supermicro) have no VNC: their console lives only in their own web page
+  const { data: check } = useQuery({
+    queryKey: ['kvm-vnc', assetId],
+    queryFn: () => apiGet<{ vnc: boolean; web: boolean; checked: boolean }>(`/kvm/assets/${assetId}/vnc`),
+    enabled: !!ipmiAddress,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const noVnc = !!check?.checked && !check.vnc && check.web;
   return (
     <div className="rounded-xl border border-border bg-card p-5">
       <div className="mb-4 flex items-center gap-2">
@@ -958,9 +968,24 @@ function KvmTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname:
       </div>
       {ipmiAddress ? (
         <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            Launch a KVM session to access this server&apos;s console via {ipmiAddress}.
-          </p>
+          {noVnc ? (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
+              <p className="font-medium">This BMC has no VNC console (port 5900 is closed).</p>
+              <p className="mt-1 text-amber-800/80 dark:text-amber-200/80">
+                It keeps its console inside its own web page. Open the BMC web console, sign in, and start its HTML5 viewer (Gigabyte / AMI: Remote Control → Launch H5Viewer).
+                {!isEnabled('bmcWebConsole') && (
+                  <>
+                    {' '}The BMC web console is switched off: an administrator turns it on in{' '}
+                    <a href="/settings?tab=features" className="font-medium underline">Settings → Features</a>.
+                  </>
+                )}
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Launch a KVM session to access this server&apos;s console via {ipmiAddress}.
+            </p>
+          )}
           <div className="flex gap-3">
             <a
               href={`/kvm?asset=${assetId}`}
