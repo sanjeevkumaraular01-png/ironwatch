@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useAuthStore, useCurrentOrg } from '@/stores/auth.store';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
@@ -12,6 +12,7 @@ import { BlockedBanner } from '@/components/layout/blocked-banner';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   // Set by the persist middleware's onRehydrateStorage once localStorage has been read;
   // redirecting before that would bounce every deep link (and every reload) to /login.
@@ -74,7 +75,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           onMenuClick={() => setMobileSidebarOpen(!mobileSidebarOpen)}
         />
         <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
-          <FeatureGate>{children}</FeatureGate>
+          {/* Each page fades in when you open it */}
+          <div key={pathname} className="page-enter">
+            <FeatureGate>{children}</FeatureGate>
+          </div>
         </main>
       </div>
     </div>

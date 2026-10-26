@@ -475,3 +475,108 @@ html[data-lite] .holo-grid::before {
     z-index: -1;
   }
 }
+
+/* ───────────── Premium clean: applies to every page ───────────── */
+@layer utilities {
+  /* Tables: glassy sticky header, soft row hover */
+  .dark main table thead tr {
+    background: linear-gradient(180deg, hsl(222 45% 12% / 0.9), hsl(222 45% 10% / 0.6));
+  }
+  main table tbody tr {
+    transition: background-color 0.18s ease;
+  }
+  .dark main table tbody tr:hover {
+    background-color: hsl(var(--neon-cyan) / 0.05);
+  }
+
+  /* Inputs: a cyan halo when focused */
+  .dark main input:not([type='checkbox']):not([type='radio']):focus-visible,
+  .dark main select:focus-visible,
+  .dark main textarea:focus-visible,
+  .dark [role='dialog'] input:not([type='checkbox']):not([type='radio']):focus-visible,
+  .dark [role='dialog'] select:focus-visible,
+  .dark [role='dialog'] textarea:focus-visible {
+    outline: none;
+    border-color: hsl(var(--neon-cyan) / 0.7);
+    box-shadow: 0 0 0 3px hsl(var(--neon-cyan) / 0.15), 0 0 18px -6px hsl(var(--neon-cyan) / 0.6);
+  }
+
+  /* Primary buttons: cyan → violet sheen and glow on hover */
+  .dark main .bg-primary:is(button, a),
+  .dark [role='dialog'] .bg-primary:is(button, a) {
+    background-image: linear-gradient(110deg, hsl(var(--primary)), hsl(196 94% 56%) 55%, hsl(var(--neon-violet) / 0.85));
+    transition: box-shadow 0.2s ease, transform 0.2s var(--ease-out), opacity 0.2s;
+  }
+  .dark main .bg-primary:is(button, a):hover:not(:disabled),
+  .dark [role='dialog'] .bg-primary:is(button, a):hover:not(:disabled) {
+    box-shadow: 0 0 22px -4px hsl(var(--neon-cyan) / 0.7);
+    transform: translateY(-1px);
+  }
+  :is(button, a):active:not(:disabled) {
+    transform: translateY(0) scale(0.98);
+  }
+
+  /* Clickable cards lift a little */
+  .dark main a.bg-card,
+  .dark main button.bg-card {
+    transition: transform 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out), border-color 0.25s;
+  }
+  .dark main a.bg-card:hover,
+  .dark main button.bg-card:hover {
+    transform: translateY(-2px);
+    border-color: hsl(var(--neon-cyan) / 0.35);
+    box-shadow: 0 18px 40px -24px hsl(var(--neon-cyan) / 0.5);
+  }
+
+  /* Page titles */
+  main h1 {
+    letter-spacing: -0.02em;
+  }
+  .dark main h1 {
+    background: linear-gradient(90deg, hsl(210 40% 98%), hsl(196 80% 80%));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .dark main h1 svg {
+    color: hsl(var(--neon-cyan));
+    filter: drop-shadow(0 0 8px hsl(var(--neon-cyan) / 0.6));
+  }
+
+  /* Dialogs open with a soft scale */
+  /* only centred dialogs (side sheets and popovers keep their own motion) */
+  [role='dialog'][data-state='open'][class*='-translate-x-1/2'][class*='-translate-y-1/2'] {
+    animation: dialog-in 0.22s var(--ease-out);
+  }
+  @keyframes dialog-in {
+    from { opacity: 0; transform: translate(-50%, -48%) scale(0.97); }
+    to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  }
+  .dark [role='dialog'] {
+    box-shadow: 0 0 0 1px hsl(var(--neon-cyan) / 0.18), 0 30px 80px -20px hsl(224 90% 2% / 0.95), 0 0 60px -30px hsl(var(--neon-cyan) / 0.5);
+  }
+
+  /* Loading placeholders shimmer instead of blinking */
+  .dark .animate-pulse.bg-muted {
+    animation: none;
+    background: linear-gradient(90deg, hsl(var(--muted)) 0%, hsl(222 33% 20%) 50%, hsl(var(--muted)) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.4s ease-in-out infinite;
+  }
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+
+  /* Scrollbars pick up the accent */
+  .dark ::-webkit-scrollbar-thumb {
+    background: hsl(var(--neon-cyan) / 0.18);
+  }
+  .dark ::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--neon-cyan) / 0.35);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [role='dialog'][data-state='open'][class*='-translate-x-1/2'], .dark .animate-pulse.bg-muted { animation: none; }
+  }
+}

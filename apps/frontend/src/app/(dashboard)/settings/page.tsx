@@ -81,7 +81,6 @@ export default function SettingsPage() {
             { value: 'account', label: 'My account', icon: UserRound },
             { value: 'organization', label: 'Organization', icon: Building2 },
             { value: 'ldap', label: 'LDAP', icon: LogIn },
-            { value: 'saml', label: 'SAML SSO', icon: Shield },
             { value: 'notifications', label: 'Email / Notifications', icon: Mail },
             { value: 'security', label: 'Security', icon: Key },
             { value: 'features', label: 'Features', icon: ToggleRight },
@@ -108,9 +107,6 @@ export default function SettingsPage() {
             </Tabs.Content>
             <Tabs.Content value="ldap" className="mt-5">
               <LdapSettingsTab settings={settings} qc={qc} />
-            </Tabs.Content>
-            <Tabs.Content value="saml" className="mt-5">
-              <SamlSettingsTab settings={settings} qc={qc} />
             </Tabs.Content>
             <Tabs.Content value="notifications" className="mt-5">
               <NotificationSettingsTab settings={settings} qc={qc} />
@@ -283,87 +279,6 @@ function LdapSettingsTab({ settings, qc }: { settings?: OrgSettings; qc: ReturnT
   );
 }
 
-// SAML Settings
-const samlSchema = z.object({
-  enabled: z.boolean(),
-  entityId: z.string().optional(),
-  ssoUrl: z.string().optional(),
-  certificate: z.string().optional(),
-});
-
-function SamlSettingsTab({ settings, qc }: { settings?: OrgSettings; qc: ReturnType<typeof useQueryClient> }) {
-  const form = useForm({
-    resolver: zodResolver(samlSchema),
-    values: {
-      enabled: settings?.saml?.enabled ?? false,
-      entityId: settings?.saml?.entityId ?? '',
-      ssoUrl: settings?.saml?.ssoUrl ?? '',
-      certificate: settings?.saml?.certificate ?? '',
-    },
-  });
-
-  const save = useMutation({
-    mutationFn: (data: z.infer<typeof samlSchema>) => apiPatch(`/organizations/${settings?.id}`, { saml: data }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['org-settings'] }); toast.success('SAML settings saved'); },
-    onError: () => toast.error('Failed to save SAML settings'),
-  });
-
-  const enabled = form.watch('enabled');
-
-  return (
-    <SettingsCard title="SAML SSO Configuration" description="Configure SAML 2.0 single sign-on with your identity provider.">
-      <form onSubmit={form.handleSubmit((d) => save.mutate(d))} className="space-y-4">
-        <div className="flex items-center justify-between rounded-lg border border-border p-3">
-          <div>
-            <p className="text-sm font-medium text-foreground">Enable SAML SSO</p>
-            <p className="text-xs text-muted-foreground">Allow users to sign in via SAML identity provider</p>
-          </div>
-          <Switch.Root
-            checked={enabled}
-            onCheckedChange={(v) => form.setValue('enabled', v)}
-            className="relative h-6 w-11 rounded-full bg-muted data-[state=checked]:bg-primary transition-colors outline-none cursor-pointer"
-          >
-            <Switch.Thumb className="block h-5 w-5 rounded-full bg-white shadow transition-transform translate-x-0.5 data-[state=checked]:translate-x-5.5" />
-          </Switch.Root>
-        </div>
-        {enabled && (
-          <>
-            <SettingsField label="Entity ID / Audience">
-              <input {...form.register('entityId')} className="settings-input" placeholder="https://ironwatch.yourcompany.com" />
-            </SettingsField>
-            <SettingsField label="IdP SSO URL">
-              <input {...form.register('ssoUrl')} className="settings-input" placeholder="https://idp.yourcompany.com/sso/saml" />
-            </SettingsField>
-            <SettingsField label="IdP Certificate (PEM)">
-              <textarea
-                {...form.register('certificate')}
-                rows={6}
-                className="settings-input font-mono text-xs resize-none"
-                placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
-              />
-            </SettingsField>
-          </>
-        )}
-        <div className="flex gap-3">
-          {enabled && (
-            <button
-              type="button"
-              onClick={() => {
-                const ssoUrl = form.getValues().ssoUrl;
-                if (ssoUrl) window.open(ssoUrl, '_blank');
-                else toast.error('Enter the IdP SSO URL first');
-              }}
-              className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm text-foreground hover:bg-accent"
-            >
-              Test SSO
-            </button>
-          )}
-          <SaveButton isPending={save.isPending} />
-        </div>
-      </form>
-    </SettingsCard>
-  );
-}
 
 // Notification Settings
 const notifSchema = z.object({
