@@ -6,6 +6,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost } from '@/lib/api';
+import { useAgents, suggestAgent, isPrivateIpv4 } from '@/hooks/use-agents';
+import { AxiosError } from 'axios';
 import { EmptyState } from '@/components/ui/empty-state';
 import { toast } from 'sonner';
 import { formatDistanceToNow, format } from 'date-fns';
@@ -32,6 +34,8 @@ interface DiscoveryJob {
   startedAt?: string;
   completedAt?: string;
   createdAt: string;
+  errorMessage?: string;
+  viaAgent?: string;
 }
 
 interface DiscoveredHost {
@@ -39,15 +43,23 @@ interface DiscoveredHost {
   ipAddress: string;
   hostname?: string;
   type?: string;
+  model?: string;
   protocols: string[];
   isImported: boolean;
   assetId?: string;
 }
 
 const scanSchema = z.object({
-  cidr: z.string().min(1, 'CIDR range is required').regex(/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/, 'Invalid CIDR format (e.g. 192.168.1.0/24)'),
+  cidr: z.string().trim().min(1, 'Type the network to scan, e.g. 10.12.14.0/24').regex(/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/, 'Write it as address/size, e.g. 10.12.14.0/24'),
   protocols: z.array(z.string()).min(1, 'Select at least one protocol'),
+  agentId: z.string().optional(),
 });
+
+const serverReason = (err: unknown) => {
+  const d = err instanceof AxiosError ? (err.response?.data as { message?: string | string[]; errors?: string[] } | undefined) : undefined;
+  const m = d?.errors?.[0] ?? d?.message;
+  return (Array.isArray(m) ? m[0] : m) ?? (err instanceof Error ? err.message : 'unknown error');
+};
 type ScanFormData = z.infer<typeof scanSchema>;
 
 const PROTOCOLS = [
@@ -78,6 +90,8 @@ export default function DiscoveryPage() {
           startedAt: j.lastRunAt as string | undefined,
           completedAt: j.completedAt as string | undefined,
           createdAt: j.createdAt as string,
+          errorMessage: (j.errorMessage ?? undefined) as string | undefined,
+          viaAgent: (j.options as { agentId?: string } | undefined)?.agentId,
         })) as DiscoveryJob[],
       };
     },
@@ -95,9 +109,11 @@ export default function DiscoveryPage() {
           ipAddress: r.ipAddress as string,
           hostname: r.hostname as string | undefined,
           type: r.detectedType as string | undefined,
+          model: [r.vendor, r.model].filter(Boolean).join(' ') || undefined,
+          // Only what answered, not every protocol that was tried
           protocols: Array.isArray(r.protocols)
             ? r.protocols as string[]
-            : Object.keys(r.protocols as Record<string, unknown> ?? {}),
+            : Object.entries((r.protocols as Record<string, unknown>) ?? {}).filter(([, v]) => v === true).map(([k]) => k),
           isImported: !!r.importedAssetId,
           assetId: r.importedAssetId as string | undefined,
         })) as DiscoveredHost[],
@@ -113,6 +129,7 @@ export default function DiscoveryPage() {
         name: `Scan ${data.cidr}`,
         cidrRange: data.cidr,
         protocols: data.protocols.map((p) => p.toUpperCase()),
+        ...(data.agentId && { agentId: data.agentId }),
       });
       await apiPost(`/discovery/${job.id}/run`, {});
       return job;
@@ -120,9 +137,9 @@ export default function DiscoveryPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['discovery-jobs'] });
       toast.success('Discovery scan started');
-      form.reset({ cidr: '', protocols: ['icmp'] });
+      form.reset({ cidr: '', protocols: ['icmp'], agentId: '' });
     },
-    onError: () => toast.error('Failed to start scan'),
+    onError: (err) => toast.error(`Scan not started: ${serverReason(err)}`),
   });
 
   const importHost = useMutation({
@@ -137,8 +154,13 @@ export default function DiscoveryPage() {
 
   const form = useForm<ScanFormData>({
     resolver: zodResolver(scanSchema),
-    defaultValues: { cidr: '', protocols: ['icmp'] },
+    defaultValues: { cidr: '', protocols: ['icmp'], agentId: '' },
   });
+  const { data: agents } = useAgents();
+  const cidrBase = (form.watch('cidr') ?? '').trim().split('/')[0];
+  const agentId = form.watch('agentId');
+  const privateNet = isPrivateIpv4(cidrBase);
+  const suggested = suggestAgent(agents, cidrBase);
 
   const jobs = jobsData?.items ?? [];
   const results = resultsData?.items ?? [];
@@ -185,6 +207,40 @@ export default function DiscoveryPage() {
                 />
                 {form.formState.errors.cidr && (
                   <p className="text-xs text-red-500">{form.formState.errors.cidr.message}</p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="scan-through" className="text-sm font-medium text-foreground">Scan through</label>
+                <select
+                  id="scan-through"
+                  {...form.register('agentId')}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                >
+                  <option value="">This IronWatch server (public addresses)</option>
+                  {agents?.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      DC agent: {a.name}{a.online ? '' : ' (offline)'}
+                    </option>
+                  ))}
+                </select>
+                {privateNet && !agentId && (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                    {cidrBase} is a private address: choose the DC agent in that network.
+                    {suggested && (
+                      <>
+                        {' '}
+                        <button type="button" onClick={() => form.setValue('agentId', suggested.id)} className="font-medium underline">
+                          Use {suggested.name}
+                        </button>
+                      </>
+                    )}
+                  </p>
+                )}
+                {agentId && (
+                  <p className="text-xs text-muted-foreground">
+                    Through a DC agent IronWatch checks the BMC ports (443 web / Redfish, 5900 console) and recognises BMCs by their Redfish answer. Up to 1024 addresses per scan.
+                  </p>
                 )}
               </div>
 
@@ -283,7 +339,7 @@ export default function DiscoveryPage() {
                       </p>
                     )}
                     {job.status === 'FAILED' && (
-                      <p className="mt-1.5 text-xs text-red-500">Scan failed</p>
+                      <p className="mt-1.5 text-xs text-red-500">Scan failed{job.errorMessage ? `: ${job.errorMessage}` : ''}</p>
                     )}
                     {job.status === 'CANCELLED' && (
                       <p className="mt-1.5 text-xs text-muted-foreground">Scan cancelled</p>
@@ -320,7 +376,7 @@ export default function DiscoveryPage() {
                   <thead>
                     <tr className="border-b border-border">
                       <th className="pb-2 text-left font-medium text-muted-foreground">IP Address</th>
-                      <th className="pb-2 text-left font-medium text-muted-foreground">Hostname</th>
+                      <th className="pb-2 text-left font-medium text-muted-foreground">Hostname / model</th>
                       <th className="pb-2 text-left font-medium text-muted-foreground">Protocols</th>
                       <th className="pb-2 text-right font-medium text-muted-foreground">Action</th>
                     </tr>
@@ -329,7 +385,10 @@ export default function DiscoveryPage() {
                     {results.map((host) => (
                       <tr key={host.id} className="hover:bg-accent/30">
                         <td className="py-2.5 font-mono text-foreground">{host.ipAddress}</td>
-                        <td className="py-2.5 text-muted-foreground">{host.hostname || '—'}</td>
+                        <td className="py-2.5 text-muted-foreground">
+                          {host.hostname || host.model || '—'}
+                          {host.type === 'BMC' && <span className="ml-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">BMC</span>}
+                        </td>
                         <td className="py-2.5">
                           <div className="flex gap-1">
                             {host.protocols.map((p) => (

@@ -8,6 +8,7 @@ import { AssetType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ping, probePort, rmcpPing } from '../../common/utils/network.util';
 import { DiscoveryService } from './discovery.service';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
 
 interface ScanJobData {
   jobId: string;
@@ -16,7 +17,12 @@ interface ScanJobData {
   protocols: string[];
   timeout?: number;
   ports?: number[];
+  /** Scan through this DC agent (private networks): TCP checks only, no ping / IPMI / DNS */
+  agentId?: string;
 }
+
+/** Through a DC agent: the BMC web / Redfish port and the VNC console port */
+const AGENT_PORTS = [443, 5900];
 
 const MAX_HOSTS = 4096;
 const CONCURRENCY = 32;
@@ -41,11 +47,12 @@ function expandCidr(cidr: string): string[] {
   return hosts;
 }
 
-async function probeRedfish(ip: string, timeoutMs: number): Promise<{ vendor?: string; model?: string } | null> {
+async function probeRedfish(ip: string, timeoutMs: number, httpsAgent?: https.Agent): Promise<{ vendor?: string; model?: string } | null> {
   try {
     const res = await axios.get(`https://${ip}/redfish/v1`, {
       timeout: timeoutMs,
-      httpsAgent: new https.Agent({ rejectUnauthorized: false }),
+      httpsAgent: httpsAgent ?? new https.Agent({ rejectUnauthorized: false }),
+      proxy: false,
       validateStatus: () => true,
     });
     if (res.status >= 200 && res.status < 300 && res.data && typeof res.data === 'object' && 'RedfishVersion' in res.data) {
@@ -79,6 +86,7 @@ export class DiscoveryProcessor {
   constructor(
     private readonly prisma: PrismaService,
     private readonly discoveryService: DiscoveryService,
+    private readonly tunnel: AgentTunnelService,
   ) {}
 
   @Process('scan')
@@ -109,7 +117,7 @@ export class DiscoveryProcessor {
 
     await this.prisma.discoveryJob.update({
       where: { id: jobId },
-      data: { totalHosts: total, options: { timeout, ports: job.data.ports ?? [], progress: 0 } },
+      data: { totalHosts: total, options: { timeout, ports: job.data.ports ?? [], progress: 0, ...(job.data.agentId && { agentId: job.data.agentId }) } },
     });
 
     const reportProgress = async (force = false) => {
@@ -117,13 +125,49 @@ export class DiscoveryProcessor {
       if (!force && scanned % 16 !== 0) return;
       const progress = Math.min(100, Math.round((scanned / Math.max(1, total)) * 100));
       await this.prisma.discoveryJob
-        .update({ where: { id: jobId }, data: { discoveredHosts: discovered, options: { timeout, ports: job.data.ports ?? [], progress } } })
+        .update({ where: { id: jobId }, data: { discoveredHosts: discovered, options: { timeout, ports: job.data.ports ?? [], progress, ...(job.data.agentId && { agentId: job.data.agentId }) } } })
         .catch(() => undefined);
     };
 
+    const agentId = job.data.agentId;
+    if (agentId && !this.tunnel.isOnline(agentId)) {
+      await this.discoveryService.markJobFailed(jobId, 'The DC agent for this scan is offline. Start it in that data center and run the scan again.');
+      return;
+    }
+    const viaAgent = agentId ? this.tunnel.httpsAgentFor(agentId) : undefined;
+
     try {
-      await mapLimit(hosts, CONCURRENCY, async (ip) => {
+      await mapLimit(hosts, agentId ? 16 : CONCURRENCY, async (ip) => {
         try {
+          if (agentId) {
+            // Private network through the DC agent: what answers on the BMC ports, and is it Redfish?
+            const t = Math.min(timeout, 2500);
+            const open = await Promise.all(AGENT_PORTS.map((p) => this.tunnel.probe(agentId, ip, p, t)));
+            const openPorts = AGENT_PORTS.filter((_, i) => open[i]);
+            if (!openPorts.length) {
+              skipped++;
+              await reportProgress();
+              return;
+            }
+            const redfish = openPorts.includes(443) ? await probeRedfish(ip, Math.max(t, 6000), viaAgent) : null;
+            await this.prisma.discoveryResult.create({
+              data: {
+                jobId,
+                ipAddress: ip,
+                isOnline: true,
+                detectedType: redfish ? 'BMC' : 'UNKNOWN',
+                vendor: redfish?.vendor,
+                model: redfish?.model,
+                openPorts,
+                protocols: { redfish: !!redfish, https: openPorts.includes(443), vnc: openPorts.includes(5900) },
+                rawData: { via: 'dc-agent', agentId, ...(redfish && { redfish }) },
+                processedAt: new Date(),
+              },
+            });
+            discovered++;
+            await reportProgress();
+            return;
+          }
           const [rtt, ipmi] = await Promise.all([
             useIcmp ? ping(ip, timeout) : Promise.resolve(null),
             useIpmi ? rmcpPing(ip, timeout) : Promise.resolve(false),

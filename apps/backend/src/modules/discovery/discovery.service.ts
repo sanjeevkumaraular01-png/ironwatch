@@ -12,6 +12,20 @@ export interface CreateDiscoveryJobDto {
   protocols?: string[];
   timeout?: number;
   ports?: number[];
+  /** Scan a private network through this DC agent */
+  agentId?: string;
+}
+
+const ipNum = (ip: string) => ip.split('.').reduce((n, o) => n * 256 + Number(o), 0);
+/** Is every address of cidr inside net (both a.b.c.d/n)? */
+export function cidrWithin(cidr: string, net: string) {
+  const [a, pa] = cidr.split('/');
+  const [b, pb] = net.split('/');
+  const p1 = Number(pa ?? 32);
+  const p2 = Number(pb ?? 32);
+  if (p1 < p2) return false;
+  const size = 2 ** (32 - p2);
+  return Math.floor(ipNum(a) / size) === Math.floor(ipNum(b) / size);
 }
 
 @Injectable()
@@ -24,12 +38,23 @@ export class DiscoveryService {
   ) {}
 
   async createJob(orgId: string, dto: CreateDiscoveryJobDto, userId: string) {
-    // Scanning a private network from the cloud server would mean a direct route to it
-    const base = String(dto.cidrRange ?? '').split('/')[0].trim();
-    if (privateBmcRequiresAgent() && isPrivateAddress(base)) {
-      throw new BadRequestException(
-        `${dto.cidrRange} is a private network. Network discovery runs from this server and private BMC networks are reached only through DC agents; add those servers by IP under Assets and choose their DC agent.`,
-      );
+    const cidr = String(dto.cidrRange ?? '').trim();
+    if (!/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(cidr)) throw new BadRequestException('Enter the network to scan, e.g. 10.12.14.0/24');
+    const base = cidr.split('/')[0];
+    const prefix = Number(cidr.split('/')[1]);
+    let agentId: string | undefined;
+    if (dto.agentId) {
+      // Through a DC agent: only networks that agent is allowed to reach, at most 1024 addresses
+      const agent = await this.prisma.agent.findFirst({ where: { id: dto.agentId, organizationId: orgId }, select: { id: true, name: true, allowedNetworks: true } });
+      if (!agent) throw new BadRequestException('DC agent not found');
+      if (prefix < 22) throw new BadRequestException('Through a DC agent, scan at most a /22 (1024 addresses) at a time');
+      if (agent.allowedNetworks.length && !agent.allowedNetworks.some((n) => cidrWithin(cidr, n))) {
+        throw new BadRequestException(`DC agent "${agent.name}" may only reach ${agent.allowedNetworks.join(', ')}; ${cidr} is outside that`);
+      }
+      agentId = agent.id;
+    } else if (privateBmcRequiresAgent() && isPrivateAddress(base)) {
+      // Scanning a private network from the cloud server would mean a direct route to it
+      throw new BadRequestException(`${cidr} is a private network: choose the DC agent that sits in that network under "Scan through".`);
     }
     const validProtocols = new Set(Object.values(DiscoveryProtocol));
     const protocols = (dto.protocols ?? ['IPMI', 'REDFISH', 'SSH'])
@@ -39,20 +64,20 @@ export class DiscoveryService {
     const job = await this.prisma.discoveryJob.create({
       data: {
         name: dto.name,
-        cidrRange: dto.cidrRange,
+        cidrRange: cidr,
         protocols,
         status: 'PENDING',
         organizationId: orgId,
         createdById: userId,
-        options: { timeout: dto.timeout ?? 5000, ports: dto.ports ?? [623, 443, 22, 80] },
+        options: { timeout: dto.timeout ?? 5000, ports: dto.ports ?? [623, 443, 22, 80], ...(agentId && { agentId }) },
       },
     });
 
     return job;
   }
 
-  private jobOptions(job: { options: unknown }): { timeout?: number; ports?: number[]; queueJobId?: string } {
-    return (job.options ?? {}) as { timeout?: number; ports?: number[]; queueJobId?: string };
+  private jobOptions(job: { options: unknown }): { timeout?: number; ports?: number[]; queueJobId?: string; agentId?: string } {
+    return (job.options ?? {}) as { timeout?: number; ports?: number[]; queueJobId?: string; agentId?: string };
   }
 
   async runJob(id: string, orgId: string) {
@@ -78,6 +103,7 @@ export class DiscoveryService {
         protocols: job.protocols,
         timeout: opts.timeout ?? 5000,
         ports: opts.ports ?? [623, 443, 22, 80],
+        agentId: opts.agentId,
       },
       {
         attempts: 1,
@@ -203,10 +229,16 @@ export class DiscoveryService {
       return { assetId: result.importedAssetId, alreadyImported: true };
     }
 
+    const job = await this.prisma.discoveryJob.findUnique({ where: { id: result.jobId }, select: { options: true } });
+    const agentId = this.jobOptions(job ?? { options: {} }).agentId;
+    const isBmc = result.detectedType === 'BMC';
     const asset = await this.prisma.asset.create({
       data: {
-        hostname: result.hostname ?? result.ipAddress ?? 'unknown',
+        hostname: result.hostname ?? (isBmc && result.model ? `${result.model} ${result.ipAddress}` : result.ipAddress) ?? 'unknown',
         ipAddress: result.ipAddress ?? undefined,
+        // A BMC found by the scan is the server's management address, reached the way the scan reached it
+        ...(isBmc && { ipmiAddress: result.ipAddress ?? undefined }),
+        ...(agentId && { agentId }),
         assetType: result.detectedType ?? 'SERVER',
         vendor: result.vendor ?? undefined,
         model: result.model ?? undefined,
