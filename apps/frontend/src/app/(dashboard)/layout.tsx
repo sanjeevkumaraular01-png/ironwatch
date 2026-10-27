@@ -10,6 +10,7 @@ import { useSocket } from '@/hooks/use-socket';
 import { cn } from '@/lib/utils';
 import { BlockedBanner } from '@/components/layout/blocked-banner';
 import { MobileNav } from '@/components/layout/mobile-nav';
+import { AlertSoundWatcher } from '@/components/layout/alert-sound';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -86,6 +87,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </main>
       </div>
       <MobileNav onMore={() => setMobileSidebarOpen(true)} />
+      <AlertSoundWatcher />
     </div>
   );
 }

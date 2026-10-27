@@ -8,6 +8,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, Expand, Pause, Play, RadioTow
 import { apiGet } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useRecentAlerts } from '@/hooks/use-alerts';
+import { AlertSoundWatcher } from '@/components/layout/alert-sound';
 import { LocationsPanel, TopPowerPanel, useOverview } from '@/components/dashboard/overview-panels';
 import { CountUp, DataStream, FleetRadar, HoloBackdrop } from '@/components/dashboard/holo';
 
@@ -61,6 +62,7 @@ export default function NocWallPage() {
   return (
     <div className="dark holo-scope relative isolate min-h-screen overflow-hidden bg-[hsl(228_60%_4%)] px-6 py-5 text-foreground">
       <HoloBackdrop />
+      <AlertSoundWatcher />
 
       <header className="flex flex-wrap items-center gap-4">
         <div className="flex items-center gap-3">
