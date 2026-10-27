@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Logger, Optional } from '@nestjs/common';
+import { AssetsService } from '../assets/assets.service';
 import { InjectQueue } from '@nestjs/bull';
 import type { Queue } from 'bull';
 import { DiscoveryProtocol } from '@prisma/client';
@@ -35,6 +36,7 @@ export class DiscoveryService {
   constructor(
     private readonly prisma: PrismaService,
     @InjectQueue('discovery') private readonly discoveryQueue: Queue,
+    @Optional() private readonly assets?: AssetsService,
   ) {}
 
   async createJob(orgId: string, dto: CreateDiscoveryJobDto, userId: string) {
@@ -229,6 +231,15 @@ export class DiscoveryService {
       return { assetId: result.importedAssetId, alreadyImported: true };
     }
 
+    // Already in IronWatch (same BMC or IP): link to it instead of adding a duplicate
+    const existing = result.ipAddress
+      ? await this.prisma.asset.findFirst({ where: { organizationId: orgId, OR: [{ ipmiAddress: result.ipAddress }, { ipAddress: result.ipAddress }] }, select: { id: true, hostname: true } })
+      : null;
+    if (existing) {
+      await this.prisma.discoveryResult.update({ where: { id: resultId }, data: { importedAssetId: existing.id } });
+      return { assetId: existing.id, alreadyExists: true, hostname: existing.hostname };
+    }
+
     const job = await this.prisma.discoveryJob.findUnique({ where: { id: result.jobId }, select: { options: true } });
     const agentId = this.jobOptions(job ?? { options: {} }).agentId;
     const isBmc = result.detectedType === 'BMC';
@@ -242,7 +253,8 @@ export class DiscoveryService {
         assetType: result.detectedType ?? 'SERVER',
         vendor: result.vendor ?? undefined,
         model: result.model ?? undefined,
-        status: result.isOnline ? 'ONLINE' : 'OFFLINE',
+        // Not "Online" until IronWatch has read it with its BMC login
+        status: 'UNKNOWN',
         organizationId: orgId,
       },
     });
@@ -253,5 +265,37 @@ export class DiscoveryService {
     });
 
     return { assetId: asset.id };
+  }
+
+  /**
+   * Undo an import: deletes the servers this scan created, but only those nobody has worked on yet (no login,
+   * no hardware read). Servers that already existed and were only linked are never touched.
+   */
+  async removeImports(jobId: string, orgId: string, userId: string) {
+    await this.getJob(jobId, orgId);
+    const results = await this.prisma.discoveryResult.findMany({ where: { jobId, importedAssetId: { not: null } }, select: { id: true, importedAssetId: true, processedAt: true } });
+    let removed = 0;
+    const kept: string[] = [];
+    for (const r of results) {
+      const asset = await this.prisma.asset.findFirst({
+        where: { id: r.importedAssetId!, organizationId: orgId },
+        select: { id: true, hostname: true, createdAt: true, _count: { select: { credentials: true } }, hardwareInventory: { select: { assetId: true } } },
+      });
+      if (!asset) {
+        await this.prisma.discoveryResult.update({ where: { id: r.id }, data: { importedAssetId: null } });
+        continue;
+      }
+      const createdByScan = !!r.processedAt && asset.createdAt >= r.processedAt;
+      if (!createdByScan || asset._count.credentials > 0 || asset.hardwareInventory) {
+        kept.push(asset.hostname ?? asset.id);
+        continue;
+      }
+      if (this.assets) await this.assets.remove(asset.id, orgId, userId);
+      else await this.prisma.asset.delete({ where: { id: asset.id } });
+      await this.prisma.discoveryResult.update({ where: { id: r.id }, data: { importedAssetId: null } });
+      removed++;
+    }
+    this.logger.log(`Scan ${jobId}: removed ${removed} imported servers, kept ${kept.length}`);
+    return { removed, kept };
   }
 }

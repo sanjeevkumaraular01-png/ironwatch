@@ -73,6 +73,13 @@ export class DiscoveryController {
     return this.discoveryService.getResults(id, orgId, pagination);
   }
 
+  @Post(':id/remove-imports')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Delete the servers this scan imported that have no login or hardware data yet' })
+  removeImports(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser('sub') userId: string) {
+    return this.discoveryService.removeImports(id, orgId, userId);
+  }
+
   @Post('results/:resultId/import')
   @Roles(OrgRole.MEMBER)
   @ApiOperation({ summary: 'Import a discovered host as an asset' })

@@ -73,6 +73,16 @@ const PROTOCOLS = [
 export default function DiscoveryPage() {
   const [selectedJob, setSelectedJob] = useState<string | null>(null);
   const [importingAll, setImportingAll] = useState(false);
+  const removeImports = useMutation({
+    mutationFn: (jobId: string) => apiPost<{ removed: number; kept: string[] }>(`/discovery/${jobId}/remove-imports`),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['discovery-results', selectedJob] });
+      qc.invalidateQueries({ queryKey: ['assets'] });
+      qc.invalidateQueries({ queryKey: ['asset-stats'] });
+      toast.success(`Removed ${r.removed} server${r.removed === 1 ? '' : 's'} added by this scan${r.kept.length ? `; kept ${r.kept.length} that already have a login or hardware data (${r.kept.slice(0, 3).join(', ')})` : ''}`);
+    },
+    onError: (err) => toast.error(serverReason(err)),
+  });
   const qc = useQueryClient();
 
   const { data: jobsData, isLoading: jobsLoading } = useQuery({
@@ -150,11 +160,11 @@ export default function DiscoveryPage() {
   });
 
   const importHost = useMutation({
-    mutationFn: (hostId: string) => apiPost<void>(`/discovery/results/${hostId}/import`),
-    onSuccess: () => {
+    mutationFn: (hostId: string) => apiPost<{ alreadyExists?: boolean; hostname?: string }>(`/discovery/results/${hostId}/import`),
+    onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['discovery-results', selectedJob] });
       qc.invalidateQueries({ queryKey: ['assets'] });
-      toast.success('Host imported as asset');
+      toast.success(res?.alreadyExists ? `Already in IronWatch as ${res.hostname ?? 'a server'}: linked, not added twice` : 'Server added. Add its BMC login under Credentials.');
     },
     onError: () => toast.error('Import failed'),
   });
@@ -364,6 +374,19 @@ export default function DiscoveryPage() {
                 <h2 className="text-sm font-semibold text-foreground">
                   Scan Results ({results.length} hosts)
                 </h2>
+                {results.some((r) => r.isImported) && (
+                  <button
+                    onClick={() => {
+                      const n = results.filter((r) => r.isImported).length;
+                      if (confirm(`Remove the servers this scan added (${n})? Only servers without a BMC login or hardware data are removed; servers that were already in IronWatch stay.`)) removeImports.mutate(selectedJob);
+                    }}
+                    disabled={removeImports.isPending}
+                    className="ml-auto mr-2 flex items-center gap-1.5 rounded-lg border border-red-500/40 px-3 py-1.5 text-sm text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                  >
+                    {removeImports.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Remove imported servers
+                  </button>
+                )}
                 <button
                   onClick={async () => {
                     // Only recognised BMCs, one after another (other hosts may be switches, PDUs or anything)
