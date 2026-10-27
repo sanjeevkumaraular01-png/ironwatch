@@ -296,6 +296,15 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
     await this.detectLoginAttacks(ip, target);
   }
 
+  /** An address someone signed in from successfully in the last 30 days (the office, a home connection). */
+  private async knownAddress(ip: string) {
+    try {
+      return (await this.prisma.session.count({ where: { ipAddress: ip, lastSeenAt: { gte: minutesAgo(30 * 24 * 60) } } })) > 0;
+    } catch {
+      return false;
+    }
+  }
+
   private async detectLoginAttacks(ip: string | null, target: string) {
     const failTypes: SecurityEventType[] = ['LOGIN_FAILED', 'LOGIN_LOCKED'];
     if (ip) {
@@ -314,6 +323,21 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
           blockMinutes: SECURITY_RULES.loginBlockMin,
           dedupMinutes: SECURITY_RULES.loginBlockMin,
           metadata: { accounts: [...accounts].slice(0, 20) },
+        });
+      } else if (
+        recent.length >= SECURITY_RULES.bruteForceAttempts &&
+        recent.length < SECURITY_RULES.bruteForceAttempts * 3 &&
+        (await this.knownAddress(ip))
+      ) {
+        // Someone at the office mistyping their own password: the account lock (in sign-in) stops guessing,
+        // blocking the address would lock out everyone behind it. Many more tries still block it below.
+        await this.raiseIncident({
+          type: 'BRUTE_FORCE',
+          severity: 'WARNING',
+          ip,
+          target,
+          message: `${recent.length} wrong passwords for "${target}" from ${ip}, an address your team signs in from: the account is locked for a while, the address is not blocked`,
+          dedupMinutes: SECURITY_RULES.bruteForceWindowMin,
         });
       } else if (recent.length >= SECURITY_RULES.bruteForceAttempts) {
         await this.raiseIncident({

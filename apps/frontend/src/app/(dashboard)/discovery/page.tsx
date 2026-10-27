@@ -72,6 +72,7 @@ const PROTOCOLS = [
 
 export default function DiscoveryPage() {
   const [selectedJob, setSelectedJob] = useState<string | null>(null);
+  const [importingAll, setImportingAll] = useState(false);
   const qc = useQueryClient();
 
   const { data: jobsData, isLoading: jobsLoading } = useQuery({
@@ -102,9 +103,15 @@ export default function DiscoveryPage() {
   const { data: resultsData } = useQuery({
     queryKey: ['discovery-results', selectedJob],
     queryFn: async () => {
-      const res = await apiGet<{ items: Array<Record<string, unknown>> }>(`/discovery/${selectedJob}/results`);
+      // All pages: a scan finds up to 1024 hosts, the API gives at most 100 per page
+      const all: Array<Record<string, unknown>> = [];
+      for (let page = 1; page <= 20; page++) {
+        const res = await apiGet<{ items: Array<Record<string, unknown>>; totalPages?: number }>(`/discovery/${selectedJob}/results`, { page, limit: 100 });
+        all.push(...(res.items ?? []));
+        if (!res.totalPages || page >= res.totalPages) break;
+      }
       return {
-        items: (res.items ?? []).map((r) => ({
+        items: all.map((r) => ({
           id: r.id as string,
           ipAddress: r.ipAddress as string,
           hostname: r.hostname as string | undefined,
@@ -358,15 +365,30 @@ export default function DiscoveryPage() {
                   Scan Results ({results.length} hosts)
                 </h2>
                 <button
-                  onClick={() => {
-                    const unimported = results.filter((r) => !r.isImported);
-                    unimported.forEach((h) => importHost.mutate(h.id));
+                  onClick={async () => {
+                    // Only recognised BMCs, one after another (other hosts may be switches, PDUs or anything)
+                    const todo = results.filter((r) => !r.isImported && r.type === 'BMC');
+                    setImportingAll(true);
+                    let done = 0;
+                    try {
+                      for (const h of todo) {
+                        await apiPost(`/discovery/results/${h.id}/import`);
+                        done++;
+                      }
+                      toast.success(`${done} server${done === 1 ? '' : 's'} imported. Add each one's BMC login under Credentials.`);
+                    } catch (err) {
+                      toast.error(`Imported ${done} of ${todo.length}, then: ${serverReason(err)}`);
+                    } finally {
+                      setImportingAll(false);
+                      qc.invalidateQueries({ queryKey: ['discovery-results', selectedJob] });
+                      qc.invalidateQueries({ queryKey: ['assets'] });
+                    }
                   }}
-                  disabled={importHost.isPending || results.every((r) => r.isImported)}
+                  disabled={importingAll || !results.some((r) => !r.isImported && r.type === 'BMC')}
                   className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent transition-colors disabled:opacity-50"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  Import All
+                  {importingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                  Import all BMCs ({results.filter((r) => !r.isImported && r.type === 'BMC').length})
                 </button>
               </div>
               {results.length === 0 ? (

@@ -64,6 +64,34 @@ describe('SecurityService', () => {
       expect(notifications.sendAlert).not.toHaveBeenCalled();
     });
 
+    it('does not block an address the team signs in from: the account lock is enough', async () => {
+      const { prisma, svc } = setup();
+      (prisma as Record<string, unknown>).session = { count: jest.fn().mockResolvedValue(3) };
+      prisma.securityEvent.findMany
+        .mockResolvedValueOnce(Array.from({ length: 5 }, () => ({ target: 'sanjeeb.kumar@webyne.com' })))
+        .mockResolvedValueOnce([{ sourceIp: '150.129.234.34' }]);
+
+      await svc.recordLoginFailure({ identifier: 'Sanjeeb.kumar@webyne.com', ip: '150.129.234.34', reason: 'bad_password' });
+
+      const created = prisma.securityEvent.create.mock.calls.map((c) => c[0].data);
+      expect(created.map((d) => d.type)).toEqual(['LOGIN_FAILED', 'BRUTE_FORCE']);
+      expect(created[1].severity).toBe('WARNING');
+      expect(prisma.blockedIp.upsert).not.toHaveBeenCalled();
+      expect(svc.isBlocked('150.129.234.34')).toBe(false);
+    });
+
+    it('still blocks an address the team uses when the guessing goes on (15+ tries)', async () => {
+      const { prisma, svc } = setup();
+      (prisma as Record<string, unknown>).session = { count: jest.fn().mockResolvedValue(3) };
+      prisma.securityEvent.findMany
+        .mockResolvedValueOnce(Array.from({ length: 15 }, () => ({ target: 'admin' })))
+        .mockResolvedValueOnce([{ sourceIp: '150.129.234.35' }]);
+
+      await svc.recordLoginFailure({ identifier: 'admin', ip: '150.129.234.35', reason: 'bad_password' });
+
+      expect(prisma.blockedIp.upsert).toHaveBeenCalled();
+    });
+
     it('blocks the IP and alerts after 5 failed logins (brute force)', async () => {
       const { prisma, notifications, svc } = setup();
       prisma.securityEvent.findMany
