@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { AlertTriangle, Cpu, HardDrive, MemoryStick, Server, ShieldCheck } from 'lucide-react';
 import { InventoryShell, HealthPill } from '@/components/inventory/inventory-shell';
-import { useFirmwareGaps, useFleetSummary, ramText, WARRANTY_LABEL, type FleetSummary, type Health, type WarrantyBucket } from '@/hooks/use-fleet';
+import { useDiskRisks, useFirmwareGaps, useFleetSummary, ramText, WARRANTY_LABEL, type FleetSummary, type Health, type WarrantyBucket } from '@/hooks/use-fleet';
 
 const HEALTH_COLOR: Record<Health, string> = { OK: 'bg-emerald-500', Warning: 'bg-amber-500', Critical: 'bg-red-500', Unknown: 'bg-slate-400 dark:bg-slate-600' };
 const WARRANTY_COLOR: Record<WarrantyBucket, string> = {
@@ -90,6 +90,8 @@ function Overview({ s }: { s: FleetSummary }) {
         </Panel>
       </div>
 
+      <DiskRiskPanel />
+
       <FirmwarePanel />
 
       <div className="grid gap-5 lg:grid-cols-3">
@@ -120,6 +122,50 @@ function Overview({ s }: { s: FleetSummary }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Disks failing or wearing out across the fleet; hidden while every disk is healthy. */
+function DiskRiskPanel() {
+  const { data } = useDiskRisks();
+  if (!data?.length) return null;
+  const critical = data.filter((d) => d.level === 'critical').length;
+  return (
+    <section className={`rounded-xl border p-5 ${critical ? 'border-red-500/40 bg-red-500/5' : 'border-amber-500/40 bg-amber-500/5'}`}>
+      <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+        <HardDrive className={`h-4 w-4 ${critical ? 'text-red-500' : 'text-amber-500'}`} />
+        Disks at risk: {data.length}
+        {critical > 0 && <span className="text-xs font-medium text-red-600 dark:text-red-400">({critical} failing — replace soon)</span>}
+      </h2>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[640px] text-sm">
+          <thead className="text-left text-[11px] uppercase tracking-wider text-muted-foreground">
+            <tr>
+              <th className="py-1.5 pr-3">Server</th>
+              <th className="py-1.5 pr-3">Location</th>
+              <th className="py-1.5 pr-3">Disk</th>
+              <th className="py-1.5 pr-3">Serial</th>
+              <th className="py-1.5">Why</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {data.map((r) => (
+              <tr key={`${r.assetId}-${r.drive.serialNumber ?? r.drive.id}`}>
+                <td className="py-2 pr-3">
+                  <Link href={`/assets/${r.assetId}?tab=hardware`} className="font-medium text-foreground hover:text-primary">
+                    {r.hostname}
+                  </Link>
+                </td>
+                <td className="py-2 pr-3 text-xs text-muted-foreground">{[r.datacenter, r.rack && `Rack ${r.rack}`].filter(Boolean).join(' · ') || '—'}</td>
+                <td className="py-2 pr-3 text-xs">{[r.drive.name ?? r.drive.id, r.drive.capacityGB ? `${r.drive.capacityGB} GB` : null, r.drive.mediaType, r.drive.model].filter(Boolean).join(' · ')}</td>
+                <td className="py-2 pr-3 font-mono text-xs">{r.drive.serialNumber ?? '—'}</td>
+                <td className={`py-2 text-xs font-medium ${r.level === 'critical' ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}`}>{r.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 

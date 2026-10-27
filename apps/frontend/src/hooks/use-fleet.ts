@@ -200,6 +200,21 @@ export interface FirmwareGap {
   behind: Array<{ id: string; hostname: string; version: string }>;
 }
 
+export interface DiskRisk {
+  assetId: string;
+  hostname: string;
+  datacenter: string | null;
+  rack: string | null;
+  level: 'critical' | 'warning';
+  reason: string;
+  drive: { id: string; name: string | null; model: string | null; serialNumber: string | null; capacityGB: number | null; mediaType: string | null; lifeLeftPercent: number | null };
+}
+
+/** Disks that are failing or wearing out, from the latest inventory of every server. */
+export function useDiskRisks() {
+  return useQuery({ queryKey: ['fleet', 'disk-risks'], queryFn: () => apiGet<DiskRisk[]>('/inventory/disk-risks'), refetchInterval: 5 * 60_000 });
+}
+
 export function useFirmwareGaps() {
   return useQuery({ queryKey: ['fleet', 'firmware'], queryFn: () => apiGet<FirmwareGap[]>('/inventory/firmware') });
 }

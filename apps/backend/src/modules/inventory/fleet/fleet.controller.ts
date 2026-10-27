@@ -58,6 +58,12 @@ export class FleetController {
     return this.fleet.filterOptions(orgId);
   }
 
+  @Get('disk-risks')
+  @ApiOperation({ summary: 'Disks that are failing or wearing out, across the servers you can see' })
+  diskRisks(@OrganizationId() orgId: string) {
+    return this.fleet.diskRisks(orgId);
+  }
+
   @Get('firmware')
   @ApiOperation({ summary: 'Servers behind the newest BIOS/BMC firmware of their model' })
   firmware(@OrganizationId() orgId: string) {

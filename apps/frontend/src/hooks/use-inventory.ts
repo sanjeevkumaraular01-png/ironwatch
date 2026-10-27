@@ -55,6 +55,7 @@ export interface HwInventory {
     serialNumber: string | null;
     firmware: string | null;
     lifeLeftPercent: number | null;
+    failurePredicted?: boolean | null;
   })[];
   network: (Health & { id: string; name: string | null; mac: string | null; speedMbps: number | null; linkStatus: string | null; ipv4: string[]; vlanIds?: number[] })[];
   powerSupplies: (Health & { name: string | null; model: string | null; manufacturer: string | null; capacityW: number | null; serialNumber: string | null; firmware: string | null })[];

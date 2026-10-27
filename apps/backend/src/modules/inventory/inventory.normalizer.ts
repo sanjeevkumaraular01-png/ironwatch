@@ -63,6 +63,8 @@ export interface HwDrive extends HwHealth {
   serialNumber: string | null;
   firmware: string | null;
   lifeLeftPercent: number | null;
+  /** The drive (its SMART data) predicts it will fail */
+  failurePredicted?: boolean | null;
 }
 
 export interface HwController extends HwHealth {
@@ -262,6 +264,7 @@ export function normalizeDrive(r: R): HwDrive {
     serialNumber: str(r.SerialNumber),
     firmware: str(r.Revision) ?? str(r.FirmwareVersion),
     lifeLeftPercent: num(r.PredictedMediaLifeLeftPercent),
+    failurePredicted: typeof r.FailurePredicted === 'boolean' ? r.FailurePredicted : null,
   };
 }
 

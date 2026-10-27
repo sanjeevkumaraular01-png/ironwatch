@@ -75,8 +75,9 @@ function problems(inv: HwInventory): string[] {
   return [
     ...inv.memory.filter((m) => m.populated && bad(m.health)).map((m) => `Memory ${m.slot}: ${m.health}`),
     ...inv.processors.filter((p) => bad(p.health)).map((p) => `${p.socket ?? p.id}: ${p.health}`),
+    ...inv.drives.filter((d) => d.failurePredicted).map((d) => `${d.name ?? d.id}: predicts its own failure (SMART) — replace soon`),
     ...inv.drives.filter((d) => bad(d.health)).map((d) => `${d.name ?? d.id}: ${d.health}`),
-    ...inv.drives.filter((d) => d.lifeLeftPercent !== null && d.lifeLeftPercent < 10).map((d) => `${d.name ?? d.id}: ${d.lifeLeftPercent}% life left`),
+    ...inv.drives.filter((d) => d.lifeLeftPercent !== null && d.lifeLeftPercent <= 20).map((d) => `${d.name ?? d.id}: ${d.lifeLeftPercent}% life left`),
     ...inv.powerSupplies.filter((p) => bad(p.health)).map((p) => `${p.name ?? 'Power supply'}: ${p.health}`),
     ...inv.controllers.filter((c) => bad(c.health)).map((c) => `${c.model ?? c.id}: ${c.health}`),
   ];
@@ -355,10 +356,17 @@ export function HardwareInventory({
                 <td className={`${td} whitespace-nowrap`}>{d.capacityGB ? tb(d.capacityGB) : '—'}</td>
                 <td className={td}>{dash(d.mediaType)}</td>
                 <td className={td}>{dash(d.protocol)}</td>
-                <td className={td}>{d.lifeLeftPercent !== null ? `${d.lifeLeftPercent}%` : '—'}</td>
+                <td className={`${td} ${d.lifeLeftPercent !== null && d.lifeLeftPercent <= 5 ? 'font-semibold text-red-600 dark:text-red-400' : d.lifeLeftPercent !== null && d.lifeLeftPercent <= 20 ? 'text-amber-600 dark:text-amber-400' : ''}`}>{d.lifeLeftPercent !== null ? `${d.lifeLeftPercent}%` : '—'}</td>
                 <td className={`${td} ${mono}`}>{dash(d.serialNumber)}</td>
                 <td className={`${td} ${mono}`}>{dash(d.firmware)}</td>
-                <td className={td}><HealthBadge health={d.health} state={d.state} /></td>
+                <td className={td}>
+                  <HealthBadge health={d.health} state={d.state} />
+                  {d.failurePredicted && (
+                    <span className="ml-1.5 whitespace-nowrap rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-600 dark:text-red-400" title="The drive's SMART data predicts it will fail">
+                      Failure predicted
+                    </span>
+                  )}
+                </td>
               </tr>
             ))}
           </Table>

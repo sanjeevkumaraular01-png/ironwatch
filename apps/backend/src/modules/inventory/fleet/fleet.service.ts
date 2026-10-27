@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Tracked } from '../../../common/ops/ops-registry';
+import { driveRisks } from '../disk-health';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -49,6 +50,14 @@ export class FleetService {
       return toFleetRow(a, inv, a.hardwareInventory?.collectedAt ?? null, now);
     });
     return { rows, inventories };
+  }
+
+  /** Every disk at risk, worst first, from the latest inventory of each server. */
+  async diskRisks(orgId: string) {
+    const { rows, inventories } = await this.load(orgId);
+    return rows
+      .flatMap((r) => driveRisks(inventories.get(r.id)).map((risk) => ({ assetId: r.id, hostname: r.hostname, datacenter: r.datacenter, rack: r.rack, ...risk })))
+      .sort((x, y) => (x.level === y.level ? x.hostname.localeCompare(y.hostname) : x.level === 'critical' ? -1 : 1));
   }
 
   async summary(orgId: string) {

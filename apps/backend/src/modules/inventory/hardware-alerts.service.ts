@@ -5,6 +5,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MaintenanceService } from '../maintenance/maintenance.service';
+import type { HwInventory } from './inventory.normalizer';
+import { describeDisk, newDiskRisks } from './disk-health';
 import type { InventoryChange } from './inventory.history';
 
 /** Days before the warranty end on which IronWatch reminds (0 = the day it ends). */
@@ -82,6 +84,37 @@ export class HardwareAlertsService {
       timestamp: new Date(),
     });
     this.logger.log(`Hardware change on ${hostname}: ${changes.length} change(s), sent to ${sent} channel(s)`);
+  }
+
+  /** After an inventory read: announce disks that started failing or wearing out since the read before. */
+  async diskRisks(orgId: string, assetId: string, hostname: string, previous: Partial<HwInventory> | undefined, current: Partial<HwInventory>) {
+    const fresh = newDiskRisks(previous ?? null, current);
+    if (!fresh.length) return 0;
+    const critical = fresh.some((r) => r.level === 'critical');
+    const lines = fresh.map((r) => `${r.level === 'critical' ? '🔴' : '🟠'} ${describeDisk(r.drive)}: ${r.reason}`);
+    await this.prisma.eventLog
+      .create({
+        data: {
+          assetId,
+          source: 'SYSTEM',
+          severity: critical ? 'CRITICAL' : 'WARNING',
+          message: `Disk ${critical ? 'failing' : 'wearing out'}: ${fresh.map((r) => `${r.drive.name ?? r.drive.id} (${r.reason})`).join(', ')}`,
+          details: { disks: fresh } as unknown as Prisma.InputJsonValue,
+        },
+      })
+      .catch((e) => this.logger.warn(`Event log for disk risk failed: ${e}`));
+    // Planned work (e.g. the disk is being replaced): recorded, not announced
+    const facts = this.maintenance ? await this.prisma.asset.findUnique({ where: { id: assetId }, select: { id: true, customerId: true, datacenter: true, rack: true, tags: true } }) : null;
+    if (facts && (await this.maintenance?.windowFor(orgId, facts))) return 0;
+    return this.notifications.notifyOrganization(orgId, {
+      title: `${critical ? 'Disk failing' : 'Disk wearing out'} on ${hostname}`,
+      message: [...lines, critical ? 'Replace it soon and check that the data is backed up / the RAID can rebuild.' : 'Plan a replacement.'].join('\n'),
+      severity: critical ? 'CRITICAL' : 'WARNING',
+      assetId,
+      assetHostname: hostname,
+      ruleName: 'Disk health',
+      timestamp: new Date(),
+    });
   }
 
   /** Every morning at 09:00 IST: warranties ending in 90, 30, 7, 1 days or today, one message per organization. */

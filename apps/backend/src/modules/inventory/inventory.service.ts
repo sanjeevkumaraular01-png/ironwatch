@@ -252,6 +252,10 @@ export class InventoryService {
       update: { data: inv as unknown as Prisma.InputJsonValue, errors, collectedAt: new Date() },
     });
     await this.recordHistory(assetId, previous, inv, errors, orgId, asset.hostname ?? asset.ipmiAddress ?? assetId).catch((e) => this.logger.warn(`Inventory history for ${assetId} not saved: ${e instanceof Error ? e.message : e}`));
+    // A disk that started failing or wearing out since the last read
+    await this.alerts
+      .diskRisks(orgId, assetId, asset.hostname ?? asset.ipmiAddress ?? assetId, previous?.data as Partial<HwInventory> | undefined, inv)
+      .catch((e) => this.logger.warn(`Disk warning for ${assetId} failed: ${e instanceof Error ? e.message : e}`));
 
     // Fill in identity fields the user left empty; never overwrite what they typed
     const s = inv.system;

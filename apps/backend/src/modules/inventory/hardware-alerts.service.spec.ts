@@ -45,4 +45,18 @@ describe('hardware and warranty alerts', () => {
     expect(events).toHaveLength(1);
     expect(notifyOrganization).not.toHaveBeenCalled();
   });
+
+  it('announces a disk that started failing, once', async () => {
+    const notifyOrganization = jest.fn(async () => 1);
+    const events: unknown[] = [];
+    const prisma = { eventLog: { create: async (q: unknown) => events.push(q) } };
+    const svc = new HardwareAlertsService(prisma as never, { notifyOrganization } as never);
+    const healthy = { drives: [{ id: 'Disk.1', name: 'Disk 1', serialNumber: 'WX1', capacityGB: 4000, mediaType: 'HDD', health: 'OK', state: 'Enabled' }] } as never;
+    const failing = { drives: [{ id: 'Disk.1', name: 'Disk 1', serialNumber: 'WX1', capacityGB: 4000, mediaType: 'HDD', health: 'OK', state: 'Enabled', failurePredicted: true }] } as never;
+    await svc.diskRisks('o1', 'a1', 'gpu-07', healthy, failing);
+    await svc.diskRisks('o1', 'a1', 'gpu-07', failing, failing);
+    expect(notifyOrganization).toHaveBeenCalledTimes(1);
+    expect(notifyOrganization).toHaveBeenCalledWith('o1', expect.objectContaining({ title: 'Disk failing on gpu-07', severity: 'CRITICAL', assetId: 'a1' }));
+    expect(events).toHaveLength(1);
+  });
 });
