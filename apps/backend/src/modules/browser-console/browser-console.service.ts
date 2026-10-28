@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { KvmService } from '../kvm/kvm.service';
+import { CredentialsService } from '../assets/credentials.service';
 import { CdpBrowser } from './cdp';
 import { FEATURE_DEFAULTS } from '../organizations/organizations.service';
 
@@ -15,6 +16,41 @@ export const BMC_PORTS = new Set([80, 443, 5900, 5901, 5902, 5120, 5123, 5124, 5
 const SESSION_MINUTES = Number(process.env.CONSOLE_SESSION_MINUTES || 30);
 /** A browser whose viewer closed is wiped after this long, unless someone reconnects. */
 const IDLE_RELEASE_MS = 90_000;
+
+/**
+ * Runs inside the BMC's login page: finds the visible password field (also in same-site frames), fills the user
+ * name field before it and the password, and submits. Works on the common BMC login pages without vendor code.
+ */
+const FILL_LOGIN = `function (user, pass) {
+  const visible = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const docs = [document];
+  for (const f of document.querySelectorAll('iframe,frame')) { try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {} }
+  for (const doc of docs) {
+    const pw = [...doc.querySelectorAll('input[type=password]')].find(visible);
+    if (!pw) continue;
+    if (pw.dataset.ironwatch === 'filled') return 'filled';
+    const fields = [...doc.querySelectorAll('input')].filter((e) => visible(e) && /^(text|email|)$/.test(e.type));
+    const name = fields.filter((e) => e.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING).pop() || fields[0];
+    const set = (el, v) => {
+      const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
+      d.set.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    if (name) set(name, user);
+    set(pw, pass);
+    pw.dataset.ironwatch = 'filled';
+    const scope = pw.form || doc;
+    const btn = [...scope.querySelectorAll('button,input[type=submit],input[type=button],a')].find((b) => visible(b) && /log ?in|sign ?in|submit|ok/i.test((b.innerText || b.value || b.id || b.className || '') + ''));
+    setTimeout(() => {
+      if (btn) btn.click();
+      else if (pw.form) pw.form.requestSubmit ? pw.form.requestSubmit() : pw.form.submit();
+      else pw.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+    }, 300);
+    return 'filled';
+  }
+  return 'no-form';
+}`;
 
 interface Slot {
   name: string;
@@ -53,6 +89,7 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     private readonly access: AccessService,
     private readonly tunnel: AgentTunnelService,
     private readonly kvm: KvmService,
+    private readonly credentials: CredentialsService,
   ) {}
 
   onModuleInit() {
@@ -128,9 +165,13 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     const endsAt = mine?.session?.endsAt ?? new Date(Date.now() + SESSION_MINUTES * 60_000);
     const kvmSession = this.kvm.createLocalSession({ assetId, orgId, userId, host: ip, port: 5900, stopAt: endsAt });
     slot.session = { kvmSessionId: kvmSession.id, assetId, orgId, userId, bmcHost, agentId: asset.agentId, endsAt, viewers: 0 };
-    if (!mine) await this.navigate(browser, `https://${bmcHost}/`);
+    let autoSignIn = false;
+    if (!mine) {
+      await this.navigate(browser, `https://${bmcHost}/`);
+      autoSignIn = await this.startAutoSignIn(browser, asset, slot);
+    }
     this.logger.log(`Universal console for ${asset.hostname ?? assetId} in ${slot.name} by user ${userId}`);
-    return { sessionId: kvmSession.id, wsPath: `/kvm/ws?sessionId=${kvmSession.id}&token=${kvmSession.token}`, endsAt, server: asset.hostname, bmc: bmcHost };
+    return { sessionId: kvmSession.id, wsPath: `/kvm/ws?sessionId=${kvmSession.id}&token=${kvmSession.token}`, endsAt, server: asset.hostname, bmc: bmcHost, autoSignIn };
   }
 
   /** Ends a session (the person pressed End); only its owner or an unrestricted user. */
@@ -177,6 +218,38 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
       }
     }
     throw new ServiceUnavailableException('The console browser did not restart');
+  }
+
+  /**
+   * Signs in to the BMC's login page with the login saved for this server, inside the console browser: the
+   * password never reaches the person's screen or computer. Only for people who may manage the server (the
+   * BMC web page gives full control); others sign in themselves. Runs in the background for up to 30 s.
+   */
+  private async startAutoSignIn(browser: CdpBrowser, asset: { id: string; customerId: string | null; datacenter: string | null; rack: string | null; tags: string[]; suspendedAt: Date | null }, slot: Slot) {
+    try {
+      await this.access.assertCan(asset, 'manage');
+    } catch {
+      return false;
+    }
+    const creds = await this.credentials.findByAsset(asset.id);
+    const cred = creds.find((c) => c.type === 'REDFISH' && c.username) ?? creds.find((c) => c.type === 'IPMI' && c.username);
+    if (!cred?.username) return false;
+    const session = slot.session;
+    void (async () => {
+      const password = await this.credentials.decryptPassword(cred.id);
+      const script = `(${FILL_LOGIN})(${JSON.stringify(cred.username)}, ${JSON.stringify(password)})`;
+      for (let i = 0; i < 30 && slot.session === session; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const page = (await browser.targets().catch(() => [])).find((t) => t.type === 'page');
+        if (!page) continue;
+        const res = (await browser.pageCommand(page, 'Runtime.evaluate', { expression: script, returnByValue: true }).catch(() => null)) as { result?: { value?: string } } | null;
+        if (res?.result?.value === 'filled') {
+          this.logger.log(`Universal console: signed in to the BMC of ${asset.id} with its saved login`);
+          return;
+        }
+      }
+    })().catch(() => undefined);
+    return true;
   }
 
   private async navigate(browser: CdpBrowser, url: string) {

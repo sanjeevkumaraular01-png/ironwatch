@@ -39,7 +39,7 @@ export default function UniversalConsolePage() {
   const sessionRef = useRef<string | null>(null);
   const [state, setState] = useState<'opening' | 'connected' | 'closed' | 'error'>('opening');
   const [error, setError] = useState('');
-  const [info, setInfo] = useState<{ server: string | null; bmc: string; endsAt: number } | null>(null);
+  const [info, setInfo] = useState<{ server: string | null; bmc: string; endsAt: number; autoSignIn: boolean; openedAt: number } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [paste, setPaste] = useState('');
   const [showPaste, setShowPaste] = useState(false);
@@ -48,9 +48,9 @@ export default function UniversalConsolePage() {
     setState('opening');
     setError('');
     try {
-      const s = await apiPost<{ sessionId: string; wsPath: string; endsAt: string; server: string | null; bmc: string }>(`/browser-console/assets/${assetId}/session`, undefined, { timeout: 60_000 });
+      const s = await apiPost<{ sessionId: string; wsPath: string; endsAt: string; server: string | null; bmc: string; autoSignIn?: boolean }>(`/browser-console/assets/${assetId}/session`, undefined, { timeout: 60_000 });
       sessionRef.current = s.sessionId;
-      setInfo({ server: s.server, bmc: s.bmc, endsAt: new Date(s.endsAt).getTime() });
+      setInfo({ server: s.server, bmc: s.bmc, endsAt: new Date(s.endsAt).getTime(), autoSignIn: !!s.autoSignIn, openedAt: Date.now() });
       const { default: RFB } = await import('@novnc/novnc/lib/rfb');
       if (!screenRef.current) return;
       screenRef.current.innerHTML = '';
@@ -126,6 +126,12 @@ export default function UniversalConsolePage() {
           )}
         </div>
       </header>
+
+      {info?.autoSignIn && state === 'connected' && now - info.openedAt < 60_000 && (
+        <div className="border-b border-white/10 bg-primary/10 px-3 py-1.5 text-xs text-primary">
+          IronWatch signs in to the BMC with this server&apos;s saved login. Then open its console (Dell: Virtual Console · HPE: Remote Console · Supermicro: iKVM/HTML5 · Lenovo: Remote Console · Gigabyte / Hexadata: H5Viewer).
+        </div>
+      )}
 
       {showPaste && state === 'connected' && (
         <div className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-white/5 px-3 py-2 text-xs">
