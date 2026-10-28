@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import * as dns from 'dns/promises';
 import * as http from 'http';
 import * as net from 'net';
@@ -8,6 +8,7 @@ import { AccessService } from '../../common/access/access.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { KvmService } from '../kvm/kvm.service';
 import { CdpBrowser } from './cdp';
+import { FEATURE_DEFAULTS } from '../organizations/organizations.service';
 
 /** Ports a console browser may open on its BMC: web UI, HTML5 console / virtual media ports of the common vendors. */
 export const BMC_PORTS = new Set([80, 443, 5900, 5901, 5902, 5120, 5123, 5124, 5127, 7578, 7582, 8443, 17988, 17990]);
@@ -89,6 +90,12 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
   /** Opens the server's BMC web page in a free browser and returns the viewer connection. */
   async open(assetId: string, orgId: string, userId: string) {
     if (!this.slots.length) throw new ServiceUnavailableException('The universal console is not set up on this IronWatch server');
+    // Switch in Settings → Features
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+    const features = ((org?.settings as { features?: Record<string, boolean> } | null)?.features ?? {}) as Record<string, boolean>;
+    if (!(features.universalConsole ?? FEATURE_DEFAULTS.universalConsole)) {
+      throw new ForbiddenException('The universal console is turned off for this organization. Switch it on under Settings → Features.');
+    }
     const asset = await this.prisma.asset.findFirst({
       where: { id: assetId, organizationId: orgId },
       select: { id: true, hostname: true, ipmiAddress: true, agentId: true, customerId: true, datacenter: true, rack: true, tags: true, suspendedAt: true },

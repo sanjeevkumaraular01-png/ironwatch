@@ -34,6 +34,8 @@ export const FEATURE_DEFAULTS = {
   kvm: true,
   // Opening the BMC's own web interface through IronWatch (off: KVM only)
   bmcWebConsole: false,
+  // Any vendor's BMC console in an IronWatch browser (Universal console)
+  universalConsole: true,
   virtualMedia: false,
   vmware: false,
   proxmox: false,

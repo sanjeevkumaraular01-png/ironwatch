@@ -1009,7 +1009,7 @@ function KvmTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname:
               assetId={assetId}
               className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent transition-colors disabled:opacity-60"
             />
-            {!!universal?.browsers && (
+            {!!universal?.browsers && isEnabled('universalConsole') && (
               <a
                 href={`/console/${assetId}`}
                 target="_blank"
