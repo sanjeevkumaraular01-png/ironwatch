@@ -132,7 +132,15 @@ export class PortalController {
     const host = (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0].trim() || req.headers.host || 'localhost';
     const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0].trim() || req.protocol || 'https';
     const origin = process.env.PUBLIC_APP_URL?.trim().replace(/\/+$/, '') || `${proto}://${host}`;
-    const share = await this.shares.create(id, orgId, user.sub, origin);
-    return { url: share.url, minutes: share.minutes };
+    try {
+      const share = await this.shares.create(id, orgId, user.sub, origin);
+      return { url: share.url, minutes: share.minutes };
+    } catch (err) {
+      // Customers get a plain answer, not staff set-up steps
+      if ((err as { response?: { code?: string } }).response?.code === 'CONSOLE_NOT_READY') {
+        throw new BadRequestException('The online console is not available for this server yet. Please contact Webyne support if you need console access now.');
+      }
+      throw err;
+    }
   }
 }

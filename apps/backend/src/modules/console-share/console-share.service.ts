@@ -32,7 +32,10 @@ export class ConsoleShareService {
     if (!(asset.ipmiAddress || asset.ipAddress)) throw new BadRequestException('This server has no BMC address');
     const vnc = (await this.credentials.findByAsset(assetId)).find((c) => c.type === 'VNC');
     if (!vnc) {
-      throw new BadRequestException("Save the BMC's VNC password first (Credentials tab → type VNC, port 5901 for Dell iDRAC). IronWatch enters it for the customer.");
+      throw new BadRequestException({
+        message: "Customers cannot open this server's console yet: it needs the BMC's VNC password saved (Credentials → VNC, Dell iDRAC port 5901). BMCs without VNC (Supermicro, Gigabyte, HPE, Lenovo) get the customer console in a later update; staff can use Universal console now.",
+        code: 'CONSOLE_NOT_READY',
+      });
     }
     const token = randomBytes(24).toString('base64url');
     const row = await this.prisma.consoleShare.create({
