@@ -81,6 +81,8 @@ export class KvmService {
     }
     // The port is open, but some BMCs (Supermicro) run their own encrypted console there, not VNC
     if (port === 5900 && !(await this.speaksVnc(agentId, host, port))) {
+      // Remember it at once, so the KVM tab stops offering the VNC console for this server
+      this.vncChecks.set(assetId, { at: Date.now(), result: { vnc: false, web: true, checked: true } });
       throw new BadGatewayException(`${host}:${port} is the BMC's own encrypted console, not VNC (Supermicro and some others). Use "Universal console" for it.`);
     }
 

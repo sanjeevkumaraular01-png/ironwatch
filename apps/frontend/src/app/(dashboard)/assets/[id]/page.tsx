@@ -998,13 +998,16 @@ function KvmTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname:
             </p>
           )}
           <div className="flex gap-3">
-            <a
-              href={`/kvm?asset=${assetId}`}
-              className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity"
-            >
-              <Monitor className="h-4 w-4" />
-              Launch KVM Console
-            </a>
+            {/* A BMC without VNC (Supermicro, HPE, Lenovo, Gigabyte) cannot use this one: Universal console instead */}
+            {!noVnc && (
+              <a
+                href={`/kvm?asset=${assetId}`}
+                className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity"
+              >
+                <Monitor className="h-4 w-4" />
+                Launch KVM Console
+              </a>
+            )}
             <OpenBmcConsoleButton
               assetId={assetId}
               className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent transition-colors disabled:opacity-60"
