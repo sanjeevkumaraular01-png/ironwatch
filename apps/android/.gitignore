@@ -1,0 +1,8 @@
+.gradle/
+build/
+app/build/
+local.properties
+# Firebase config and signing keys stay off git
+app/google-services.json
+*.jks
+keystore.properties

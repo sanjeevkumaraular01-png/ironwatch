@@ -92,6 +92,7 @@ export function MobileAppSettings() {
 
   return (
     <div className="grid gap-5 lg:grid-cols-2">
+      <AndroidAppCard />
       {/* Install */}
       <section className="rounded-xl border border-border bg-card p-5">
         <div className="flex items-start gap-3">
@@ -233,5 +234,69 @@ export function MobileAppSettings() {
         </section>
       )}
     </div>
+  );
+}
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+/** Where the backend serves /uploads (same origin behind nginx). */
+const uploadsBase = () => (/^https?:\/\//.test(API_URL) ? API_URL.replace(/\/api\/v1\/?$/, '') : '');
+
+interface AndroidBuild {
+  versionName: string;
+  size: number;
+  push: boolean;
+  builtAt: string;
+}
+
+/** The Android app (APK): download link, or the installed version when this page runs inside the app. */
+function AndroidAppCard() {
+  const inApp = typeof navigator !== 'undefined' && /IronWatchAndroid\//.test(navigator.userAgent);
+  const appVersion = inApp ? navigator.userAgent.match(/IronWatchAndroid\/([\w.]+)/)?.[1] : null;
+  const { data } = useQuery({
+    queryKey: ['android-build'],
+    queryFn: async () => {
+      const r = await fetch(`${uploadsBase()}/uploads/mobile/android.json`, { cache: 'no-store' });
+      return r.ok ? ((await r.json()) as AndroidBuild) : null;
+    },
+    retry: false,
+  });
+  return (
+    <section className="rounded-xl border border-border bg-card p-5 lg:col-span-2">
+      <div className="flex flex-wrap items-start gap-4">
+        <Smartphone className="mt-0.5 h-5 w-5 text-primary" />
+        <div className="min-w-0 flex-1">
+          <h2 className="font-semibold text-foreground">Android app</h2>
+          {inApp ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              You are using the IronWatch Android app{appVersion ? ` ${appVersion}` : ''}.
+              {data && appVersion && data.versionName !== appVersion && <> A newer version ({data.versionName}) is available below.</>}
+            </p>
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">
+              The IronWatch app for Android phones: opens straight into IronWatch, saves reports to Downloads{data?.push ? ', and shows alerts as notifications with an alarm sound for critical ones' : ''}.
+            </p>
+          )}
+          {data ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <a
+                href={`${uploadsBase()}/uploads/mobile/ironwatch.apk`}
+                download="IronWatch.apk"
+                className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+              >
+                <Download className="h-4 w-4" /> Download Android app ({data.versionName}, {Math.round(data.size / 1024 / 1024 * 10) / 10} MB)
+              </a>
+              <span className="text-xs text-muted-foreground">Built {formatDistanceToNow(new Date(data.builtAt), { addSuffix: true })}</span>
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">No Android build published yet.</p>
+          )}
+          {!inApp && data && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              On the phone: open this page, tap Download, open the file and allow &quot;Install unknown apps&quot; for the browser when Android asks. Updates install the same way over the old version.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
