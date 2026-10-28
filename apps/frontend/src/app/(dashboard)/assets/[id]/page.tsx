@@ -97,7 +97,18 @@ export default function AssetDetailPage() {
     try {
       const res = await powerAction.mutateAsync({ assetId: id, action });
       // A slow BMC: the confirmation arrives later as a live notice
-      if (res?.pending) return void toast.info(res.message);
+      if (res?.pending) {
+        toast.info(res.message);
+        // If the live answer does not arrive (phone asleep, connection dropped), ask the BMC itself a bit later
+        setTimeout(() => {
+          apiGet<{ powerState?: string }>(`/ipmi/${id}/status`, { fresh: 1 })
+            .then((s) => {
+              if (s.powerState && s.powerState !== 'unknown') toast.success(`${asset?.hostname ?? 'Server'}: power is now ${s.powerState.toUpperCase()}`);
+            })
+            .catch(() => undefined);
+        }, 40_000);
+        return;
+      }
       toast.success(/already/i.test(res?.message ?? '') ? res.message : `Power ${action} command sent to ${asset?.hostname}`);
     } catch {
       // The app-wide mutation handler already shows the server's reason; a second toast only repeats it

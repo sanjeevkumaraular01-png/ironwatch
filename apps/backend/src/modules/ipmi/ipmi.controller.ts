@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Logger, Optional, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
 import { IpmiService } from './ipmi.service';
@@ -9,6 +9,7 @@ import { RequireAssetAction } from '../../common/access/asset-action.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { EventsGateway } from '../events/events.gateway';
 import { BmcReadCache } from './bmc-read-cache';
+import { PrismaService } from '../../prisma/prisma.service';
 
 /** A power command answers within this time; a slower BMC finishes in the background and the result is pushed live. */
 const POWER_WAIT_MS = 6_000;
@@ -17,11 +18,23 @@ const POWER_WAIT_MS = 6_000;
 @ApiBearerAuth('JWT-auth')
 @Controller('ipmi')
 export class IpmiController {
+  private readonly logger = new Logger(IpmiController.name);
+
   constructor(
     private readonly ipmiService: IpmiService,
     private readonly cache: BmcReadCache,
     private readonly events: EventsGateway,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
+
+  /** The BMC's final answer to a power command, kept on the server's Events (never lost when nobody is watching). */
+  private record(assetId: string, action: string, ok: boolean, message: string) {
+    const what = action.replace(/^power_/, 'power ').replace(/_/g, ' ');
+    this.logger.log(`Power command ${what} on ${assetId}: ${ok ? 'confirmed' : 'failed'}${message ? ` (${message.slice(0, 160)})` : ''}`);
+    void this.prisma?.eventLog
+      .create({ data: { assetId, source: 'SYSTEM', severity: ok ? 'INFO' : 'WARNING', message: ok ? `Power command "${what}" confirmed by the BMC` : `Power command "${what}" failed: ${message.slice(0, 300)}` } })
+      .catch(() => undefined);
+  }
 
   /**
    * Runs a power command; if the BMC is slow, answers "sent" and tells the person the outcome over the live
@@ -29,7 +42,16 @@ export class IpmiController {
    */
   private async power(assetId: string, orgId: string, userId: string, action: string, run: () => Promise<{ success: boolean; message: string }>) {
     this.cache.forget(orgId, assetId);
-    const job = run().finally(() => this.cache.forget(orgId, assetId));
+    const job = run()
+      .then((r) => {
+        this.record(assetId, action, r.success, r.message ?? '');
+        return r;
+      })
+      .catch((err: unknown) => {
+        this.record(assetId, action, false, err instanceof Error ? err.message : String(err));
+        throw err;
+      })
+      .finally(() => this.cache.forget(orgId, assetId));
     const quick = await Promise.race([job.then((r) => ({ done: true as const, r })), new Promise<{ done: false }>((r) => setTimeout(() => r({ done: false }), POWER_WAIT_MS))]);
     if (quick.done) return quick.r;
     job
