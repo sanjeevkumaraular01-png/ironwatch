@@ -969,6 +969,8 @@ function KvmTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname:
     retry: false,
   });
   const noVnc = !!check?.checked && !check.vnc && check.web;
+  // Any vendor: the BMC's own web console in an IronWatch browser
+  const { data: universal } = useQuery({ queryKey: ['browser-console-status'], queryFn: () => apiGet<{ browsers: number; free: number; minutes: number }>('/browser-console/status'), staleTime: 30_000, retry: false });
   return (
     <div className="rounded-xl border border-border bg-card p-5">
       <div className="mb-4 flex items-center gap-2">
@@ -1007,6 +1009,18 @@ function KvmTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname:
               assetId={assetId}
               className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent transition-colors disabled:opacity-60"
             />
+            {!!universal?.browsers && (
+              <a
+                href={`/console/${assetId}`}
+                target="_blank"
+                rel="noopener"
+                title={`The BMC's own console page in an IronWatch browser, any vendor (${universal.free} of ${universal.browsers} free, ${universal.minutes} min)`}
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${noVnc ? 'bg-primary text-primary-foreground hover:opacity-90' : 'border border-border text-foreground hover:bg-accent'}`}
+              >
+                <Monitor className="h-4 w-4" />
+                Universal console
+              </a>
+            )}
           </div>
         </div>
       ) : (

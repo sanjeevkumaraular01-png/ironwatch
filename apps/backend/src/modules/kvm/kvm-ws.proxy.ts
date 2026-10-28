@@ -102,6 +102,7 @@ export class KvmWsProxy implements OnModuleInit {
       clearTimeout(probe);
       if (stopTimer) clearTimeout(stopTimer);
       this.kvmService.events.off('terminate', onTerminate);
+      this.kvmService.events.emit('closed', sessionId);
       browserIn.fail(new Error(reason));
       bmcIn.fail(new Error(reason));
       report(`closed (${reason})`);
@@ -123,8 +124,15 @@ export class KvmWsProxy implements OnModuleInit {
       stopTimer = setTimeout(() => shutdown(4000, 'The console time is up'), Math.max(0, session.stopAt.getTime() - Date.now()));
     }
 
-    // Directly, or through the DC agent when the BMC sits on a remote data-center network
-    this.tunnel.connect(session.agentId, session.host, session.port).then(
+    // Directly, or through the DC agent when the BMC sits on a remote data-center network;
+    // a universal-console browser is IronWatch's own container on the internal network
+    const target: Promise<Duplex> = session.local
+      ? new Promise((resolve, reject) => {
+          const s = net.connect({ host: session.host, port: session.port }, () => resolve(s));
+          s.once('error', reject);
+        })
+      : this.tunnel.connect(session.agentId, session.host, session.port);
+    target.then(
       (stream) => {
         if (closed) return void stream.destroy();
         tcp = stream;

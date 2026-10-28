@@ -25,6 +25,8 @@ export interface KvmSession {
   /** Hard end: the console is closed at this moment */
   stopAt?: Date;
   shareId?: string;
+  /** Screen of an IronWatch browser container (universal console), reached on the internal network */
+  local?: boolean;
 }
 
 const SESSION_TTL_MINUTES = 60;
@@ -124,6 +126,28 @@ export class KvmService {
     const result = { vnc, web, checked: true };
     this.vncChecks.set(assetId, { at: Date.now(), result });
     return result;
+  }
+
+  /** A console onto one of IronWatch's own browser containers (no BMC check: the container is local). */
+  createLocalSession(input: { assetId: string; orgId: string; userId: string; host: string; port: number; stopAt: Date }): KvmSession {
+    const session: KvmSession = {
+      id: randomUUID(),
+      assetId: input.assetId,
+      orgId: input.orgId,
+      userId: input.userId,
+      host: input.host,
+      port: input.port,
+      agentId: null,
+      protocol: 'browser',
+      token: randomUUID(),
+      status: 'ACTIVE',
+      createdAt: new Date(),
+      expiresAt: input.stopAt,
+      stopAt: input.stopAt,
+      local: true,
+    };
+    this.sessions.set(session.id, session);
+    return session;
   }
 
   getSession(sessionId: string): KvmSession {

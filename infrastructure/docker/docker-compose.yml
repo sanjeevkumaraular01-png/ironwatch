@@ -89,6 +89,10 @@ services:
     environment:
       NODE_ENV: production
       BACKEND_PORT: 4000
+      # Universal console: the browser containers below, and the proxy they reach BMCs through
+      CONSOLE_BROWSERS: ${CONSOLE_BROWSERS:-console-1,console-2,console-3,console-4}
+      CONSOLE_PROXY_PORT: 4090
+      CONSOLE_SESSION_MINUTES: ${CONSOLE_SESSION_MINUTES:-30}
       DATABASE_URL: postgresql://${DB_USER:-nexusbmc}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-nexusbmc}
       REDIS_HOST: redis
       REDIS_PORT: 6379
@@ -150,6 +154,7 @@ services:
       retries: 3
     networks:
       - nexusbmc-network
+      - consoles-network
 
   # ============================================================
   # Frontend
@@ -281,6 +286,39 @@ services:
     networks:
       - nexusbmc-network
 
+  # ============================================================
+  # Universal console browsers (one console at a time each; add console-5… and list it in
+  # CONSOLE_BROWSERS for more). No internet: they reach only the backend's console proxy.
+  # ============================================================
+  console-1: &console-browser
+    build:
+      context: ./console-browser
+    image: ironwatch-console-browser:latest
+    container_name: ironwatch-console-1
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      CONSOLE_PROXY: http://backend:4091
+    mem_limit: 900m
+    shm_size: 256m
+    networks:
+      - consoles-network
+  console-2:
+    <<: *console-browser
+    container_name: ironwatch-console-2
+    environment:
+      CONSOLE_PROXY: http://backend:4092
+  console-3:
+    <<: *console-browser
+    container_name: ironwatch-console-3
+    environment:
+      CONSOLE_PROXY: http://backend:4093
+  console-4:
+    <<: *console-browser
+    container_name: ironwatch-console-4
+    environment:
+      CONSOLE_PROXY: http://backend:4094
+
 volumes:
   postgres_data:
     driver: local
@@ -300,6 +338,9 @@ volumes:
     driver: local
 
 networks:
+  # Console browsers and the backend only; internal = no route to the internet
+  consoles-network:
+    internal: true
   nexusbmc-network:
     driver: bridge
     ipam:
