@@ -196,6 +196,34 @@ export class InventoryService {
           vols.forEach((v) => inv.volumes.push(normalizeVolume(v, controllerName)));
         }
       }
+
+      // Some BMCs (Supermicro, some AMI) list no disks under Storage but under the chassis or SimpleStorage
+      if (!inv.drives.length) {
+        const seen = new Set<string>();
+        const chassisCol = await get('/Chassis').catch(() => ({}) as R);
+        for (const c of ((chassisCol.Members as R[]) ?? []).map(link).filter((l): l is string => !!l)) {
+          const chassis = await get(c).catch(() => null);
+          if (!chassis) continue;
+          const linked = ((chassis.Links as R | undefined)?.Drives as R[] | undefined)?.map(link).filter((l): l is string => !!l) ?? [];
+          const fromCollection = link(chassis.Drives) ? (await members(get, link(chassis.Drives)!).catch(() => [] as R[])) : [];
+          const fromLinks = await mapLimit(linked.filter((l) => !seen.has(l)), 6, (l) => get(l).catch(() => null));
+          for (const d of [...fromCollection, ...fromLinks]) {
+            if (!d) continue;
+            const id = String(d['@odata.id'] ?? d.SerialNumber ?? d.Id ?? '');
+            if (id && seen.has(id)) continue;
+            seen.add(id);
+            inv.drives.push(normalizeDrive(d));
+          }
+        }
+        if (!inv.drives.length) {
+          for (const ss of await members(get, `${systemPath}/SimpleStorage`).catch(() => [] as R[])) {
+            for (const [k, dev] of ((ss.Devices as R[]) ?? []).entries()) {
+              if (/absent/i.test(String((dev.Status as R | undefined)?.State ?? ''))) continue;
+              inv.drives.push(normalizeDrive({ ...dev, Id: `${String(ss.Id ?? 'disk')}-${k}` }));
+            }
+          }
+        }
+      }
     });
 
     await section('board', async () => {
