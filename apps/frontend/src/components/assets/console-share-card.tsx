@@ -37,6 +37,9 @@ const mmss = (until: string, now: number) => {
  * browser for 5 minutes. No BMC user, no password for the customer; IronWatch closes it when time is up.
  */
 export function ConsoleShareCard({ assetId, hasVncPassword, onAddVnc }: { assetId: string; hasVncPassword: boolean; onAddVnc?: () => void }) {
+  // Same check as the KVM tab: does this BMC speak standard VNC at all?
+  const { data: vncCheck } = useQuery({ queryKey: ['kvm-vnc', assetId], queryFn: () => apiGet<{ vnc: boolean; web: boolean; checked: boolean }>(`/kvm/assets/${assetId}/vnc`), staleTime: 5 * 60_000, retry: false });
+  const noVnc = !!vncCheck?.checked && !vncCheck.vnc && vncCheck.web;
   const qc = useQueryClient();
   const [link, setLink] = useState<{ id: string; url: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -125,7 +128,13 @@ export function ConsoleShareCard({ assetId, hasVncPassword, onAddVnc }: { assetI
         )}
       </div>
 
-      {!hasVncPassword && (
+      {!hasVncPassword && noVnc && (
+        <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+          This BMC has no standard VNC (Supermicro, HPE, Lenovo, Gigabyte / AMI keep the console in their own web page), so a customer console link is not
+          possible for it yet. Staff can use <span className="font-medium">Universal console</span> above.
+        </p>
+      )}
+      {!hasVncPassword && !noVnc && (
         <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
           First save the BMC&apos;s VNC password: <span className="font-medium">Credentials tab → type VNC</span> (Dell iDRAC: port 5901). IronWatch enters it for the
           customer, who never sees it.

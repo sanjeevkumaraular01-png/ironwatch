@@ -1,5 +1,6 @@
 import { BadGatewayException, Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import type { Duplex } from 'stream';
 import { EventEmitter } from 'events';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AssetsService } from '../assets/assets.service';
@@ -69,7 +70,7 @@ export class KvmService {
       // The BMC itself answers, only its VNC port is shut: it keeps its console inside its own web page
       if (port === 5900 && (await this.tunnel.probe(agentId, host, 443, 4000))) {
         throw new BadGatewayException(
-          `${host} answers, but it has no VNC console on port 5900 (common on Gigabyte / AMI and Supermicro BMCs). Use "Open BMC web console" for its own HTML5 console, or turn on VNC in the BMC's settings.`,
+          `${host} answers, but it has no VNC console on port 5900 (common on Gigabyte / AMI, HPE and Lenovo BMCs). Use "Universal console" for its own HTML5 console.`,
         );
       }
       throw new BadGatewayException(
@@ -77,6 +78,10 @@ export class KvmService {
           ? `The DC agent cannot reach ${host}:${port}. Check the BMC IP, that its VNC/KVM service is on port ${port}, and that ${host} is inside the agent's allowed networks.`
           : `Cannot reach ${host}:${port} from the Webyne IronWatch server. Check the BMC IP and that its VNC/KVM service is on port ${port}. For a BMC on a private DC network, add a DC agent and set "Reached via" on the server.`,
       );
+    }
+    // The port is open, but some BMCs (Supermicro) run their own encrypted console there, not VNC
+    if (port === 5900 && !(await this.speaksVnc(agentId, host, port))) {
+      throw new BadGatewayException(`${host}:${port} is the BMC's own encrypted console, not VNC (Supermicro and some others). Use "Universal console" for it.`);
     }
 
     const sessionId = randomUUID();
@@ -122,10 +127,36 @@ export class KvmService {
     if (!host) return { vnc: false, web: false, checked: false };
     const agentId = asset.agentId ?? null;
     if (agentId && !this.tunnel.isOnline(agentId)) return { vnc: false, web: false, checked: false };
-    const [vnc, web] = await Promise.all([5900, 443].map((port) => this.tunnel.probe(agentId, host, port, 4000).catch(() => false)));
+    const [open5900, web] = await Promise.all([5900, 443].map((port) => this.tunnel.probe(agentId, host, port, 4000).catch(() => false)));
+    // An open port is not enough: Supermicro answers on 5900 with its own TLS console
+    const vnc = open5900 && (await this.speaksVnc(agentId, host, 5900));
     const result = { vnc, web, checked: true };
     this.vncChecks.set(assetId, { at: Date.now(), result });
     return result;
+  }
+
+  /** True when the port greets with "RFB …" (a real VNC server); a TLS or silent service is not VNC. */
+  private async speaksVnc(agentId: string | null, host: string, port: number): Promise<boolean> {
+    let stream: Duplex | undefined;
+    try {
+      stream = await this.tunnel.connect(agentId, host, port);
+      const s = stream;
+      return await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 3000);
+        s.once('data', (b: Buffer) => {
+          clearTimeout(timer);
+          resolve(b.subarray(0, 4).toString('latin1') === 'RFB ');
+        });
+        s.once('error', () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+      });
+    } catch {
+      return false;
+    } finally {
+      stream?.destroy();
+    }
   }
 
   /** A console onto one of IronWatch's own browser containers (no BMC check: the container is local). */

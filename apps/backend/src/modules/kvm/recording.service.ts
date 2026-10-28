@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Tracked } from '../../common/ops/ops-registry';
 import { Cron } from '@nestjs/schedule';
 import { createReadStream, createWriteStream, promises as fs } from 'fs';
@@ -65,7 +65,8 @@ export class RecordingService {
             file.once('close', () => done());
             gzip.end();
           });
-          await this.prisma.consoleRecording.update({ where: { id: row.id }, data: { endedAt: new Date(), bytes } }).catch(() => undefined);
+          // updateMany: the recording may have been deleted meanwhile
+          await this.prisma.consoleRecording.updateMany({ where: { id: row.id }, data: { endedAt: new Date(), bytes } }).catch(() => undefined);
         },
       };
     } catch (err) {
@@ -96,6 +97,7 @@ export class RecordingService {
   async remove(id: string, orgId: string) {
     const row = await this.prisma.consoleRecording.findFirst({ where: { id, organizationId: orgId } });
     if (!row) throw new NotFoundException('Recording not found');
+    if (!row.endedAt) throw new BadRequestException('This console is still being recorded. End the console first, then delete the recording.');
     await fs.unlink(join(RECORDINGS_DIR, row.fileName)).catch(() => undefined);
     await this.prisma.consoleRecording.delete({ where: { id } });
     return { removed: true };

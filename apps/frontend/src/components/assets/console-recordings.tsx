@@ -252,7 +252,13 @@ export function ConsoleRecordings({ assetId }: { assetId: string }) {
                     <button onClick={() => setPlaying(r)} disabled={!r.endedAt} className="mr-1 inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-accent disabled:opacity-50">
                       <Play className="h-3 w-3" /> Play
                     </button>
-                    <button onClick={() => remove.mutate(r.id)} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-red-500" aria-label="Delete recording">
+                    <button
+                      onClick={() => remove.mutate(r.id)}
+                      disabled={!r.endedAt || remove.isPending}
+                      title={r.endedAt ? undefined : 'Still recording: end the console first'}
+                      className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-red-500 disabled:opacity-40"
+                      aria-label="Delete recording"
+                    >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </td>
