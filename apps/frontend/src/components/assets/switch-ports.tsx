@@ -315,13 +315,13 @@ export function SwitchPorts({ assetId, onAddCredential }: { assetId: string; onA
 }
 
 /** On a server: which switch ports it is plugged into (from the switches' LLDP). */
-export function SwitchConnections({ assetId }: { assetId: string }) {
+export function SwitchConnections({ assetId, hideEmpty = false }: { assetId: string; hideEmpty?: boolean }) {
   const { data, isError } = useQuery({
     queryKey: ['switch-connections', assetId],
     queryFn: () => apiGet<Array<{ switchId: string; switchName: string | null; port: string; status: string; speedMbps: number | null; vlan: number | null; serverPort: string | null }>>(`/switches/servers/${assetId}/connections`),
     retry: false,
   });
-  if (isError || !data?.length) return <span className="text-muted-foreground">None found</span>;
+  if (isError || !data?.length) return hideEmpty ? null : <span className="text-muted-foreground">None found</span>;
   return (
     <span className="flex flex-wrap gap-1.5">
       {data.map((c) => (

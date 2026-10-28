@@ -168,6 +168,13 @@ export class CreateAssetDto {
 }
 
 export class UpdateAssetDto extends PartialType(CreateAssetDto) {
+  @ApiPropertyOptional({ description: 'AVAILABLE, IN_USE, RESERVED, FAULTY or DECOMMISSIONED; null to clear' })
+  @IsOptional()
+  @Transform(({ value }) => (value === '' ? null : value))
+  @ValidateIf((_o, v) => v !== null)
+  @IsIn(['AVAILABLE', 'IN_USE', 'RESERVED', 'FAULTY', 'DECOMMISSIONED'])
+  inventoryStatus?: string | null;
+
   @ApiPropertyOptional({ description: 'Customer that rents this server; empty string or null for none' })
   @IsOptional()
   @Transform(({ value }) => (value === '' ? null : value))

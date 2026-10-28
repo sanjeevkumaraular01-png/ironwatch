@@ -19,6 +19,7 @@ import { ServerIdField, SuspensionField } from '@/components/assets/suspension-f
 import { AssetIps } from '@/components/assets/asset-ips';
 import { SwitchConnections, SwitchPorts } from '@/components/assets/switch-ports';
 import { AssetMaintenance } from '@/components/maintenance/maintenance-badge';
+import { DeviceConnections, InventoryStatusField } from '@/components/assets/device-connections';
 import { BladesPanel, ChassisField, CustomFieldsPanel } from '@/components/assets/device-extras';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { AssetTypeIcon } from '@/components/assets/asset-type-icon';
@@ -334,7 +335,15 @@ function OverviewTab({ asset }:{ asset: ReturnType<typeof useAsset>['data'] }) {
     { label: 'IP Address', value: <EditableField assetId={asset.id} field="ipAddress" label="IP address" value={asset.ipAddress} placeholder="10.12.14.40" mono validate={addressCheck} /> },
     { label: 'IPMI/BMC Address', value: <EditableField assetId={asset.id} field="ipmiAddress" label="BMC address" value={asset.ipmiAddress} placeholder="iLO / iDRAC IP" mono validate={addressCheck} /> },
     { label: 'Recorded IPs', value: <AssetIps assetId={asset.id} /> },
-    ...(asset.type === 'SWITCH' ? [] : [{ label: 'Switch ports', value: <SwitchConnections assetId={asset.id} /> }]),
+    ...(asset.type === 'SWITCH' ? [] : [{ label: 'Connections', value: <DeviceConnections assetId={asset.id} /> }]),
+    ...(() => {
+      // Saved by the Add device wizard
+      const m = asset as { metadata?: { network?: { additionalIps?: string[]; fqdn?: string; gateway?: string; netmask?: string } }; osType?: string | null };
+      const n = m.metadata?.network;
+      const parts = [n?.fqdn, n?.gateway && `gw ${n.gateway}`, n?.netmask, n?.additionalIps?.length && `+ ${n.additionalIps.join(', ')}`, m.osType].filter(Boolean);
+      return parts.length ? [{ label: 'Network / OS', value: <span className="font-mono text-xs">{parts.join(' · ')}</span> }] : [];
+    })(),
+    { label: 'Inventory status', value: <InventoryStatusField assetId={asset.id} value={(asset as { inventoryStatus?: string | null }).inventoryStatus} /> },
     { label: 'Reached via', value: <ReachedVia assetId={asset.id} agentId={asset.agentId ?? null} bmc={asset.ipmiAddress || asset.ipAddress} /> },
     { label: 'Type', value: <TypeField assetId={asset.id} value={asset.type}><AssetTypeIcon type={asset.type} showLabel /></TypeField> },
     { label: 'Status', value: <StatusBadge status={asset.status} /> },

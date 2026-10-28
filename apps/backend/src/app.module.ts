@@ -38,6 +38,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module';
+import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { EventsModule } from './modules/events/events.module';
 import { SecurityModule } from './modules/security/security.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
@@ -162,6 +163,7 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     MetricsModule,
     NotificationsModule,
     MaintenanceModule,
+    OnboardingModule,
   ],
   controllers: [AppController],
   providers: [

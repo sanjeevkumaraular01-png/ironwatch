@@ -15,6 +15,7 @@ import { DataCenterLoader } from '@/components/ui/data-center-loader';
 import { ImportAssetsDialog } from '@/components/assets/import-assets-dialog';
 import { BulkEditDialog } from '@/components/assets/bulk-edit-dialog';
 import { MaintenanceDialog } from '@/components/maintenance/maintenance-dialog';
+import { AddDeviceWizard } from '@/components/assets/add-device-wizard';
 import { EmptyState } from '@/components/ui/empty-state';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Select from '@radix-ui/react-select';
@@ -138,32 +139,10 @@ export default function AssetsPage() {
   };
 
   const { data, isLoading, isError, refetch } = useAssets(filters);
-  const createAsset = useCreateAsset();
   const deleteAsset = useDeleteAsset();
 
   const assets = data?.items ?? [];
   const totalPages = data?.totalPages ?? 1;
-
-  const form = useForm<AddAssetFormData>({
-    resolver: zodResolver(addAssetSchema),
-    defaultValues: { type: 'SERVER', hostname: '', ipAddress: '' },
-  });
-
-  const handleAddAsset = (formData: AddAssetFormData) => {
-    setAddOpen(false);
-    form.reset();
-    const tid = toast.loading('Adding asset...');
-    const cleaned = Object.fromEntries(
-      Object.entries(formData).filter(([, v]) => v !== '' && v !== undefined),
-    ) as AddAssetFormData;
-    createAsset.mutate(cleaned, {
-      onSuccess: () => toast.success('Asset added', { id: tid }),
-      onError: () => {
-        toast.error('Failed to add asset', { id: tid });
-        setAddOpen(true);
-      },
-    });
-  };
 
   const handleDelete = async (id: string, hostname: string) => {
     if (!confirm(`Delete asset "${hostname}"? This action cannot be undone.`)) return;
@@ -221,70 +200,14 @@ export default function AssetsPage() {
           Import from Excel
         </button>
         <ImportAssetsDialog open={importOpen} onOpenChange={setImportOpen} />
-        <Dialog.Root open={addOpen} onOpenChange={setAddOpen}>
-          <Dialog.Trigger asChild>
-            <button className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity">
-              <Plus className="h-4 w-4" />
-              Add Asset
-            </button>
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-40 bg-background/60 backdrop-blur-sm" />
-            <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-6 shadow-xl">
-              <div className="mb-5 flex items-center justify-between">
-                <Dialog.Title className="text-lg font-semibold text-foreground">Add Asset</Dialog.Title>
-                <Dialog.Close asChild>
-                  <button className="rounded-md p-1 text-muted-foreground hover:bg-accent"><X className="h-4 w-4" /></button>
-                </Dialog.Close>
-              </div>
-              <form onSubmit={form.handleSubmit(handleAddAsset)} className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField label="Hostname" error={form.formState.errors.hostname?.message}>
-                    <input {...form.register('hostname')} placeholder="server01.corp.local" className="form-input" />
-                  </FormField>
-                  <FormField label="IP Address" error={form.formState.errors.ipAddress?.message}>
-                    <input {...form.register('ipAddress')} placeholder="192.168.1.10" className="form-input" />
-                  </FormField>
-                </div>
-                <FormField label="IPMI/BMC Address" error={form.formState.errors.ipmiAddress?.message}>
-                  <input {...form.register('ipmiAddress')} placeholder="192.168.100.10 (optional)" className="form-input" />
-                </FormField>
-                <ReachedViaField form={form} />
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField label="Type">
-                    <select {...form.register('type')} className="form-input">
-                      {ASSET_TYPES.map((t) => <option key={t} value={t}>{assetTypeLabel(t)}</option>)}
-                    </select>
-                  </FormField>
-                  <FormField label="Vendor">
-                    <input {...form.register('vendor')} placeholder="Dell, HPE..." className="form-input" />
-                  </FormField>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField label="Model">
-                    <input {...form.register('model')} placeholder="PowerEdge R750" className="form-input" />
-                  </FormField>
-                  <FormField label="Datacenter">
-                    <input {...form.register('datacenter')} placeholder="DC1" className="form-input" />
-                  </FormField>
-                </div>
-                <div className="flex justify-end gap-3 pt-2">
-                  <Dialog.Close asChild>
-                    <button type="button" className="rounded-lg border border-border px-4 py-2 text-sm text-foreground hover:bg-accent transition-colors">Cancel</button>
-                  </Dialog.Close>
-                  <button
-                    type="submit"
-                    disabled={createAsset.isPending}
-                    className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
-                  >
-                    {createAsset.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    Add Asset
-                  </button>
-                </div>
-              </form>
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
+        <button
+          onClick={() => setAddOpen(true)}
+          className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity"
+        >
+          <Plus className="h-4 w-4" />
+          Add device
+        </button>
+        <AddDeviceWizard open={addOpen} onOpenChange={setAddOpen} />
         </div>
       </div>
 

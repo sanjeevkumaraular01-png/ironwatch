@@ -266,6 +266,8 @@ model Asset {
   heightU         Int?
   /// Asset management (entered by people; the BMC does not know these)
   assetTag        String?
+  /// Available | In use | Reserved | Faulty | Decommissioned (stock / billing view, separate from live status)
+  inventoryStatus String?
   purchaseDate    DateTime?
   warrantyExpiry  DateTime?
   powerWatts      Float?
@@ -290,6 +292,8 @@ model Asset {
   mediaMounts        VirtualMediaMount[]
   securityEvents     SecurityEvent[]
   hardwareInventory  HardwareInventory?
+  connections        AssetConnection[]           @relation("ConnectionFrom")
+  connectedFrom      AssetConnection[]           @relation("ConnectionTo")
   inventoryRevisions HardwareInventoryRevision[]
   clientAccess       BmcClientAccess[]
   // DC agent that reaches this server's BMC; null = IronWatch connects directly
@@ -1666,4 +1670,24 @@ model MaintenanceWindow {
 
   @@index([organizationId, endsAt])
   @@map("maintenance_windows")
+}
+
+/// A cable recorded by hand: this server's network port on a switch port, or its power on a PDU outlet
+model AssetConnection {
+  id        String   @id @default(cuid())
+  assetId   String
+  asset     Asset    @relation("ConnectionFrom", fields: [assetId], references: [id], onDelete: Cascade)
+  /// SWITCH | PDU
+  kind      String
+  targetId  String
+  target    Asset    @relation("ConnectionTo", fields: [targetId], references: [id], onDelete: Cascade)
+  /// Switch port (Ethernet12/1) or PDU outlet (7)
+  port      String
+  /// The server's own port (eno1) or power supply (PSU 1), optional
+  localPort String?
+  createdAt DateTime @default(now())
+
+  @@unique([assetId, kind, targetId, port])
+  @@index([targetId])
+  @@map("asset_connections")
 }
