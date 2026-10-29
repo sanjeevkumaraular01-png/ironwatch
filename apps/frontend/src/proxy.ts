@@ -17,7 +17,7 @@ function redirectTo(request: NextRequest, path: string) {
   return NextResponse.redirect(new URL(path, base));
 }
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Allow API routes and static files
