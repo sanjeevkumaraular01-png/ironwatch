@@ -8,28 +8,37 @@ import { AuditBmc } from '../../common/interceptors/bmc-audit.interceptor';
 import { RequireAssetAction } from '../../common/access/asset-action.guard';
 import { BrowserConsoleService } from './browser-console.service';
 
-/** Universal console: any vendor's BMC web console in an IronWatch browser, for staff. */
-@ApiTags('Universal console')
+/** Console: one button that shows a server's screen (VNC where the BMC has it, otherwise its HTML5 console). */
+@ApiTags('Console')
 @ApiBearerAuth('JWT-auth')
-@Controller('browser-console')
+@Controller('console')
 export class BrowserConsoleController {
   constructor(private readonly consoles: BrowserConsoleService) {}
 
   @Get('status')
+  @ApiOperation({ summary: 'Console browsers: how many, how many free' })
   status() {
     return this.consoles.status();
   }
 
-  @AuditBmc({ action: 'BROWSER_CONSOLE_OPEN', assetParam: 'assetId' })
+  @AuditBmc({ action: 'CONSOLE_OPEN', assetParam: 'assetId' })
   @RequireAssetAction('kvm', 'assetId')
   @Post('assets/:assetId/session')
   @Roles(OrgRole.MEMBER)
-  @ApiOperation({ summary: "Open the server's BMC web page in a console browser and stream it" })
+  @ApiOperation({ summary: "Open the server's console and return the viewer connection" })
   open(@Param('assetId') assetId: string, @OrganizationId() orgId: string, @CurrentUser('sub') userId: string) {
-    return this.consoles.open(assetId, orgId, userId);
+    return this.consoles.openConsole(assetId, orgId, userId);
   }
 
+  @Get('sessions/:id/progress')
+  @ApiOperation({ summary: 'Signing in → opening the viewer → ready (or what to do by hand)' })
+  progress(@Param('id') id: string) {
+    return this.consoles.progress(id);
+  }
+
+  @AuditBmc({ action: 'CONSOLE_CLOSE', resource: 'console-session', idParam: 'id' })
   @Delete('sessions/:id')
+  @Roles(OrgRole.MEMBER)
   end(@Param('id') id: string, @CurrentUser('sub') userId: string) {
     return this.consoles.end(id, userId);
   }

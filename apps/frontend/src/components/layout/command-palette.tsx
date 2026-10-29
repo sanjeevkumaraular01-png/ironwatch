@@ -50,7 +50,7 @@ const PAGES = [
   { label: 'Integrations (API keys, WHMCS)', href: '/integrations', icon: Plug },
   { label: 'Report center', href: '/inventory/reports', icon: FileText },
   { label: 'Capacity planning', href: '/inventory/capacity', icon: Gauge },
-  { label: 'KVM consoles', href: '/kvm', icon: Monitor },
+  { label: "Console: open a server's screen", href: '/console', icon: Monitor },
   { label: 'IPMI / power', href: '/ipmi', icon: Cpu },
   { label: 'Monitoring', href: '/monitoring', icon: Activity },
   { label: 'Alerts', href: '/alerts', icon: Bell },

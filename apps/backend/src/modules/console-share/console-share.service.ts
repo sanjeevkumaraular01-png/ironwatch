@@ -33,7 +33,7 @@ export class ConsoleShareService {
     const vnc = (await this.credentials.findByAsset(assetId)).find((c) => c.type === 'VNC');
     if (!vnc) {
       throw new BadRequestException({
-        message: "Customers cannot open this server's console yet: it needs the BMC's VNC password saved (Credentials → VNC, Dell iDRAC port 5901). BMCs without VNC (Supermicro, Gigabyte, HPE, Lenovo) get the customer console in a later update; staff can use Universal console now.",
+        message: "Customers cannot open this server's console yet: it needs the BMC's VNC password saved (Credentials → VNC, Dell iDRAC port 5901). BMCs without VNC (Supermicro, Gigabyte, HPE, Lenovo) get the customer console in a later update; staff can use the Console on the server's page now.",
         code: 'CONSOLE_NOT_READY',
       });
     }

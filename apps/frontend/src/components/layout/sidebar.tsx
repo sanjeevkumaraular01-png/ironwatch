@@ -83,7 +83,7 @@ const sections: SidebarSection[] = [
       { label: 'Alerts', href: '/alerts', icon: Bell },
       { label: 'Maintenance', href: '/maintenance', icon: CalendarClock },
       { label: 'Firmware', href: '/firmware', icon: HardDrive, feature: 'firmware' },
-      { label: 'KVM', href: '/kvm', icon: Monitor, feature: 'kvm' },
+      { label: 'Console', href: '/console', icon: Monitor, feature: 'kvm' },
       { label: 'Virtual Media', href: '/virtual-media', icon: Disc, feature: 'virtualMedia' },
     ],
   },

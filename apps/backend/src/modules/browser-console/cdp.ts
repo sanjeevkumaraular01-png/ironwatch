@@ -59,6 +59,13 @@ export class CdpBrowser {
     if (!target.webSocketDebuggerUrl) throw new Error('page has no control address');
     return send(this.fix(target.webSocketDebuggerUrl), method, params);
   }
+
+  /** Puts a page's window full screen and in front (the console viewer fills the streamed screen). */
+  async fullscreen(target: CdpTarget) {
+    const { windowId } = (await this.browserCommand('Browser.getWindowForTarget', { targetId: target.id })) as { windowId: number };
+    await this.browserCommand('Browser.setWindowBounds', { windowId, bounds: { windowState: 'fullscreen' } });
+    await this.pageCommand(target, 'Page.bringToFront').catch(() => undefined);
+  }
 }
 
 function send(url: string, method: string, params: Record<string, unknown>): Promise<unknown> {

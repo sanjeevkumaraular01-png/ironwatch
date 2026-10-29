@@ -131,7 +131,7 @@ export function ConsoleShareCard({ assetId, hasVncPassword, onAddVnc }: { assetI
       {!hasVncPassword && noVnc && (
         <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
           This BMC has no standard VNC (Supermicro, HPE, Lenovo, Gigabyte / AMI keep the console in their own web page), so a customer console link is not
-          possible for it yet. Staff can use <span className="font-medium">Universal console</span> above.
+          possible for it yet. Staff open it with the <span className="font-medium">Open console</span> button above.
         </p>
       )}
       {!hasVncPassword && !noVnc && (

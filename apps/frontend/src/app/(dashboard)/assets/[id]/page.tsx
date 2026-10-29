@@ -69,7 +69,7 @@ const TABS = [
   { value: 'events', label: 'Events', icon: FileText },
   { value: 'firmware', label: 'Firmware', icon: HardDrive, feature: 'firmware' as const, notFor: 'SWITCH' as const },
   { value: 'credentials', label: 'Credentials', icon: Key },
-  { value: 'kvm', label: 'KVM', icon: Monitor, feature: 'kvm' as const, notFor: 'SWITCH' as const },
+  { value: 'kvm', label: 'Console', icon: Monitor, feature: 'kvm' as const, notFor: 'SWITCH' as const },
 ];
 
 export default function AssetDetailPage() {
@@ -278,7 +278,7 @@ export default function AssetDetailPage() {
         </Tabs.Content>
         <Tabs.Content value="kvm" className="mt-5">
           <div className="space-y-5">
-            <KvmTab assetId={id} hostname={asset.hostname} ipmiAddress={asset.ipmiAddress} />
+            <ConsoleTab assetId={id} hostname={asset.hostname} ipmiAddress={asset.ipmiAddress} />
             {asset.ipmiAddress && (
               <ConsoleShareCard
                 assetId={id}
@@ -969,80 +969,38 @@ function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] 
   );
 }
 
-function KvmTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname: string; ipmiAddress?: string }) {
+function ConsoleTab({ assetId, hostname, ipmiAddress }: { assetId: string; hostname: string; ipmiAddress?: string }) {
   const { isEnabled } = useFeatures();
-  // Some BMCs (Gigabyte / AMI, Supermicro) have no VNC: their console lives only in their own web page
-  const { data: check } = useQuery({
-    queryKey: ['kvm-vnc', assetId],
-    queryFn: () => apiGet<{ vnc: boolean; web: boolean; checked: boolean }>(`/kvm/assets/${assetId}/vnc`),
-    enabled: !!ipmiAddress,
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
-  const noVnc = !!check?.checked && !check.vnc && check.web;
-  // Any vendor: the BMC's own web console in an IronWatch browser
-  const { data: universal } = useQuery({ queryKey: ['browser-console-status'], queryFn: () => apiGet<{ browsers: number; free: number; minutes: number }>('/browser-console/status'), staleTime: 30_000, retry: false });
   return (
     <div className="rounded-xl border border-border bg-card p-5">
       <div className="mb-4 flex items-center gap-2">
         <Monitor className="h-5 w-5 text-primary" />
-        <h3 className="text-sm font-semibold text-foreground">KVM Console — {hostname}</h3>
+        <h3 className="text-sm font-semibold text-foreground">Console — {hostname}</h3>
       </div>
       {ipmiAddress ? (
         <div className="space-y-3">
-          {noVnc ? (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
-              <p className="font-medium">This BMC has no VNC console (port 5900 is closed).</p>
-              <p className="mt-1 text-amber-800/80 dark:text-amber-200/80">
-                It keeps its console inside its own web page. Open the BMC web console, sign in, and start its HTML5 viewer (Gigabyte / AMI: Remote Control → Launch H5Viewer).
-                {!isEnabled('bmcWebConsole') && (
-                  <>
-                    {' '}The BMC web console is switched off: an administrator turns it on in{' '}
-                    <a href="/settings?tab=features" className="font-medium underline">Settings → Features</a>.
-                  </>
-                )}
-              </p>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Launch a KVM session to access this server&apos;s console via {ipmiAddress}.
-            </p>
+          <a
+            href={`/console/${assetId}`}
+            target="_blank"
+            rel="noopener"
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-base font-semibold text-primary-foreground hover:opacity-90 transition-opacity sm:w-auto sm:px-6"
+          >
+            <Monitor className="h-5 w-5" />
+            Open console
+          </a>
+          <p className="text-sm text-muted-foreground">
+            The server&apos;s screen, keyboard and mouse open full page. IronWatch signs in to the BMC ({ipmiAddress}) with the login saved under Credentials and
+            starts its console: Dell iDRAC over VNC, other brands (HPE, Supermicro, Lenovo, Gigabyte / AMI) through the BMC&apos;s own HTML5 viewer. Nobody types
+            the BMC password.
+          </p>
+          {isEnabled('bmcWebConsole') && (
+            <OpenBmcConsoleButton assetId={assetId} className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-60" label="Open the full BMC web page instead" />
           )}
-          <div className="flex gap-3">
-            {/* A BMC without VNC (Supermicro, HPE, Lenovo, Gigabyte) cannot use this one: Universal console instead */}
-            {!noVnc && (
-              <a
-                href={`/kvm?asset=${assetId}`}
-                className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity"
-              >
-                <Monitor className="h-4 w-4" />
-                Launch KVM Console
-              </a>
-            )}
-            <OpenBmcConsoleButton
-              assetId={assetId}
-              className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent transition-colors disabled:opacity-60"
-            />
-            {!!universal?.browsers && isEnabled('universalConsole') && (
-              <a
-                href={`/console/${assetId}`}
-                target="_blank"
-                rel="noopener"
-                title={`The BMC's own console page in an IronWatch browser, any vendor (${universal.free} of ${universal.browsers} free, ${universal.minutes} min)`}
-                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${noVnc ? 'bg-primary text-primary-foreground hover:opacity-90' : 'border border-border text-foreground hover:bg-accent'}`}
-              >
-                <Monitor className="h-4 w-4" />
-                Universal console
-              </a>
-            )}
-          </div>
         </div>
       ) : (
         <div className="flex items-center gap-2 rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-3">
           <AlertCircle className="h-4 w-4 text-yellow-500" />
-          <p className="text-sm text-yellow-600 dark:text-yellow-400">
-            No IPMI/BMC address configured for this asset. Add an IPMI address to enable KVM.
-          </p>
+          <p className="text-sm text-yellow-600 dark:text-yellow-400">No BMC address is set for this server. Add one on the Overview tab to open its console.</p>
         </div>
       )}
     </div>

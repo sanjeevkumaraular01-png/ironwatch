@@ -198,7 +198,7 @@ function QuickLinks({ asset }: { asset: BrowserAsset }) {
         <MemoryStick className="h-3.5 w-3.5" /> Hardware
       </Link>
       {isEnabled('kvm') && (
-        <Link href={`/kvm?asset=${asset.id}`} className={cls}>
+        <Link href={`/console?asset=${asset.id}`} className={cls}>
           <Monitor className="h-3.5 w-3.5" /> KVM
         </Link>
       )}

@@ -23,7 +23,7 @@ while true; do
     --proxy-server="$PROXY" --proxy-bypass-list="<-loopback>" \
     --ignore-certificate-errors \
     --remote-debugging-port=9222 --remote-allow-origins=* \
-    --window-position=0,0 --window-size="${WIDTH},${HEIGHT}" --start-maximized \
+    --kiosk --window-position=0,0 --window-size="${WIDTH},${HEIGHT}" \
     about:blank
   sleep 1
 done

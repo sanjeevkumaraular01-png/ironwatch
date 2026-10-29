@@ -8,14 +8,16 @@ import { AccessService } from '../../common/access/access.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { KvmService } from '../kvm/kvm.service';
 import { CredentialsService } from '../assets/credentials.service';
-import { CdpBrowser } from './cdp';
+import { CdpBrowser, CdpTarget } from './cdp';
 import { FEATURE_DEFAULTS } from '../organizations/organizations.service';
+import { detectVendor, VendorConsole } from './vendors';
 
 /** Ports a console browser may open on its BMC: web UI, HTML5 console / virtual media ports of the common vendors. */
 export const BMC_PORTS = new Set([80, 443, 5900, 5901, 5902, 5120, 5123, 5124, 5127, 7578, 7582, 8443, 17988, 17990]);
 const SESSION_MINUTES = Number(process.env.CONSOLE_SESSION_MINUTES || 30);
 /** A browser whose viewer closed is wiped after this long, unless someone reconnects. */
 const IDLE_RELEASE_MS = 90_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Runs inside the BMC's login page: finds the visible password field (also in same-site frames), fills the user
@@ -52,6 +54,47 @@ const FILL_LOGIN = `function (user, pass) {
   return 'no-form';
 }`;
 
+/** Is a login form still on screen (sign-in not accepted yet)? */
+const HAS_LOGIN = `(function () {
+  const visible = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const docs = [document];
+  for (const f of document.querySelectorAll('iframe,frame')) { try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {} }
+  return docs.some((d) => [...d.querySelectorAll('input[type=password]')].some(visible));
+})()`;
+
+/** A console viewer draws the server's screen on a large canvas (or video). Charts on dashboards are smaller. */
+const HAS_SCREEN = `(function () {
+  const docs = [document];
+  for (const f of document.querySelectorAll('iframe,frame')) { try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {} }
+  return docs.some((d) => [...d.querySelectorAll('canvas,video')].some((c) => { const b = c.getBoundingClientRect(); return b.width >= 400 && b.height >= 300; }));
+})()`;
+
+/** Clicks the smallest visible link / button whose text matches (the viewer's launch button). */
+const CLICK_LAUNCH = `function (re) {
+  const rx = new RegExp(re, 'i');
+  const visible = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const docs = [document];
+  for (const f of document.querySelectorAll('iframe,frame')) { try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {} }
+  for (const doc of docs) {
+    const text = (e) => ((e.innerText || e.value || e.title || e.getAttribute('aria-label') || '') + '').trim();
+    const els = [...doc.querySelectorAll('a,button,input[type=button],input[type=submit],[role=button],[role=menuitem],li,span,div')]
+      .filter((e) => visible(e) && rx.test(text(e)) && text(e).length < 60)
+      .sort((a, b) => text(a).length - text(b).length);
+    if (els.length) { els[0].click(); return 'clicked:' + text(els[0]).slice(0, 40); }
+  }
+  return 'none';
+}`;
+
+export interface ConsoleProgress {
+  /** signing-in → opening → ready; manual = the person finishes on the BMC page (reason in message) */
+  step: 'signing-in' | 'opening' | 'ready' | 'manual';
+  message: string;
+  /** Where the viewer is on this vendor's BMC page, for the manual case */
+  hint: string;
+  vendor: VendorConsole['vendor'];
+  vendorLabel: string;
+}
+
 interface Slot {
   name: string;
   ip: string | null;
@@ -64,14 +107,16 @@ interface Slot {
     agentId: string | null;
     endsAt: Date;
     viewers: number;
+    progress: ConsoleProgress;
     idleTimer?: NodeJS.Timeout;
   } | null;
 }
 
 /**
- * Universal BMC console: the BMC's own web console (any vendor) in one of IronWatch's browser containers, whose
- * screen is streamed to the person over VNC. Each browser can reach only its session's BMC, through the console
- * proxy here and the server's DC agent, and is wiped when the session ends.
+ * Console: one button that shows the server's screen. BMCs with VNC (Dell iDRAC) get IronWatch's own VNC console;
+ * every other brand gets its HTML5 console opened in one of IronWatch's browser containers, where IronWatch signs in
+ * with the server's saved login and starts the viewer, and streams that browser's screen to the person. Each browser
+ * reaches only its session's BMC (through the console proxy here and the server's DC agent) and is wiped afterwards.
  */
 @Injectable()
 export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
@@ -83,6 +128,8 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     .map((name) => ({ name, ip: null, session: null }));
   private proxies: http.Server[] = [];
   private sweeper?: NodeJS.Timeout;
+  /** Which VNC port answered for a server (null = none), kept 10 minutes */
+  private readonly vncPorts = new Map<string, { at: number; port: number | null }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -124,25 +171,53 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     return { browsers: this.slots.length, free: this.slots.filter((s) => !s.session).length, minutes: SESSION_MINUTES };
   }
 
-  /** Opens the server's BMC web page in a free browser and returns the viewer connection. */
-  async open(assetId: string, orgId: string, userId: string) {
-    if (!this.slots.length) throw new ServiceUnavailableException('The universal console is not set up on this IronWatch server');
+  /**
+   * Opens the server's console: VNC when the BMC has it, otherwise its HTML5 console in a console browser.
+   * Returns the viewer connection and, for a browser console, the progress of signing in and opening the viewer.
+   */
+  async openConsole(assetId: string, orgId: string, userId: string) {
     // Switch in Settings → Features
     const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
     const features = ((org?.settings as { features?: Record<string, boolean> } | null)?.features ?? {}) as Record<string, boolean>;
-    if (!(features.universalConsole ?? FEATURE_DEFAULTS.universalConsole)) {
-      throw new ForbiddenException('The universal console is turned off for this organization. Switch it on under Settings → Features.');
-    }
+    if (!(features.kvm ?? FEATURE_DEFAULTS.kvm)) throw new ForbiddenException('The console is turned off for this organization. Switch it on under Settings → Features.');
+
     const asset = await this.prisma.asset.findFirst({
       where: { id: assetId, organizationId: orgId },
-      select: { id: true, hostname: true, ipmiAddress: true, agentId: true, customerId: true, datacenter: true, rack: true, tags: true, suspendedAt: true },
+      select: { id: true, hostname: true, ipmiAddress: true, ipAddress: true, agentId: true, assetType: true, vendor: true, model: true, customerId: true, datacenter: true, rack: true, tags: true, suspendedAt: true },
     });
     if (!asset) throw new NotFoundException('Asset not found');
     await this.access.assertCan(asset, 'kvm');
-    const bmcHost = asset.ipmiAddress?.trim();
-    if (!bmcHost) throw new BadRequestException('Set the BMC address of this server first');
-    if (asset.agentId && !this.tunnel.isOnline(asset.agentId)) throw new ServiceUnavailableException('The DC agent for this server is offline');
+    const bmcHost = (asset.ipmiAddress || asset.ipAddress)?.trim();
+    if (!bmcHost) throw new BadRequestException('Set the BMC address of this server first (Overview → BMC)');
+    if (asset.agentId && !this.tunnel.isOnline(asset.agentId)) throw new ServiceUnavailableException('The DC agent for this server is offline. Check that the agent is running in that data center.');
+    const vendor = detectVendor(asset);
 
+    // 1. IronWatch's own VNC console when the BMC speaks VNC (Dell iDRAC: port 5901)
+    const port = await this.vncPort(assetId, asset.agentId, bmcHost, vendor.vncPorts);
+    if (port) {
+      const vnc = (await this.credentials.findByAsset(assetId)).find((c) => c.type === 'VNC');
+      const vncPassword = vnc ? await this.credentials.decryptPassword(vnc.id) : undefined;
+      const s = await this.kvm.createSession(assetId, orgId, userId, { port, vncPassword });
+      return {
+        mode: 'vnc' as const,
+        sessionId: s.id,
+        wsPath: `/kvm/ws?sessionId=${s.id}&token=${s.token}`,
+        endsAt: s.expiresAt,
+        server: asset.hostname,
+        bmc: `${bmcHost}:${port}`,
+        vendor: vendor.vendor,
+        vendorLabel: vendor.label,
+        // Older iDRACs send no picture with the full encoding list
+        compat: vendor.vendor === 'dell',
+        hasPassword: !!vncPassword,
+      };
+    }
+
+    // 2. The BMC's own HTML5 console in a console browser
+    if (!this.slots.length) throw new ServiceUnavailableException(`${bmcHost} has no VNC console and this IronWatch server has no console browsers set up (CONSOLE_BROWSERS).`);
+    if (!(await this.tunnel.probe(asset.agentId, bmcHost, 443, 4000))) {
+      throw new ServiceUnavailableException(`${bmcHost} does not answer on its web port (443). Check the BMC address and that it is on.`);
+    }
     // The same person reopening the same server gets their browser back
     const mine = this.slots.find((s) => s.session?.assetId === assetId && s.session.userId === userId);
     const slot = mine ?? this.slots.find((s) => !s.session);
@@ -153,7 +228,7 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     let up = false;
     for (let i = 0; i < 20 && !up; i++) {
       up = await browser.alive();
-      if (!up) await new Promise((r) => setTimeout(r, 500));
+      if (!up) await sleep(500);
     }
     if (!up) throw new ServiceUnavailableException('The console browser is not running');
 
@@ -164,24 +239,162 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     }
     const endsAt = mine?.session?.endsAt ?? new Date(Date.now() + SESSION_MINUTES * 60_000);
     const kvmSession = this.kvm.createLocalSession({ assetId, orgId, userId, host: ip, port: 5900, stopAt: endsAt });
-    slot.session = { kvmSessionId: kvmSession.id, assetId, orgId, userId, bmcHost, agentId: asset.agentId, endsAt, viewers: 0 };
-    let autoSignIn = false;
+    const progress: ConsoleProgress = mine?.session?.progress ?? { step: 'signing-in', message: 'Signing in to the BMC…', hint: vendor.hint, vendor: vendor.vendor, vendorLabel: vendor.label };
+    slot.session = { kvmSessionId: kvmSession.id, assetId, orgId, userId, bmcHost, agentId: asset.agentId, endsAt, viewers: 0, progress };
     if (!mine) {
       await this.navigate(browser, `https://${bmcHost}/`);
-      autoSignIn = await this.startAutoSignIn(browser, asset, slot);
+      void this.drive(browser, asset, slot, vendor).catch((e) => this.logger.warn(`Console automation for ${assetId}: ${e instanceof Error ? e.message : e}`));
     }
-    this.logger.log(`Universal console for ${asset.hostname ?? assetId} in ${slot.name} by user ${userId}`);
-    return { sessionId: kvmSession.id, wsPath: `/kvm/ws?sessionId=${kvmSession.id}&token=${kvmSession.token}`, endsAt, server: asset.hostname, bmc: bmcHost, autoSignIn };
+    this.logger.log(`Console (${vendor.label}) for ${asset.hostname ?? assetId} in ${slot.name} by user ${userId}`);
+    return {
+      mode: 'browser' as const,
+      sessionId: kvmSession.id,
+      wsPath: `/kvm/ws?sessionId=${kvmSession.id}&token=${kvmSession.token}`,
+      endsAt,
+      server: asset.hostname,
+      bmc: bmcHost,
+      vendor: vendor.vendor,
+      vendorLabel: vendor.label,
+      progress,
+    };
+  }
+
+  /** How far the automatic sign-in and viewer opening got (VNC consoles are ready at once). */
+  progress(kvmSessionId: string): ConsoleProgress {
+    const slot = this.slots.find((s) => s.session?.kvmSessionId === kvmSessionId);
+    if (slot?.session) return slot.session.progress;
+    const s = this.kvm.getSession(kvmSessionId);
+    return { step: 'ready', message: 'Connected', hint: '', vendor: 'generic', vendorLabel: s.protocol === 'vnc' ? 'VNC' : 'Console' };
   }
 
   /** Ends a session (the person pressed End); only its owner or an unrestricted user. */
   async end(kvmSessionId: string, userId: string) {
     const slot = this.slots.find((s) => s.session?.kvmSessionId === kvmSessionId);
-    if (!slot?.session) return { ok: true };
+    if (!slot?.session) {
+      await this.kvm.terminateSession(kvmSessionId).catch(() => undefined);
+      return { ok: true };
+    }
     if (slot.session.userId !== userId) await this.access.assertUnrestricted();
     await this.release(slot, 'ended');
     return { ok: true };
   }
+
+  /** The first of the vendor's VNC ports that is open and greets with "RFB"; remembered 10 minutes. */
+  private async vncPort(assetId: string, agentId: string | null, host: string, ports: number[]) {
+    const hit = this.vncPorts.get(assetId);
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.port;
+    let found: number | null = null;
+    for (const port of ports) {
+      if ((await this.tunnel.probe(agentId, host, port, 4000).catch(() => false)) && (await this.kvm.isVnc(agentId, host, port))) {
+        found = port;
+        break;
+      }
+    }
+    this.vncPorts.set(assetId, { at: Date.now(), port: found });
+    return found;
+  }
+
+  // ── Automatic sign-in and viewer ─────────────────────────────────────────
+
+  /** Signs in with the saved login, opens the vendor's HTML5 viewer and puts it full screen; reports each step. */
+  private async drive(browser: CdpBrowser, asset: { id: string; customerId: string | null; datacenter: string | null; rack: string | null; tags: string[]; suspendedAt: Date | null }, slot: Slot, vendor: VendorConsole) {
+    const session = slot.session!;
+    const alive = () => slot.session === session;
+    const set = (step: ConsoleProgress['step'], message: string) => {
+      session.progress = { ...session.progress, step, message };
+    };
+
+    const signed = await this.signIn(browser, asset, slot);
+    if (!alive()) return;
+    if (signed === 'no-login') return set('manual', `IronWatch has no BMC login saved for this server (Credentials → Redfish or IPMI). Sign in on the BMC page, then open ${vendor.hint}.`);
+    if (signed === 'not-allowed') return set('manual', `Sign in on the BMC page, then open ${vendor.hint}.`);
+    if (signed === 'no-form') return set('manual', `The BMC page shows no sign-in form that IronWatch recognises. Sign in yourself, then open ${vendor.hint}.`);
+    // Wait for the BMC to accept the login (the password field goes away)
+    let accepted = false;
+    for (let i = 0; i < 20 && alive() && !accepted; i++) {
+      await sleep(1000);
+      accepted = !(await this.anyPage(browser, HAS_LOGIN));
+    }
+    if (!alive()) return;
+    if (!accepted) return set('manual', `The BMC did not accept the saved login (Credentials → Redfish / IPMI). Sign in yourself, then open ${vendor.hint}.`);
+
+    set('opening', `Opening the ${vendor.label} console…`);
+    for (const path of vendor.viewerPaths) {
+      if (!alive()) return;
+      await this.navigate(browser, `https://${session.bmcHost}${path}`).catch(() => undefined);
+      for (let i = 0; i < 4 && alive(); i++) {
+        await sleep(1500);
+        if (await this.screenReady(browser)) return set('ready', 'Connected');
+      }
+      // Some pages log the session out when opened directly: back to the start page
+      if (await this.anyPage(browser, HAS_LOGIN)) {
+        await this.navigate(browser, `https://${session.bmcHost}/`).catch(() => undefined);
+        await sleep(2000);
+        break;
+      }
+    }
+    if (!alive()) return;
+    const clicked = await this.anyPage(browser, `(${CLICK_LAUNCH})(${JSON.stringify(vendor.launchText)})`, (v) => typeof v === 'string' && v.startsWith('clicked'));
+    if (clicked) {
+      for (let i = 0; i < 10 && alive(); i++) {
+        await sleep(1500);
+        if (await this.screenReady(browser)) return set('ready', 'Connected');
+      }
+    }
+    if (alive()) set('manual', `Signed in, but the console viewer did not open by itself. On the BMC page open ${vendor.hint}.`);
+  }
+
+  /**
+   * Fills the BMC's login page with the login saved for this server, inside the console browser: the password never
+   * reaches the person's screen or computer. Only for people who may manage the server (the BMC page gives full
+   * control); others sign in themselves. Waits up to 30 s for the login page to appear.
+   */
+  private async signIn(browser: CdpBrowser, asset: { id: string; customerId: string | null; datacenter: string | null; rack: string | null; tags: string[]; suspendedAt: Date | null }, slot: Slot): Promise<'filled' | 'no-form' | 'no-login' | 'not-allowed'> {
+    try {
+      await this.access.assertCan(asset, 'manage');
+    } catch {
+      return 'not-allowed';
+    }
+    const creds = await this.credentials.findByAsset(asset.id);
+    const cred = creds.find((c) => c.type === 'REDFISH' && c.username) ?? creds.find((c) => c.type === 'IPMI' && c.username);
+    if (!cred?.username) return 'no-login';
+    const session = slot.session;
+    const password = await this.credentials.decryptPassword(cred.id);
+    const script = `(${FILL_LOGIN})(${JSON.stringify(cred.username)}, ${JSON.stringify(password)})`;
+    for (let i = 0; i < 30 && slot.session === session; i++) {
+      await sleep(1000);
+      if (await this.anyPage(browser, script, (v) => v === 'filled')) {
+        this.logger.log(`Console: signed in to the BMC of ${asset.id} with its saved login`);
+        return 'filled';
+      }
+    }
+    return 'no-form';
+  }
+
+  /** Runs an expression in every open page (the BMC page and any viewer window it opened); true when one matches. */
+  private async anyPage(browser: CdpBrowser, expression: string, test: (v: unknown) => boolean = (v) => v === true) {
+    const pages = (await browser.targets().catch(() => [] as CdpTarget[])).filter((t) => t.type === 'page');
+    for (const page of pages) {
+      const res = (await browser.pageCommand(page, 'Runtime.evaluate', { expression, returnByValue: true }).catch(() => null)) as { result?: { value?: unknown } } | null;
+      if (res && test(res.result?.value)) return true;
+    }
+    return false;
+  }
+
+  /** A page draws the server's screen: bring that window to the front, full screen. */
+  private async screenReady(browser: CdpBrowser) {
+    const pages = (await browser.targets().catch(() => [] as CdpTarget[])).filter((t) => t.type === 'page');
+    for (const page of pages) {
+      const res = (await browser.pageCommand(page, 'Runtime.evaluate', { expression: HAS_SCREEN, returnByValue: true }).catch(() => null)) as { result?: { value?: unknown } } | null;
+      if (res?.result?.value === true) {
+        await browser.fullscreen(page).catch(() => undefined);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // ── Browser lifetime ────────────────────────────────────────────────────
 
   private viewerLeft(kvmSessionId: string) {
     const slot = this.slots.find((s) => s.session?.kvmSessionId === kvmSessionId);
@@ -201,7 +414,7 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     if (s.idleTimer) clearTimeout(s.idleTimer);
     await this.kvm.terminateSession(s.kvmSessionId).catch(() => undefined);
     if (slot.ip) await this.wipe(new CdpBrowser(slot.ip)).catch((e) => this.logger.warn(`Could not wipe ${slot.name}: ${e instanceof Error ? e.message : e}`));
-    this.logger.log(`Universal console in ${slot.name} closed (${why})`);
+    this.logger.log(`Console in ${slot.name} closed (${why})`);
   }
 
   /**
@@ -211,45 +424,13 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
   private async wipe(browser: CdpBrowser) {
     await browser.browserCommand('Browser.close').catch(() => undefined);
     for (let i = 0; i < 40; i++) {
-      await new Promise((r) => setTimeout(r, 500));
+      await sleep(500);
       if (await browser.alive()) {
         const t = await browser.targets().catch(() => []);
         if (t.some((x) => x.type === 'page')) return;
       }
     }
     throw new ServiceUnavailableException('The console browser did not restart');
-  }
-
-  /**
-   * Signs in to the BMC's login page with the login saved for this server, inside the console browser: the
-   * password never reaches the person's screen or computer. Only for people who may manage the server (the
-   * BMC web page gives full control); others sign in themselves. Runs in the background for up to 30 s.
-   */
-  private async startAutoSignIn(browser: CdpBrowser, asset: { id: string; customerId: string | null; datacenter: string | null; rack: string | null; tags: string[]; suspendedAt: Date | null }, slot: Slot) {
-    try {
-      await this.access.assertCan(asset, 'manage');
-    } catch {
-      return false;
-    }
-    const creds = await this.credentials.findByAsset(asset.id);
-    const cred = creds.find((c) => c.type === 'REDFISH' && c.username) ?? creds.find((c) => c.type === 'IPMI' && c.username);
-    if (!cred?.username) return false;
-    const session = slot.session;
-    void (async () => {
-      const password = await this.credentials.decryptPassword(cred.id);
-      const script = `(${FILL_LOGIN})(${JSON.stringify(cred.username)}, ${JSON.stringify(password)})`;
-      for (let i = 0; i < 30 && slot.session === session; i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        const page = (await browser.targets().catch(() => [])).find((t) => t.type === 'page');
-        if (!page) continue;
-        const res = (await browser.pageCommand(page, 'Runtime.evaluate', { expression: script, returnByValue: true }).catch(() => null)) as { result?: { value?: string } } | null;
-        if (res?.result?.value === 'filled') {
-          this.logger.log(`Universal console: signed in to the BMC of ${asset.id} with its saved login`);
-          return;
-        }
-      }
-    })().catch(() => undefined);
-    return true;
   }
 
   private async navigate(browser: CdpBrowser, url: string) {

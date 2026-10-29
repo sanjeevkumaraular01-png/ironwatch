@@ -26,7 +26,7 @@ export interface KvmSession {
   /** Hard end: the console is closed at this moment */
   stopAt?: Date;
   shareId?: string;
-  /** Screen of an IronWatch browser container (universal console), reached on the internal network */
+  /** Screen of an IronWatch browser container (the BMC's own HTML5 console), reached on the internal network */
   local?: boolean;
 }
 
@@ -70,7 +70,7 @@ export class KvmService {
       // The BMC itself answers, only its VNC port is shut: it keeps its console inside its own web page
       if (port === 5900 && (await this.tunnel.probe(agentId, host, 443, 4000))) {
         throw new BadGatewayException(
-          `${host} answers, but it has no VNC console on port 5900 (common on Gigabyte / AMI, HPE and Lenovo BMCs). Use "Universal console" for its own HTML5 console.`,
+          `${host} answers, but it has no VNC console on port 5900 (common on Gigabyte / AMI, HPE and Lenovo BMCs). Open the Console on the server's page instead: it uses the BMC's own HTML5 viewer.`,
         );
       }
       throw new BadGatewayException(
@@ -83,7 +83,7 @@ export class KvmService {
     if (port === 5900 && !(await this.speaksVnc(agentId, host, port))) {
       // Remember it at once, so the KVM tab stops offering the VNC console for this server
       this.vncChecks.set(assetId, { at: Date.now(), result: { vnc: false, web: true, checked: true } });
-      throw new BadGatewayException(`${host}:${port} is the BMC's own encrypted console, not VNC (Supermicro and some others). Use "Universal console" for it.`);
+      throw new BadGatewayException(`${host}:${port} is the BMC's own encrypted console, not VNC (Supermicro and some others). Open the Console on the server's page instead: it uses the BMC's own viewer.`);
     }
 
     const sessionId = randomUUID();
@@ -138,6 +138,10 @@ export class KvmService {
   }
 
   /** True when the port greets with "RFB …" (a real VNC server); a TLS or silent service is not VNC. */
+  isVnc(agentId: string | null, host: string, port: number) {
+    return this.speaksVnc(agentId, host, port);
+  }
+
   private async speaksVnc(agentId: string | null, host: string, port: number): Promise<boolean> {
     let stream: Duplex | undefined;
     try {
