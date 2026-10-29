@@ -125,6 +125,9 @@ services:
       UPLOAD_DIR: /app/apps/backend/uploads
       # KVM screen recordings (private, never served as files); kept 30 days
       RECORDINGS_DIR: /app/apps/backend/recordings
+      # Self-check (Tools → IronWatch health): warns when the newest database backup is older than this
+      BACKUP_DIR: /backups
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Attack detection (Security page). Allowlisted addresses are never blocked automatically.
       SECURITY_AUTO_BLOCK: ${SECURITY_AUTO_BLOCK:-true}
@@ -140,6 +143,7 @@ services:
       - uploads_data:/app/apps/backend/uploads
       - logs_data:/app/apps/backend/logs
       - recordings_data:/app/apps/backend/recordings
+      - ./backups:/backups:ro
     ports:
       # Localhost only by default: browsers and DC agents go through nginx (HTTPS).
       # Set BACKEND_BIND=0.0.0.0 only when BMCs on your own network must download

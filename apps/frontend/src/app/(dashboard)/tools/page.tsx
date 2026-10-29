@@ -37,6 +37,7 @@ export default function ToolsPage() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">What IronWatch does in the background, and the errors it ran into. The security checklist is on the Security page.</p>
       </div>
+      <Health />
       <div className="flex gap-1 rounded-lg border border-border bg-card p-1" role="tablist" aria-label="Tools">
         {(
           [
@@ -51,6 +52,44 @@ export default function ToolsPage() {
       </div>
       {tab === 'jobs' ? <Jobs /> : superAdmin ? <Errors /> : <p className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">The error log covers the whole server, so only super administrators can read it.</p>}
     </div>
+  );
+}
+
+interface HealthResponse {
+  checkedAt: string;
+  lines: Array<{ key: string; label: string; ok: boolean | null; detail: string }>;
+  problems: Array<{ id: string; severity: 'WARNING' | 'CRITICAL'; title: string; detail: string }>;
+}
+
+/** IronWatch watching itself every 5 minutes; problems also go to the alert channels and the notification center. */
+function Health() {
+  const { data } = useQuery({ queryKey: ['system-health'], queryFn: () => apiGet<HealthResponse>('/system/health'), refetchInterval: 60_000 });
+  if (!data) return null;
+  const bad = data.problems.length;
+  return (
+    <section className="overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold">
+          {bad ? <AlertTriangle className="h-4 w-4 text-yellow-500" /> : <CheckCircle2 className="h-4 w-4 text-emerald-500" />}
+          IronWatch health: {bad ? `${bad} problem${bad === 1 ? '' : 's'}` : 'all good'}
+        </h2>
+        <span className="text-xs text-muted-foreground">Checked {formatDistanceToNow(new Date(data.checkedAt), { addSuffix: true })} · every 5 minutes</span>
+      </div>
+      <ul className="grid gap-px bg-border sm:grid-cols-2 sm:[&>li:last-child:nth-child(odd)]:col-span-2">
+        {data.lines.map((l) => (
+          <li key={l.key} className="flex items-start gap-2.5 bg-card px-5 py-3">
+            <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', l.ok === null ? 'bg-muted-foreground/40' : l.ok ? 'bg-emerald-500' : 'bg-red-500')} />
+            <div className="min-w-0">
+              <div className="text-sm font-medium">{l.label}</div>
+              <div className="break-words text-xs text-muted-foreground">{l.detail}</div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="border-t border-border px-5 py-2.5 text-xs text-muted-foreground">
+        Problems are sent to your alert channels and phones when they start and when they are fixed. If IronWatch itself is down it cannot warn you: a monitor on another server is needed for that.
+      </p>
+    </section>
   );
 }
 

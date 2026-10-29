@@ -5,6 +5,7 @@ import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 import { JobsService } from './jobs.service';
 import { SystemLogService } from './system-log.service';
 import { ChecklistService } from './checklist.service';
+import { HealthWatchService } from './health-watch.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -29,7 +30,14 @@ export class SystemController {
     private readonly jobs: JobsService,
     private readonly logs: SystemLogService,
     private readonly checklist: ChecklistService,
+    private readonly health: HealthWatchService,
   ) {}
+
+  @Get('health')
+  @ApiOperation({ summary: 'IronWatch self-check: jobs, queue, DC agents, backups, disk, certificate (every 5 min)' })
+  healthStatus(@OrganizationId() orgId: string) {
+    return this.health.status(orgId);
+  }
 
   @Get('jobs')
   @ApiOperation({ summary: 'Scheduled jobs and work queues' })
