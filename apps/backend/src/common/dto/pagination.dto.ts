@@ -43,6 +43,7 @@ export interface PaginatedResult<T> {
   total: number;
   page: number;
   limit: number;
+  totalPages: number;
 }
 
 export function paginate<T>(
@@ -50,10 +51,12 @@ export function paginate<T>(
   total: number,
   pagination: PaginationDto,
 ): PaginatedResult<T> {
+  const limit = pagination.limit || 20;
   return {
     items,
     total,
     page: pagination.page || 1,
-    limit: pagination.limit || 20,
+    limit,
+    totalPages: Math.max(1, Math.ceil(total / limit)),
   };
 }

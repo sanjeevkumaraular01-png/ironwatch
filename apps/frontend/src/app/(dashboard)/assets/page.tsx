@@ -122,6 +122,7 @@ export default function AssetsPage() {
   const [category, setCategory] = useState<AssetFilters['category'] | ''>((searchParams.get('category') as AssetFilters['category']) || '');
   const [datacenterFilter, setDatacenterFilter] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -130,7 +131,7 @@ export default function AssetsPage() {
 
   const filters: AssetFilters = {
     page,
-    limit: 20,
+    limit: pageSize,
     ...(search && { search }),
     ...(statusFilter && { status: statusFilter }),
     ...(typeFilter && { type: typeFilter }),
@@ -410,27 +411,58 @@ export default function AssetsPage() {
       </div>
 
       {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <span>
-            Page {page} of {totalPages} ({data?.total ?? 0} total)
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1}
-              className="rounded-md border border-border p-1.5 hover:bg-accent disabled:opacity-50 transition-colors"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={page === totalPages}
-              className="rounded-md border border-border p-1.5 hover:bg-accent disabled:opacity-50 transition-colors"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
+      {(data?.total ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+          <div className="flex items-center gap-3">
+            <span className="tabular-nums">
+              Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, data?.total ?? 0)} of {data?.total ?? 0}
+            </span>
+            <label className="flex items-center gap-1.5">
+              <span>Per page</span>
+              <select
+                id="assets-page-size"
+                value={pageSize}
+                onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
+                className="h-8 rounded-md border border-border bg-background px-1.5 text-sm text-foreground"
+              >
+                {[20, 50, 100].map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+            </label>
           </div>
+          {totalPages > 1 && (
+            <nav className="flex items-center gap-1" aria-label="Pages">
+              <button
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page === 1}
+                className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 hover:bg-accent disabled:opacity-50 transition-colors"
+              >
+                <ChevronLeft className="h-4 w-4" /> Previous
+              </button>
+              {pageNumbers(page, totalPages).map((n, i) =>
+                n === null ? (
+                  <span key={`gap${i}`} className="px-1">…</span>
+                ) : (
+                  <button
+                    key={n}
+                    onClick={() => setPage(n)}
+                    aria-current={n === page ? 'page' : undefined}
+                    className={`min-w-8 rounded-md border px-2 py-1.5 tabular-nums transition-colors ${n === page ? 'border-primary bg-primary/10 font-medium text-primary' : 'border-border hover:bg-accent'}`}
+                  >
+                    {n}
+                  </button>
+                ),
+              )}
+              <button
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={page === totalPages}
+                className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 hover:bg-accent disabled:opacity-50 transition-colors"
+              >
+                Next <ChevronRight className="h-4 w-4" />
+              </button>
+            </nav>
+          )}
         </div>
       )}
 
@@ -483,4 +515,14 @@ function SelectFilter({
       </Select.Portal>
     </Select.Root>
   );
+}
+
+/** 1 … 4 5 6 … 12: first, last and the pages around the current one. */
+function pageNumbers(page: number, total: number): Array<number | null> {
+  const out: Array<number | null> = [];
+  for (let n = 1; n <= total; n++) {
+    if (n === 1 || n === total || Math.abs(n - page) <= 1) out.push(n);
+    else if (out[out.length - 1] !== null) out.push(null);
+  }
+  return out;
 }

@@ -82,7 +82,8 @@ export interface CreateAssetDto {
 }
 
 function normalizeAsset(a: Record<string, unknown>): Asset {
-  return { ...a, type: (a.type ?? a.assetType) as AssetType } as Asset;
+  // The API sends lastSeenAt; pages read lastSeen
+  return { ...a, type: (a.type ?? a.assetType) as AssetType, lastSeen: (a.lastSeen ?? a.lastSeenAt) as string | undefined } as Asset;
 }
 
 export function useAssets(filters: AssetFilters = {}) {
