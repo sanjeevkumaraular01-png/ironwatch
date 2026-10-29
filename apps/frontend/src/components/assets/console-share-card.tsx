@@ -35,11 +35,9 @@ const mmss = (until: string, now: number) => {
 /**
  * Recommended way to give a customer the console: a link that opens only this server's screen in their
  * browser for 5 minutes. No BMC user, no password for the customer; IronWatch closes it when time is up.
+ * Needs a saved BMC login (Redfish or IPMI; VNC for Dell iDRAC) that IronWatch signs in with.
  */
-export function ConsoleShareCard({ assetId, hasVncPassword, onAddVnc }: { assetId: string; hasVncPassword: boolean; onAddVnc?: () => void }) {
-  // Same check as the KVM tab: does this BMC speak standard VNC at all?
-  const { data: vncCheck } = useQuery({ queryKey: ['kvm-vnc', assetId], queryFn: () => apiGet<{ vnc: boolean; web: boolean; checked: boolean }>(`/kvm/assets/${assetId}/vnc`), staleTime: 5 * 60_000, retry: false });
-  const noVnc = !!vncCheck?.checked && !vncCheck.vnc && vncCheck.web;
+export function ConsoleShareCard({ assetId, hasLogin, onAddLogin }: { assetId: string; hasLogin: boolean; onAddLogin?: () => void }) {
   const qc = useQueryClient();
   const [link, setLink] = useState<{ id: string; url: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -118,7 +116,7 @@ export function ConsoleShareCard({ assetId, hasVncPassword, onAddVnc }: { assetI
           </button>
         ) : (
           <button
-            onClick={() => (hasVncPassword ? create.mutate() : onAddVnc?.())}
+            onClick={() => (hasLogin ? create.mutate() : onAddLogin?.())}
             disabled={create.isPending}
             className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
           >
@@ -128,16 +126,10 @@ export function ConsoleShareCard({ assetId, hasVncPassword, onAddVnc }: { assetI
         )}
       </div>
 
-      {!hasVncPassword && noVnc && (
+      {!hasLogin && (
         <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-          This BMC has no standard VNC (Supermicro, HPE, Lenovo, Gigabyte / AMI keep the console in their own web page), so a customer console link is not
-          possible for it yet. Staff open it with the <span className="font-medium">Open console</span> button above.
-        </p>
-      )}
-      {!hasVncPassword && !noVnc && (
-        <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-          First save the BMC&apos;s VNC password: <span className="font-medium">Credentials tab → type VNC</span> (Dell iDRAC: port 5901). IronWatch enters it for the
-          customer, who never sees it.
+          First save the BMC&apos;s login: <span className="font-medium">Credentials tab → Redfish or IPMI</span> (Dell iDRAC can also use VNC, port 5901).
+          IronWatch signs in for the customer, who never sees the password.
         </p>
       )}
 

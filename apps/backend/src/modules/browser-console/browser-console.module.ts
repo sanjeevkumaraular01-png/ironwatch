@@ -8,5 +8,6 @@ import { BrowserConsoleService } from './browser-console.service';
   imports: [KvmModule, AssetsModule],
   controllers: [BrowserConsoleController],
   providers: [BrowserConsoleService],
+  exports: [BrowserConsoleService],
 })
 export class BrowserConsoleModule {}

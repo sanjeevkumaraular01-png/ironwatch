@@ -6,6 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { KvmService } from '../kvm/kvm.service';
+import { BrowserConsoleService, ConsoleProgress } from '../browser-console/browser-console.service';
 
 /** Console time a customer gets, counted from the first time they open the link. */
 export const SHARE_MINUTES = 5;
@@ -14,6 +15,32 @@ export const SHARE_OPEN_WITHIN_MINUTES = 30;
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 const isDell = (a: { vendor?: string | null; assetType?: string | null }) => /dell/i.test(a.vendor ?? '') || a.assetType === 'IDRAC';
+
+/** What the customer's page shows while the console browser signs in and opens the viewer. */
+export interface ShareProgress {
+  step: ConsoleProgress['step'];
+  message: string;
+}
+
+/** Customers get plain words: no credential names, no staff set-up steps. */
+export function customerProgress(p: ConsoleProgress | null): ShareProgress {
+  if (!p) return { step: 'ready', message: 'Connected' };
+  switch (p.step) {
+    case 'signing-in':
+      return { step: p.step, message: 'Signing in to the server…' };
+    case 'opening':
+      return { step: p.step, message: 'Opening the console…' };
+    case 'ready':
+      return { step: p.step, message: 'Connected' };
+    default:
+      return {
+        step: 'manual',
+        message: p.signedIn
+          ? `Signed in, but the console did not open by itself. On the screen, open ${p.hint}.`
+          : 'The console could not sign in to this server by itself. Please contact Webyne support.',
+      };
+  }
+}
 
 @Injectable()
 export class ConsoleShareService {
@@ -24,19 +51,31 @@ export class ConsoleShareService {
     private readonly assets: AssetsService,
     private readonly credentials: CredentialsService,
     private readonly kvm: KvmService,
+    private readonly browser: BrowserConsoleService,
   ) {}
+
+  /**
+   * Can a customer get this server's console? With the BMC's VNC password saved (Dell iDRAC) IronWatch's own VNC
+   * console; otherwise the BMC's HTML5 console in a console browser, signed in with the saved Redfish or IPMI login.
+   */
+  private async way(assetId: string): Promise<'vnc' | 'browser'> {
+    const creds = await this.credentials.findByAsset(assetId);
+    if (creds.some((c) => c.type === 'VNC')) return 'vnc';
+    const login = creds.some((c) => (c.type === 'REDFISH' || c.type === 'IPMI') && c.username);
+    if (login && this.browser.status().browsers > 0) return 'browser';
+    throw new BadRequestException({
+      message: login
+        ? "Customers cannot open this server's console yet: its BMC has no VNC, and this IronWatch server has no console browsers set up (CONSOLE_BROWSERS)."
+        : "Customers cannot open this server's console yet: save the BMC's login first (Credentials → Redfish or IPMI; Dell iDRAC can also use VNC, port 5901). IronWatch signs in for the customer, who never sees the password.",
+      code: 'CONSOLE_NOT_READY',
+    });
+  }
 
   /** Creates a console link for a customer; the link itself is returned once and never stored. */
   async create(assetId: string, orgId: string, userId: string, origin: string) {
     const asset = await this.assets.findOne(assetId, orgId);
     if (!(asset.ipmiAddress || asset.ipAddress)) throw new BadRequestException('This server has no BMC address');
-    const vnc = (await this.credentials.findByAsset(assetId)).find((c) => c.type === 'VNC');
-    if (!vnc) {
-      throw new BadRequestException({
-        message: "Customers cannot open this server's console yet: it needs the BMC's VNC password saved (Credentials → VNC, Dell iDRAC port 5901). BMCs without VNC (Supermicro, Gigabyte, HPE, Lenovo) get the customer console in a later update; staff can use the Console on the server's page now.",
-        code: 'CONSOLE_NOT_READY',
-      });
-    }
+    await this.way(assetId);
     const token = randomBytes(24).toString('base64url');
     const row = await this.prisma.consoleShare.create({
       data: {
@@ -80,6 +119,7 @@ export class ConsoleShareService {
   private async end(id: string, reason: string) {
     await this.prisma.consoleShare.updateMany({ where: { id, status: { not: 'ENDED' } }, data: { status: 'ENDED', endedReason: reason } });
     this.kvm.endShare(id, reason);
+    await this.browser.endForShare(id).catch(() => undefined);
   }
 
   /** Looks a link up and brings its status up to date (expired unopened, or time used up). */
@@ -119,9 +159,9 @@ export class ConsoleShareService {
     if (row.status === 'ENDED') throw new GoneException(row.endedReason ?? 'This console link has ended');
     if (row.asset.suspendedAt) throw new GoneException('This server is suspended; contact your provider');
 
-    const vnc = (await this.credentials.findByAsset(row.assetId)).find((c) => c.type === 'VNC');
-    if (!vnc) throw new GoneException('This console is not available any more');
-    const password = await this.credentials.decryptPassword(vnc.id);
+    const way = await this.way(row.assetId).catch(() => {
+      throw new GoneException('This console is not available any more');
+    });
 
     if (row.status === 'PENDING') {
       const now = new Date();
@@ -131,24 +171,46 @@ export class ConsoleShareService {
       else row = await this.byToken(token);
     }
 
-    // One viewer at a time: a second window takes over from the first
-    this.kvm.endShare(row.id, 'The console was opened in another window');
-    const session = await this.kvm.createSession(row.assetId, row.organizationId, `share:${row.id}`, {
-      port: vnc.port ?? 5900,
-      vncPassword: password,
-      stopAt: row.endsAt!,
-      shareId: row.id,
-    });
+    let wsPath: string;
+    let progress: ShareProgress;
+    if (way === 'vnc') {
+      const vnc = (await this.credentials.findByAsset(row.assetId)).find((c) => c.type === 'VNC')!;
+      const password = await this.credentials.decryptPassword(vnc.id);
+      // One viewer at a time: a second window takes over from the first
+      this.kvm.endShare(row.id, 'The console was opened in another window');
+      const session = await this.kvm.createSession(row.assetId, row.organizationId, `share:${row.id}`, {
+        port: vnc.port ?? 5900,
+        vncPassword: password,
+        stopAt: row.endsAt!,
+        shareId: row.id,
+      });
+      wsPath = `/kvm/ws?sessionId=${session.id}&token=${session.token}`;
+      progress = { step: 'ready', message: 'Connected' };
+    } else {
+      // The console browser signs in and opens the BMC's viewer; a reopened link gets the same browser back
+      const opened = await this.browser.openForShare({ assetId: row.assetId, orgId: row.organizationId, shareId: row.id, endsAt: row.endsAt! });
+      wsPath = opened.wsPath;
+      progress = customerProgress(opened.progress);
+    }
     await this.prisma.consoleShare.update({ where: { id: row.id }, data: { openCount: { increment: 1 }, lastClientIp: clientIp?.slice(0, 64) } });
     await this.prisma.eventLog
-      .create({ data: { assetId: row.assetId, source: 'SYSTEM', severity: 'INFO', message: `Shared console opened from ${clientIp ?? 'unknown address'}`, details: { shareId: row.id } } })
+      .create({ data: { assetId: row.assetId, source: 'SYSTEM', severity: 'INFO', message: `Shared console opened from ${clientIp ?? 'unknown address'}`, details: { shareId: row.id, way } } })
       .catch(() => undefined);
     return {
-      wsPath: `/kvm/ws?sessionId=${session.id}&token=${session.token}`,
+      mode: way,
+      wsPath,
       endsAt: row.endsAt,
-      compat: isDell(row.asset),
+      compat: way === 'vnc' && isDell(row.asset),
       server: row.asset.hostname,
+      progress,
     };
+  }
+
+  /** How far the console browser got (for links onto BMCs without VNC); VNC links are ready at once. */
+  async progress(token: string): Promise<ShareProgress> {
+    const row = await this.byToken(token);
+    if (row.status === 'ENDED') throw new GoneException(row.endedReason ?? 'This console link has ended');
+    return customerProgress(this.browser.progressForShare(row.id));
   }
 
   /** Every 30 s: end links whose time is up or that were never opened. */

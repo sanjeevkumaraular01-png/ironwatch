@@ -16,6 +16,17 @@ interface Info {
   endedReason: string | null;
   compat: boolean;
 }
+interface Progress {
+  step: 'signing-in' | 'opening' | 'ready' | 'manual';
+  message: string;
+}
+interface Connected {
+  mode: 'vnc' | 'browser';
+  wsPath: string;
+  endsAt: string;
+  compat: boolean;
+  progress: Progress;
+}
 
 type RfbLike = { disconnect: () => void; sendCtrlAltDel: () => void; scaleViewport: boolean; resizeSession: boolean; background: string; addEventListener: (e: string, f: (ev: Event) => void) => void };
 
@@ -38,6 +49,8 @@ export default function SharedConsolePage() {
   const [error, setError] = useState('');
   const [state, setState] = useState<'idle' | 'connecting' | 'connected' | 'closed'>('idle');
   const [endsAt, setEndsAt] = useState<number | null>(null);
+  const [mode, setMode] = useState<'vnc' | 'browser'>('vnc');
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const screenRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -64,13 +77,25 @@ export default function SharedConsolePage() {
 
   useEffect(() => () => rfbRef.current?.disconnect(), []);
 
+  // A console onto a BMC without VNC: IronWatch's browser signs in and opens the viewer; follow it until the screen is there
+  useEffect(() => {
+    if (mode !== 'browser' || state !== 'connected' || !progress || progress.step === 'ready' || progress.step === 'manual') return;
+    const t = setInterval(async () => {
+      const p = await call<Progress>(`/public/console/${token}/progress`).catch(() => null);
+      if (p) setProgress(p);
+    }, 2000);
+    return () => clearInterval(t);
+  }, [mode, state, progress, token]);
+
   const start = async () => {
     if (!screenRef.current) return;
     setError('');
     setState('connecting');
     try {
-      const s = await call<{ wsPath: string; endsAt: string; compat: boolean }>(`/public/console/${token}/connect`, 'POST');
+      const s = await call<Connected>(`/public/console/${token}/connect`, 'POST');
       setEndsAt(new Date(s.endsAt).getTime());
+      setMode(s.mode);
+      setProgress(s.mode === 'browser' ? s.progress : null);
       const [{ default: RFB }, { initLogging }, { encodings }] = await Promise.all([
         import('@novnc/novnc/lib/rfb'),
         import('@novnc/novnc/lib/util/logging'),
@@ -126,9 +151,11 @@ export default function SharedConsolePage() {
           )}
           {state === 'connected' && (
             <>
-              <button onClick={() => rfbRef.current?.sendCtrlAltDel()} className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
-                <Keyboard className="h-4 w-4" /> Ctrl+Alt+Del
-              </button>
+              {mode === 'vnc' && (
+                <button onClick={() => rfbRef.current?.sendCtrlAltDel()} className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
+                  <Keyboard className="h-4 w-4" /> Ctrl+Alt+Del
+                </button>
+              )}
               <button onClick={() => frameRef.current?.requestFullscreen?.()} className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-sm hover:bg-white/10">
                 <Maximize className="h-4 w-4" /> Full screen
               </button>
@@ -140,6 +167,11 @@ export default function SharedConsolePage() {
       <main className="flex flex-1 flex-col p-4">
         <div ref={frameRef} className="relative flex min-h-[60vh] flex-1 overflow-hidden rounded-xl border border-white/10 bg-black">
           <div ref={screenRef} className="h-full w-full" />
+          {state === 'connected' && mode === 'browser' && progress && progress.step !== 'ready' && (
+            <div className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-2 px-3 py-2 text-xs ${progress.step === 'manual' ? 'bg-amber-500/20 text-amber-100' : 'bg-black/60 text-slate-200'}`}>
+              {progress.step !== 'manual' && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />} {progress.message}
+            </div>
+          )}
           {state !== 'connected' && (
             <div className="absolute inset-0 flex items-center justify-center p-6">
               <div className="max-w-md text-center">

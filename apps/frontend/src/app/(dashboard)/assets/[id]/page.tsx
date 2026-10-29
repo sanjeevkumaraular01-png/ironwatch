@@ -282,8 +282,8 @@ export default function AssetDetailPage() {
             {asset.ipmiAddress && (
               <ConsoleShareCard
                 assetId={id}
-                hasVncPassword={Array.isArray(savedCreds) && savedCreds.some((c: { type?: string }) => c.type === 'VNC')}
-                onAddVnc={() => setActiveTab('credentials')}
+                hasLogin={Array.isArray(savedCreds) && savedCreds.some((c: { type?: string; username?: string | null }) => c.type === 'VNC' || ((c.type === 'REDFISH' || c.type === 'IPMI') && !!c.username))}
+                onAddLogin={() => setActiveTab('credentials')}
               />
             )}
             {asset.ipmiAddress && <ClientAccessCard assetId={id} bmcAddress={asset.ipmiAddress} />}

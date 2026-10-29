@@ -70,4 +70,9 @@ export class PublicConsoleController {
   connect(@Param('token') token: string, @Req() req: Request) {
     return this.shares.connect(token, req.ip);
   }
+
+  @Get(':token/progress')
+  progress(@Param('token') token: string) {
+    return this.shares.progress(token);
+  }
 }

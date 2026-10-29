@@ -93,7 +93,28 @@ export interface ConsoleProgress {
   hint: string;
   vendor: VendorConsole['vendor'];
   vendorLabel: string;
+  /** The BMC accepted the saved login (a manual step after this is only about opening the viewer) */
+  signedIn: boolean;
 }
+
+type ConsoleAsset = {
+  id: string;
+  hostname: string | null;
+  ipmiAddress: string | null;
+  ipAddress: string | null;
+  agentId: string | null;
+  assetType: string | null;
+  vendor: string | null;
+  model: string | null;
+  customerId: string | null;
+  datacenter: string | null;
+  rack: string | null;
+  tags: string[];
+  suspendedAt: Date | null;
+};
+const ASSET_SELECT = { id: true, hostname: true, ipmiAddress: true, ipAddress: true, agentId: true, assetType: true, vendor: true, model: true, customerId: true, datacenter: true, rack: true, tags: true, suspendedAt: true } as const;
+/** The slot owner for a customer's console link (no IronWatch user) */
+const shareActor = (shareId: string) => `share:${shareId}`;
 
 interface Slot {
   name: string;
@@ -176,20 +197,9 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
    * Returns the viewer connection and, for a browser console, the progress of signing in and opening the viewer.
    */
   async openConsole(assetId: string, orgId: string, userId: string) {
-    // Switch in Settings → Features
-    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
-    const features = ((org?.settings as { features?: Record<string, boolean> } | null)?.features ?? {}) as Record<string, boolean>;
-    if (!(features.kvm ?? FEATURE_DEFAULTS.kvm)) throw new ForbiddenException('The console is turned off for this organization. Switch it on under Settings → Features.');
-
-    const asset = await this.prisma.asset.findFirst({
-      where: { id: assetId, organizationId: orgId },
-      select: { id: true, hostname: true, ipmiAddress: true, ipAddress: true, agentId: true, assetType: true, vendor: true, model: true, customerId: true, datacenter: true, rack: true, tags: true, suspendedAt: true },
-    });
-    if (!asset) throw new NotFoundException('Asset not found');
+    const asset = await this.loadAsset(assetId, orgId);
     await this.access.assertCan(asset, 'kvm');
-    const bmcHost = (asset.ipmiAddress || asset.ipAddress)?.trim();
-    if (!bmcHost) throw new BadRequestException('Set the BMC address of this server first (Overview → BMC)');
-    if (asset.agentId && !this.tunnel.isOnline(asset.agentId)) throw new ServiceUnavailableException('The DC agent for this server is offline. Check that the agent is running in that data center.');
+    const bmcHost = this.bmcHostOf(asset);
     const vendor = detectVendor(asset);
 
     // 1. IronWatch's own VNC console when the BMC speaks VNC (Dell iDRAC: port 5901)
@@ -214,12 +224,59 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     }
 
     // 2. The BMC's own HTML5 console in a console browser
+    return this.openBrowser(asset, bmcHost, vendor, { orgId, actor: userId, trusted: false, endsAt: new Date(Date.now() + SESSION_MINUTES * 60_000) });
+  }
+
+  /**
+   * A customer's console link onto a BMC without VNC: the BMC's HTML5 console in a console browser, signed in with
+   * the login staff saved (the customer never sees it). The link's own clock sets the end; no IronWatch user is involved.
+   */
+  async openForShare(input: { assetId: string; orgId: string; shareId: string; endsAt: Date }) {
+    const asset = await this.loadAsset(input.assetId, input.orgId);
+    const bmcHost = this.bmcHostOf(asset);
+    return this.openBrowser(asset, bmcHost, detectVendor(asset), { orgId: input.orgId, actor: shareActor(input.shareId), trusted: true, endsAt: input.endsAt, shareId: input.shareId });
+  }
+
+  /** Progress of a customer link's browser console (null when none is open). */
+  progressForShare(shareId: string): ConsoleProgress | null {
+    return this.slots.find((s) => s.session?.userId === shareActor(shareId))?.session?.progress ?? null;
+  }
+
+  /** Frees the browser of a customer link that ended (time up, revoked, server suspended). */
+  async endForShare(shareId: string) {
+    const slot = this.slots.find((s) => s.session?.userId === shareActor(shareId));
+    if (slot) await this.release(slot, 'console link ended');
+  }
+
+  /** Checks the Console switch (Settings → Features) and loads what the console needs to know about the server. */
+  private async loadAsset(assetId: string, orgId: string): Promise<ConsoleAsset> {
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+    const features = ((org?.settings as { features?: Record<string, boolean> } | null)?.features ?? {}) as Record<string, boolean>;
+    if (!(features.kvm ?? FEATURE_DEFAULTS.kvm)) throw new ForbiddenException('The console is turned off for this organization. Switch it on under Settings → Features.');
+    const asset = await this.prisma.asset.findFirst({ where: { id: assetId, organizationId: orgId }, select: ASSET_SELECT });
+    if (!asset) throw new NotFoundException('Asset not found');
+    return asset;
+  }
+
+  private bmcHostOf(asset: ConsoleAsset) {
+    const bmcHost = (asset.ipmiAddress || asset.ipAddress)?.trim();
+    if (!bmcHost) throw new BadRequestException('Set the BMC address of this server first (Overview → BMC)');
+    if (asset.agentId && !this.tunnel.isOnline(asset.agentId)) throw new ServiceUnavailableException('The DC agent for this server is offline. Check that the agent is running in that data center.');
+    return bmcHost;
+  }
+
+  /**
+   * Opens the BMC's HTML5 console in a console browser. `trusted` skips the manage check before the saved login is
+   * typed in (a customer link was issued by an administrator); staff are checked against their own rights.
+   */
+  private async openBrowser(asset: ConsoleAsset, bmcHost: string, vendor: VendorConsole, opts: { orgId: string; actor: string; trusted: boolean; endsAt: Date; shareId?: string }) {
+    const assetId = asset.id;
     if (!this.slots.length) throw new ServiceUnavailableException(`${bmcHost} has no VNC console and this IronWatch server has no console browsers set up (CONSOLE_BROWSERS).`);
     if (!(await this.tunnel.probe(asset.agentId, bmcHost, 443, 4000))) {
       throw new ServiceUnavailableException(`${bmcHost} does not answer on its web port (443). Check the BMC address and that it is on.`);
     }
-    // The same person reopening the same server gets their browser back
-    const mine = this.slots.find((s) => s.session?.assetId === assetId && s.session.userId === userId);
+    // The same person (or link) reopening the same server gets their browser back
+    const mine = this.slots.find((s) => s.session?.assetId === assetId && s.session.userId === opts.actor);
     const slot = mine ?? this.slots.find((s) => !s.session);
     if (!slot) throw new ServiceUnavailableException(`All ${this.slots.length} console browsers are in use. Try again in a few minutes.`);
 
@@ -237,15 +294,15 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     } else {
       await this.wipe(browser);
     }
-    const endsAt = mine?.session?.endsAt ?? new Date(Date.now() + SESSION_MINUTES * 60_000);
-    const kvmSession = this.kvm.createLocalSession({ assetId, orgId, userId, host: ip, port: 5900, stopAt: endsAt });
-    const progress: ConsoleProgress = mine?.session?.progress ?? { step: 'signing-in', message: 'Signing in to the BMC…', hint: vendor.hint, vendor: vendor.vendor, vendorLabel: vendor.label };
-    slot.session = { kvmSessionId: kvmSession.id, assetId, orgId, userId, bmcHost, agentId: asset.agentId, endsAt, viewers: 0, progress };
+    const endsAt = mine?.session?.endsAt ?? opts.endsAt;
+    const kvmSession = this.kvm.createLocalSession({ assetId, orgId: opts.orgId, userId: opts.actor, host: ip, port: 5900, stopAt: endsAt, shareId: opts.shareId });
+    const progress: ConsoleProgress = mine?.session?.progress ?? { step: 'signing-in', message: 'Signing in to the BMC…', hint: vendor.hint, vendor: vendor.vendor, vendorLabel: vendor.label, signedIn: false };
+    slot.session = { kvmSessionId: kvmSession.id, assetId, orgId: opts.orgId, userId: opts.actor, bmcHost, agentId: asset.agentId, endsAt, viewers: 0, progress };
     if (!mine) {
       await this.navigate(browser, `https://${bmcHost}/`);
-      void this.drive(browser, asset, slot, vendor).catch((e) => this.logger.warn(`Console automation for ${assetId}: ${e instanceof Error ? e.message : e}`));
+      void this.drive(browser, asset, slot, vendor, opts.trusted).catch((e) => this.logger.warn(`Console automation for ${assetId}: ${e instanceof Error ? e.message : e}`));
     }
-    this.logger.log(`Console (${vendor.label}) for ${asset.hostname ?? assetId} in ${slot.name} by user ${userId}`);
+    this.logger.log(`Console (${vendor.label}) for ${asset.hostname ?? assetId} in ${slot.name} by ${opts.actor}`);
     return {
       mode: 'browser' as const,
       sessionId: kvmSession.id,
@@ -264,7 +321,7 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     const slot = this.slots.find((s) => s.session?.kvmSessionId === kvmSessionId);
     if (slot?.session) return slot.session.progress;
     const s = this.kvm.getSession(kvmSessionId);
-    return { step: 'ready', message: 'Connected', hint: '', vendor: 'generic', vendorLabel: s.protocol === 'vnc' ? 'VNC' : 'Console' };
+    return { step: 'ready', message: 'Connected', hint: '', vendor: 'generic', vendorLabel: s.protocol === 'vnc' ? 'VNC' : 'Console', signedIn: true };
   }
 
   /** Ends a session (the person pressed End); only its owner or an unrestricted user. */
@@ -297,14 +354,14 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
   // ── Automatic sign-in and viewer ─────────────────────────────────────────
 
   /** Signs in with the saved login, opens the vendor's HTML5 viewer and puts it full screen; reports each step. */
-  private async drive(browser: CdpBrowser, asset: { id: string; customerId: string | null; datacenter: string | null; rack: string | null; tags: string[]; suspendedAt: Date | null }, slot: Slot, vendor: VendorConsole) {
+  private async drive(browser: CdpBrowser, asset: ConsoleAsset, slot: Slot, vendor: VendorConsole, trusted: boolean) {
     const session = slot.session!;
     const alive = () => slot.session === session;
     const set = (step: ConsoleProgress['step'], message: string) => {
       session.progress = { ...session.progress, step, message };
     };
 
-    const signed = await this.signIn(browser, asset, slot);
+    const signed = await this.signIn(browser, asset, slot, trusted);
     if (!alive()) return;
     if (signed === 'no-login') return set('manual', `IronWatch has no BMC login saved for this server (Credentials → Redfish or IPMI). Sign in on the BMC page, then open ${vendor.hint}.`);
     if (signed === 'not-allowed') return set('manual', `Sign in on the BMC page, then open ${vendor.hint}.`);
@@ -317,6 +374,7 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     }
     if (!alive()) return;
     if (!accepted) return set('manual', `The BMC did not accept the saved login (Credentials → Redfish / IPMI). Sign in yourself, then open ${vendor.hint}.`);
+    session.progress = { ...session.progress, signedIn: true };
 
     set('opening', `Opening the ${vendor.label} console…`);
     for (const path of vendor.viewerPaths) {
@@ -347,13 +405,16 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
   /**
    * Fills the BMC's login page with the login saved for this server, inside the console browser: the password never
    * reaches the person's screen or computer. Only for people who may manage the server (the BMC page gives full
-   * control); others sign in themselves. Waits up to 30 s for the login page to appear.
+   * control) and for customer links an administrator issued; others sign in themselves. Waits up to 30 s for the
+   * login page to appear.
    */
-  private async signIn(browser: CdpBrowser, asset: { id: string; customerId: string | null; datacenter: string | null; rack: string | null; tags: string[]; suspendedAt: Date | null }, slot: Slot): Promise<'filled' | 'no-form' | 'no-login' | 'not-allowed'> {
-    try {
-      await this.access.assertCan(asset, 'manage');
-    } catch {
-      return 'not-allowed';
+  private async signIn(browser: CdpBrowser, asset: ConsoleAsset, slot: Slot, trusted: boolean): Promise<'filled' | 'no-form' | 'no-login' | 'not-allowed'> {
+    if (!trusted) {
+      try {
+        await this.access.assertCan(asset, 'manage');
+      } catch {
+        return 'not-allowed';
+      }
     }
     const creds = await this.credentials.findByAsset(asset.id);
     const cred = creds.find((c) => c.type === 'REDFISH' && c.username) ?? creds.find((c) => c.type === 'IPMI' && c.username);

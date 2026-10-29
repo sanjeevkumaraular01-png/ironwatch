@@ -166,7 +166,7 @@ export class KvmService {
   }
 
   /** A console onto one of IronWatch's own browser containers (no BMC check: the container is local). */
-  createLocalSession(input: { assetId: string; orgId: string; userId: string; host: string; port: number; stopAt: Date }): KvmSession {
+  createLocalSession(input: { assetId: string; orgId: string; userId: string; host: string; port: number; stopAt: Date; shareId?: string }): KvmSession {
     const session: KvmSession = {
       id: randomUUID(),
       assetId: input.assetId,
@@ -181,6 +181,7 @@ export class KvmService {
       createdAt: new Date(),
       expiresAt: input.stopAt,
       stopAt: input.stopAt,
+      shareId: input.shareId,
       local: true,
     };
     this.sessions.set(session.id, session);
