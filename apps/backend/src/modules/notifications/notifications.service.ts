@@ -23,6 +23,8 @@ export interface AlertNotification {
   assetHostname?: string;
   ruleId?: string;
   ruleName?: string;
+  /** Page the notification center opens (default: the alerts list for rule alerts, else the server) */
+  link?: string;
   timestamp: Date;
 }
 
@@ -362,7 +364,25 @@ export class NotificationsService {
 
   /** Alert to the IronWatch app on people's phones (never throws; push is extra to the channels). orgId null = super admins. */
   async push(orgId: string | null, alert: AlertNotification): Promise<void> {
+    await this.record(orgId, alert);
     await this.pushService?.notify(orgId, alert).catch((err) => this.logger.warn(`Push "${alert.title}" failed: ${err instanceof Error ? err.message : err}`));
+  }
+
+  /** Keeps the notice for the notification center (never throws). */
+  private async record(orgId: string | null, alert: AlertNotification) {
+    await this.prisma?.appNotification
+      .create({
+        data: {
+          organizationId: orgId,
+          severity: alert.severity,
+          title: alert.title.slice(0, 300),
+          message: alert.message.slice(0, 4000),
+          assetId: alert.assetId ?? null,
+          assetHostname: alert.assetHostname ?? null,
+          link: alert.link ?? (alert.ruleId ? '/alerts' : alert.assetId ? `/assets/${alert.assetId}` : null),
+        },
+      })
+      .catch((err) => this.logger.warn(`Notice "${alert.title}" not kept for the notification center: ${err instanceof Error ? err.message : err}`));
   }
 
   /** Sends one alert through a channel; throws with a readable reason when it cannot be delivered. */

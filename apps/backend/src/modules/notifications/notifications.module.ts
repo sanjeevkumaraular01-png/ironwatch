@@ -3,11 +3,13 @@ import { HttpModule } from '@nestjs/axios';
 import { NotificationsService } from './notifications.service';
 import { PushController } from './push.controller';
 import { PushService } from './push.service';
+import { InboxController } from './inbox.controller';
+import { InboxService } from './inbox.service';
 
 @Module({
   imports: [HttpModule],
-  controllers: [PushController],
-  providers: [NotificationsService, PushService],
+  controllers: [PushController, InboxController],
+  providers: [NotificationsService, PushService, InboxService],
   exports: [NotificationsService, PushService],
 })
 export class NotificationsModule {}

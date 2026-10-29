@@ -30,6 +30,8 @@ model User {
   mfaSecret           String?
   mfaBackupCodes      String[]     @default([])
   lastLoginAt         DateTime?
+  /// Notification center: everything before this counts as read ("Mark all as read")
+  notificationsSeenAt DateTime?
   lastLoginIp         String?
   failedLoginAttempts Int          @default(0)
   lockedUntil         DateTime?
@@ -1619,6 +1621,39 @@ model PortSample {
   @@index([assetId, port, at])
   @@index([at])
   @@map("port_samples")
+}
+
+/// Notification center: every notice IronWatch sends (alerts, security, hardware, reports), kept 90 days.
+/// Shown to the people allowed to see it: about a server → who may see that server; otherwise owners and admins.
+model AppNotification {
+  id             String                @id @default(cuid())
+  /// null = about IronWatch itself, for super admins
+  organizationId String?
+  /// INFO | WARNING | CRITICAL
+  severity       String
+  title          String
+  message        String
+  assetId        String?
+  assetHostname  String?
+  /// Page to open: the server, the alerts list
+  link           String?
+  createdAt      DateTime              @default(now())
+  reads          AppNotificationRead[]
+
+  @@index([organizationId, createdAt])
+  @@index([createdAt])
+  @@map("app_notifications")
+}
+
+model AppNotificationRead {
+  userId         String
+  notificationId String
+  notification   AppNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  readAt         DateTime        @default(now())
+
+  @@id([userId, notificationId])
+  @@index([notificationId])
+  @@map("app_notification_reads")
 }
 
 /// A phone or browser that gets IronWatch alerts as push notifications (Web Push)

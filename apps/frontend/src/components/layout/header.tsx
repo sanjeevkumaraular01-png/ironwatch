@@ -8,10 +8,9 @@ import { AlertSoundToggle } from '@/components/layout/alert-sound';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Avatar from '@radix-ui/react-avatar';
 import { useAuthStore, useCurrentUser, useCurrentOrg } from '@/stores/auth.store';
-import { useRecentAlerts } from '@/hooks/use-alerts';
+import { NotificationBell } from './notification-bell';
 import { useTheme } from 'next-themes';
 import {
-  Bell,
   Menu,
   Sun,
   Moon,
@@ -20,11 +19,8 @@ import {
   Settings,
   ChevronDown,
   Check,
-  AlertTriangle,
   Search,
 } from 'lucide-react';
-import { SeverityBadge } from '@/components/ui/severity-badge';
-import { formatDistanceToNow } from 'date-fns';
 import Link from 'next/link';
 
 interface HeaderProps {
@@ -38,7 +34,6 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
   const currentOrg = useCurrentOrg();
   const { organizations, setCurrentOrg, clearAuth } = useAuthStore();
   const { theme, setTheme } = useTheme();
-  const [notifOpen, setNotifOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   // Ctrl+K / ⌘K opens search from anywhere
@@ -52,10 +47,6 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-
-  const { data: alertsData } = useRecentAlerts(5);
-  const alerts = alertsData?.items ?? [];
-  const unreadCount = alerts.filter((a) => a.status === 'OPEN').length;
 
   const initials = user
     ? `${user.firstName?.[0] ?? ''}${user.lastName?.[0] ?? ''}`.toUpperCase() || user.username?.[0]?.toUpperCase() || '?'
@@ -153,72 +144,7 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </button>
 
-        {/* Notifications */}
-        <DropdownMenu.Root open={notifOpen} onOpenChange={setNotifOpen}>
-          <DropdownMenu.Trigger asChild>
-            <button className="relative rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-              <Bell className="h-4 w-4" />
-              {unreadCount > 0 && (
-                <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[9px] font-bold text-white shadow-[0_0_10px_hsl(0_84%_60%/0.7)]">
-                  {unreadCount > 9 ? '9+' : unreadCount}
-                </span>
-              )}
-            </button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content
-              className="z-50 w-80 rounded-lg border border-border bg-popover shadow-lg"
-              align="end"
-              sideOffset={8}
-            >
-              <div className="flex items-center justify-between border-b border-border p-3">
-                <span className="text-sm font-semibold">Notifications</span>
-                {unreadCount > 0 && (
-                  <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-medium text-red-500">
-                    {unreadCount} open
-                  </span>
-                )}
-              </div>
-              <div className="max-h-72 overflow-y-auto">
-                {alerts.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
-                    <Bell className="mb-2 h-6 w-6 opacity-50" />
-                    <p className="text-sm">No recent alerts</p>
-                  </div>
-                ) : (
-                  alerts.map((alert) => (
-                    <DropdownMenu.Item
-                      key={alert.id}
-                      className="flex flex-col gap-1 border-b border-border p-3 outline-none last:border-0 hover:bg-accent cursor-pointer"
-                      onSelect={() => { setNotifOpen(false); router.push('/alerts'); }}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-yellow-500" />
-                          <span className="truncate text-sm font-medium">{alert.ruleName}</span>
-                        </div>
-                        <SeverityBadge severity={alert.severity} showIcon={false} />
-                      </div>
-                      <p className="text-xs text-muted-foreground">{alert.assetHostname}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatDistanceToNow(new Date(alert.createdAt), { addSuffix: true })}
-                      </p>
-                    </DropdownMenu.Item>
-                  ))
-                )}
-              </div>
-              <div className="border-t border-border p-2">
-                <Link
-                  href="/alerts"
-                  className="flex w-full items-center justify-center rounded-md px-3 py-1.5 text-sm text-primary hover:bg-accent transition-colors"
-                  onClick={() => setNotifOpen(false)}
-                >
-                  View all alerts
-                </Link>
-              </div>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
+        <NotificationBell />
 
         {/* User menu */}
         <DropdownMenu.Root>

@@ -60,7 +60,7 @@ export class ApiKeysService {
   ) {}
 
   private alert(orgId: string, title: string, message: string) {
-    void this.notifications.notifyOrganization(orgId, { title, message, severity: 'WARNING', timestamp: new Date() }).catch(() => undefined);
+    void this.notifications.notifyOrganization(orgId, { title, message, severity: 'WARNING', link: '/integrations', timestamp: new Date() }).catch(() => undefined);
   }
 
   list(orgId: string) {

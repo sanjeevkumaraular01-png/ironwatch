@@ -232,7 +232,7 @@ export class FleetService {
     const pdf = await this.report(orgId, 'servers', 'pdf', {});
     const sent = await this.notifications.notifyOrganization(
       orgId,
-      { title: `Weekly hardware report · ${org?.name ?? 'IronWatch'}`, message: lines.join('\n'), severity: 'INFO', ruleName: 'Weekly report', timestamp: new Date() },
+      { title: `Weekly hardware report · ${org?.name ?? 'IronWatch'}`, message: lines.join('\n'), severity: 'INFO', ruleName: 'Weekly report', link: '/inventory/reports', timestamp: new Date() },
       { filename: pdf.filename, content: pdf.body as Buffer, contentType: 'application/pdf' },
     );
     if (!sent) throw new BadRequestException('No alert channel could take the report. Add a Telegram or email channel under Alerts → Channels and test it.');

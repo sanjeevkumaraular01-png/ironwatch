@@ -41,6 +41,8 @@ const PAGES = [
   { label: 'Customers', href: '/customers', icon: Users },
   { label: 'Locations and racks', href: '/locations', icon: MapPin },
   { label: 'IP addresses (IPAM)', href: '/ipam', icon: Network },
+  { label: 'Network map: which server is on which switch port', href: '/network', icon: Network },
+  { label: 'Notifications: everything IronWatch sent', href: '/notifications', icon: Bell },
   { label: 'Orders and services', href: '/services', icon: ClipboardList },
   { label: 'Catalog: models, custom fields, tags', href: '/catalog', icon: BookOpen },
   { label: 'Sensors: temperature, fans, power', href: '/sensors', icon: Thermometer },

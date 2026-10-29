@@ -65,6 +65,7 @@ export function useSocket() {
 
     socketInstance.on('alert:new', () => {
       queryClient.invalidateQueries({ queryKey: ['alerts'] });
+      queryClient.invalidateQueries({ queryKey: ['inbox'] });
       queryClient.invalidateQueries({ queryKey: ['alert-stats'] });
     });
 

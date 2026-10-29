@@ -534,7 +534,7 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
     orgId: string | null,
     alert: { title: string; message: string; severity: 'INFO' | 'WARNING' | 'CRITICAL'; assetId?: string; assetHostname?: string; timestamp: Date },
   ) {
-    await this.notifications.push(orgId, alert);
+    await this.notifications.push(orgId, { link: '/security', ...alert });
     const channels = await this.prisma.alertChannel.findMany({
       where: {
         isActive: true,
