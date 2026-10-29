@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { Process, Processor } from '@nestjs/bull';
-import type { Job } from 'bull';
+import { Processor, WorkerHost } from '@nestjs/bullmq';
+import type { Job } from 'bullmq';
 import { AssetStatus, MetricType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ping } from '../../common/utils/network.util';
@@ -52,8 +52,8 @@ function classifyVoltage(name: string): MetricType {
   return 'VOLTAGE_12V';
 }
 
-@Processor('monitoring')
-export class MonitoringProcessor {
+@Processor('monitoring', { concurrency: 8 })
+export class MonitoringProcessor extends WorkerHost {
   private readonly logger = new Logger(MonitoringProcessor.name);
 
   constructor(
@@ -66,9 +66,15 @@ export class MonitoringProcessor {
     private readonly security: SecurityService,
     private readonly inventory: InventoryService,
     private readonly tunnel: AgentTunnelService,
-  ) {}
+  ) {
+    super();
+  }
 
-  @Process({ name: 'collect', concurrency: 8 })
+  async process(job: Job<CollectJobData>) {
+    if (job.name !== 'collect') throw new Error(`Unknown monitoring job "${job.name}"`);
+    return this.collect(job);
+  }
+
   async collect(job: Job<CollectJobData>) {
     const asset = await this.prisma.asset.findUnique({
       where: { id: job.data.assetId },

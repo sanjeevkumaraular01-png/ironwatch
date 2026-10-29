@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bull';
+import { BullModule } from '@nestjs/bullmq';
 import { DiscoveryService } from './discovery.service';
 import { DiscoveryController } from './discovery.controller';
 import { DiscoveryProcessor } from './discovery.processor';

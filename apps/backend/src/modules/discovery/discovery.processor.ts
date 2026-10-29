@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { Process, Processor } from '@nestjs/bull';
-import type { Job } from 'bull';
+import { Processor, WorkerHost } from '@nestjs/bullmq';
+import type { Job } from 'bullmq';
 import * as dns from 'dns/promises';
 import * as https from 'https';
 import axios from 'axios';
@@ -80,16 +80,22 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 }
 
 @Processor('discovery')
-export class DiscoveryProcessor {
+export class DiscoveryProcessor extends WorkerHost {
   private readonly logger = new Logger(DiscoveryProcessor.name);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly discoveryService: DiscoveryService,
     private readonly tunnel: AgentTunnelService,
-  ) {}
+  ) {
+    super();
+  }
 
-  @Process('scan')
+  async process(job: Job<ScanJobData>) {
+    if (job.name !== 'scan') throw new Error(`Unknown discovery job "${job.name}"`);
+    return this.scan(job);
+  }
+
   async scan(job: Job<ScanJobData>) {
     const { jobId, cidrRange, protocols = [], timeout = 2000 } = job.data;
     const upperProtocols = protocols.map((p) => String(p).toUpperCase());

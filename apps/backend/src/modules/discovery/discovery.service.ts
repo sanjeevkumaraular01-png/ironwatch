@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException, Logger, Optional } from '@nestjs/common';
 import { AssetsService } from '../assets/assets.service';
-import { InjectQueue } from '@nestjs/bull';
-import type { Queue } from 'bull';
+import { InjectQueue } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
 import { DiscoveryProtocol } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';

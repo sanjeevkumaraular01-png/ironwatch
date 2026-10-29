@@ -2,8 +2,8 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Tracked } from '../../common/ops/ops-registry';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression, SchedulerRegistry } from '@nestjs/schedule';
-import { InjectQueue } from '@nestjs/bull';
-import type { Queue } from 'bull';
+import { InjectQueue } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProxmoxService } from '../proxmox/proxmox.service';
 
@@ -58,7 +58,7 @@ export class MonitoringScheduler implements OnModuleInit {
         await this.monitoringQueue.add(
           'collect',
           { assetId: a.id },
-          { jobId: `collect:${a.id}:${Math.floor(Date.now() / 60_000)}`, attempts: 1, removeOnComplete: true, removeOnFail: 50 },
+          { jobId: `collect-${a.id}-${Math.floor(Date.now() / 60_000)}`, attempts: 1, removeOnComplete: true, removeOnFail: 50 },
         );
       }
       this.logger.log(`Queued metric collection for ${assets.length} assets (${clustersSynced} Proxmox clusters synced)`);

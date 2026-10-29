@@ -141,7 +141,7 @@ export default function ProxmoxPage() {
     onError: () => toast.error('Failed to remove cluster'),
   });
 
-  const form = useForm<AddClusterForm>({
+  const form = useForm<z.input<typeof addClusterSchema>, unknown, AddClusterForm>({
     resolver: zodResolver(addClusterSchema),
     defaultValues: { port: 8006, realm: 'pam', verifySsl: false },
   });

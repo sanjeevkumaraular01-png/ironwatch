@@ -135,7 +135,7 @@ export default function AlertsPage() {
   const rules = rulesData?.items ?? [];
   const channels = channelsData?.items ?? [];
 
-  const ruleForm = useForm<RuleFormData>({
+  const ruleForm = useForm<z.input<typeof ruleSchema>, unknown, RuleFormData>({
     resolver: zodResolver(ruleSchema),
     defaultValues: { kind: 'metric', operator: 'gt', severity: 'WARNING', enabled: true, channels: [] },
   });

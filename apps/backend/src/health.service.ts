@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { getQueueToken } from '@nestjs/bull';
-import type { Queue } from 'bull';
+import { getQueueToken } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
 import { PrismaService } from './prisma/prisma.service';
 import { EventsGateway } from './modules/events/events.gateway';
 import { AgentTunnelService } from './modules/agents/agent-tunnel.service';
@@ -56,7 +56,7 @@ export class HealthService {
     const redis = await this.timed(async () => {
       const q = this.queue('monitoring');
       if (!q) throw new Error('queue client not available');
-      const pong = await q.client.ping();
+      const pong = await ((await q.client) as unknown as { ping(): Promise<string> }).ping();
       if (pong !== 'PONG') throw new Error(`unexpected reply ${pong}`);
     }, 'redis');
 

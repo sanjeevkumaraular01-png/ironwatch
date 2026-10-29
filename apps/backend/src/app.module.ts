@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ScheduleModule } from '@nestjs/schedule';
-import { BullModule } from '@nestjs/bull';
+import { BullModule } from '@nestjs/bullmq';
 
 import appConfig from './config/app.config';
 import databaseConfig from './config/database.config';
@@ -98,12 +98,13 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     // Scheduling
     ScheduleModule.forRoot(),
 
-    // Bull Queue
+    // Work queues (BullMQ). Own key prefix, so keys left by the old Bull queues are never read.
     BullModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        redis: {
+        prefix: 'bullmq',
+        connection: {
           host: config.get<string>('redis.host', 'localhost'),
           port: config.get<number>('redis.port', 6379),
           password: config.get<string>('redis.password'),

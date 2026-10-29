@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bull';
-import type { Queue } from 'bull';
+import { InjectQueue } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
 import { jobRegistry } from '../../common/ops/ops-registry';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -66,7 +66,7 @@ export class JobsService {
 
   /** Removes failed jobs from the list (they do not run again). */
   async clearFailed(queue: string) {
-    const removed = await this.queue(queue).clean(0, 'failed');
+    const removed = await this.queue(queue).clean(0, 10_000, 'failed');
     return { removed: removed.length };
   }
 }

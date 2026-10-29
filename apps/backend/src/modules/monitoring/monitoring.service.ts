@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, Logger } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bull';
-import type { Queue } from 'bull';
+import { InjectQueue } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
 import { MetricType as PrismaMetricType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
@@ -47,7 +47,7 @@ export class MonitoringService {
     private readonly access: AccessService,
   ) {}
 
-  async collectMetrics(assetId: string): Promise<{ queued: boolean; jobId: string | number }> {
+  async collectMetrics(assetId: string): Promise<{ queued: boolean; jobId: string | undefined }> {
     const job = await this.monitoringQueue.add(
       'collect',
       { assetId },

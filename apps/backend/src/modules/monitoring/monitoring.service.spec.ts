@@ -1,7 +1,7 @@
 import { AccessService } from '../../common/access/access.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
-import { getQueueToken } from '@nestjs/bull';
+import { getQueueToken } from '@nestjs/bullmq';
 
 import { MonitoringService, MetricType } from './monitoring.service';
 import { PrismaService } from '../../prisma/prisma.service';

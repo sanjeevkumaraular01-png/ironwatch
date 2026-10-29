@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
-import { Process, Processor } from '@nestjs/bull';
+import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
-import type { Job } from 'bull';
+import type { Job } from 'bullmq';
 import axios, { AxiosInstance } from 'axios';
 import * as https from 'https';
 import { basename } from 'path';
@@ -19,7 +19,7 @@ const POLL_INTERVAL_MS = 5000;
 const POLL_TIMEOUT_MS = 20 * 60 * 1000;
 
 @Processor('firmware')
-export class FirmwareProcessor {
+export class FirmwareProcessor extends WorkerHost {
   private readonly logger = new Logger(FirmwareProcessor.name);
 
   constructor(
@@ -27,9 +27,15 @@ export class FirmwareProcessor {
     private readonly credentialsService: CredentialsService,
     private readonly firmwareService: FirmwareService,
     private readonly configService: ConfigService,
-  ) {}
+  ) {
+    super();
+  }
 
-  @Process('flash')
+  async process(job: Job<FlashJobData>) {
+    if (job.name !== 'flash') throw new Error(`Unknown firmware job "${job.name}"`);
+    return this.flash(job);
+  }
+
   async flash(job: Job<FlashJobData>) {
     const { updateId } = job.data;
     const update = await this.prisma.firmwareUpdate.findUnique({ where: { id: updateId }, include: { asset: true } });
