@@ -7,18 +7,25 @@ import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslCertificate
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.View
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -34,24 +41,44 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import java.io.ByteArrayInputStream
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 
 /**
- * IronWatch for Android: the IronWatch web app full screen, with the server's own certificate trusted by its
- * fingerprint (so a self-signed IronWatch works, and nothing else does), downloads, file upload, pull to refresh,
- * an offline screen and, with Firebase, alert notifications.
+ * IronWatch for Android: the IronWatch pages full screen, with the server's own certificate trusted by its
+ * fingerprint (so a self-signed IronWatch works, and nothing else does). Native parts: splash screen, status and
+ * navigation bars in the page's light or dark colours, app lock (fingerprint / face / PIN after a few minutes away),
+ * downloads, file upload, pull to refresh, links that open in new tabs, an offline screen, the screen kept on in
+ * consoles and, with Firebase, alert notifications.
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private lateinit var refresh: SwipeRefreshLayout
     private lateinit var offline: View
+    private lateinit var lock: View
     private lateinit var progress: ProgressBar
+    private lateinit var prefs: android.content.SharedPreferences
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private val base: Uri by lazy { Uri.parse(BuildConfig.BASE_URL) }
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** The splash screen stays until the first page is on screen (or 5 s have passed) */
+    private var firstPageShown = false
+    /** The page's rendering process died: the activity is rebuilt on "Try again" */
+    private var crashed = false
+    private var keepAwakeRequested = false
+    private var locked = false
+    private var leftAt = 0L
+    private var backPressedAt = 0L
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         fileCallback?.onReceiveValue(uris.toTypedArray())
@@ -62,12 +89,19 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        splash.setKeepOnScreenCondition { !firstPageShown }
+        handler.postDelayed({ firstPageShown = true }, 5000)
+
         setContentView(R.layout.activity_main)
+        prefs = getSharedPreferences("app", MODE_PRIVATE)
         web = findViewById(R.id.web)
         refresh = findViewById(R.id.refresh)
         offline = findViewById(R.id.offline)
+        lock = findViewById(R.id.lock)
         progress = findViewById(R.id.progress)
+        applyTheme(prefs.getString("theme", null) ?: if (systemDark()) "dark" else "light")
 
         with(web.settings) {
             javaScriptEnabled = true
@@ -78,6 +112,9 @@ class MainActivity : AppCompatActivity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = "$userAgentString IronWatchAndroid/${BuildConfig.VERSION_NAME}"
             setSupportZoom(false)
+            // Links that open a new tab (the console) load here instead of being ignored
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
@@ -89,16 +126,7 @@ class MainActivity : AppCompatActivity() {
                 if (isIronWatchCert(error.certificate) && Uri.parse(error.url).host == base.host) handler.proceed() else handler.cancel()
             }
 
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val url = request.url
-                if (url.host == base.host && url.port == base.port) return false
-                // Other sites (WhatsApp share, docs) open outside the app
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, url))
-                } catch (_: ActivityNotFoundException) {
-                }
-                return true
-            }
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = openUrl(request.url, view)
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 progress.visibility = View.VISIBLE
@@ -107,10 +135,22 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 progress.visibility = View.GONE
                 refresh.isRefreshing = false
+                firstPageShown = true
+                updateKeepAwake(url)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) showOffline(true)
+                if (request.isForMainFrame) {
+                    firstPageShown = true
+                    showOffline(true)
+                }
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                crashed = true
+                firstPageShown = true
+                showOffline(true)
+                return true
             }
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -124,6 +164,21 @@ class MainActivity : AppCompatActivity() {
                 pickFiles.launch(params.acceptTypes.firstOrNull { it.isNotBlank() } ?: "*/*")
                 return true
             }
+
+            /** window.open / target=_blank: find out the address, then open it in this view or outside */
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                val probe = WebView(this@MainActivity)
+                probe.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                        openUrl(request.url, web)
+                        handler.post { probe.destroy() }
+                        return true
+                    }
+                }
+                (resultMsg.obj as WebView.WebViewTransport).webView = probe
+                resultMsg.sendToTarget()
+                return true
+            }
         }
         web.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ -> download(url, userAgent, contentDisposition, mimeType) }
 
@@ -131,13 +186,26 @@ class MainActivity : AppCompatActivity() {
         refresh.setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 }
         refresh.setOnRefreshListener { web.reload() }
         findViewById<Button>(R.id.retry).setOnClickListener {
-            showOffline(false)
-            web.reload()
+            if (crashed) {
+                recreate()
+            } else {
+                showOffline(false)
+                web.reload()
+            }
         }
+        findViewById<Button>(R.id.unlock).setOnClickListener { promptUnlock() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else finish()
+                when {
+                    locked -> moveTaskToBack(true)
+                    web.canGoBack() -> web.goBack()
+                    System.currentTimeMillis() - backPressedAt < 2000 -> finish()
+                    else -> {
+                        backPressedAt = System.currentTimeMillis()
+                        Toast.makeText(this@MainActivity, R.string.back_again, Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         })
 
@@ -149,6 +217,16 @@ class MainActivity : AppCompatActivity() {
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         else web.loadUrl(startUrl(intent))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (lockEnabled() && canLock() && (leftAt == 0L || System.currentTimeMillis() - leftAt > LOCK_AFTER_MS)) showLock()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        leftAt = System.currentTimeMillis()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -167,11 +245,86 @@ class MainActivity : AppCompatActivity() {
         return BuildConfig.BASE_URL.trimEnd('/') + path
     }
 
+    /** IronWatch pages load here; anything else (WhatsApp share, vendor docs) opens outside the app. */
+    private fun openUrl(url: Uri, view: WebView): Boolean {
+        if (url.host == base.host && url.port == base.port) {
+            if (view !== web) web.loadUrl(url.toString())
+            return view !== web
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url))
+        } catch (_: ActivityNotFoundException) {
+        }
+        return true
+    }
+
     private fun showOffline(show: Boolean) {
         offline.visibility = if (show) View.VISIBLE else View.GONE
         refresh.visibility = if (show) View.GONE else View.VISIBLE
         refresh.isRefreshing = false
     }
+
+    // ── Light / dark bars ────────────────────────────────────────────────
+
+    private fun systemDark() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /** Status bar, navigation bar and the page's backdrop in the page's own colours (no white flash between pages). */
+    private fun applyTheme(theme: String) {
+        val dark = theme == "dark"
+        val bg = Color.parseColor(if (dark) "#070B14" else "#F8FAFC")
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        findViewById<View>(R.id.root).setBackgroundColor(bg)
+        web.setBackgroundColor(bg)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+        prefs.edit().putString("theme", theme).apply()
+    }
+
+    /** Consoles keep the screen on; pages can also ask for it */
+    private fun updateKeepAwake(url: String?) {
+        val on = keepAwakeRequested || (url?.contains("/console/") == true)
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    // ── App lock ─────────────────────────────────────────────────────────
+
+    private fun canLock() = BiometricManager.from(this).canAuthenticate(BIOMETRIC_WEAK or DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS
+
+    /** On by default when the phone has a screen lock; Settings → Mobile app switches it */
+    private fun lockEnabled() = prefs.getBoolean("lock", true)
+
+    private fun showLock() {
+        locked = true
+        lock.visibility = View.VISIBLE
+        // Nothing of the page shows while locked
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        handler.postDelayed({ if (locked) promptUnlock() }, 600)
+    }
+
+    private fun promptUnlock() {
+        if (!locked) return
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                locked = false
+                lock.visibility = View.GONE
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            // Cancelled or failed: the lock screen stays, with its Unlock button
+        })
+        prompt.authenticate(
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle(getString(R.string.unlock_title))
+                .setSubtitle(getString(R.string.unlock_text))
+                .setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL)
+                .build(),
+        )
+    }
+
+    // ── Certificate, downloads ───────────────────────────────────────────
 
     private fun isIronWatchCert(cert: SslCertificate?): Boolean {
         val pinned = BuildConfig.CERT_SHA256.replace(":", "").lowercase()
@@ -208,7 +361,7 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, getString(R.string.downloading, name), Toast.LENGTH_SHORT).show()
     }
 
-    /** What the IronWatch pages can ask the app for. */
+    /** What the IronWatch pages can ask the app for (window.IronWatchAndroid). */
     inner class Bridge {
         @JavascriptInterface
         fun saveFile(name: String, mime: String, base64: String) {
@@ -245,5 +398,35 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun hasPush(): Boolean = BuildConfig.HAS_FIREBASE
+
+        /** The page's theme ("light" / "dark"): bars and backdrop follow it */
+        @JavascriptInterface
+        fun setTheme(theme: String) {
+            runOnUiThread { applyTheme(if (theme == "light") "light" else "dark") }
+        }
+
+        @JavascriptInterface
+        fun keepAwake(on: Boolean) {
+            runOnUiThread {
+                keepAwakeRequested = on
+                updateKeepAwake(web.url)
+            }
+        }
+
+        @JavascriptInterface
+        fun canAppLock(): Boolean = canLock()
+
+        @JavascriptInterface
+        fun appLockEnabled(): Boolean = lockEnabled()
+
+        @JavascriptInterface
+        fun setAppLock(on: Boolean) {
+            prefs.edit().putBoolean("lock", on).apply()
+        }
+    }
+
+    companion object {
+        /** Away this long → fingerprint / PIN when the app comes back */
+        private const val LOCK_AFTER_MS = 5 * 60 * 1000L
     }
 }

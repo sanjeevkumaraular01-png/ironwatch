@@ -10,4 +10,9 @@
     <string name="channel_critical">Critical alerts</string>
     <string name="channel_critical_desc">Servers down, failed hardware: loud, like an alarm</string>
     <string name="channel_alerts">Alerts</string>
+    <string name="locked_title">IronWatch is locked</string>
+    <string name="unlock_title">Unlock IronWatch</string>
+    <string name="unlock_text">Use your fingerprint, face or phone PIN to continue.</string>
+    <string name="unlock">Unlock</string>
+    <string name="back_again">Press back again to leave IronWatch</string>
 </resources>

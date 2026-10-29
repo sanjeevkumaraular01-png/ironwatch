@@ -62,6 +62,36 @@ export default function LoginPage() {
 
   const { isSubmitting, errors } = form.formState;
 
+  // Signed in before (the phone app, or a browser after the 15-minute cookie ran out): pick the session up again
+  const hydrated = useAuthStore((st) => st.hasHydrated);
+  const authed = useAuthStore((st) => st.isAuthenticated);
+  const [resuming, setResuming] = useState(false);
+  useEffect(() => {
+    if (!hydrated || !authed) return;
+    let refreshToken: string | null = null;
+    try {
+      refreshToken = localStorage.getItem('refresh_token');
+    } catch {
+      return;
+    }
+    if (!refreshToken || refreshToken === 'undefined') return;
+    setResuming(true);
+    api
+      .post<{ data: { accessToken: string; refreshToken?: string } }>('/auth/refresh', { refreshToken }, { _retry: true } as never)
+      .then((r) => {
+        const d = r.data.data;
+        localStorage.setItem('access_token', d.accessToken);
+        if (d.refreshToken) localStorage.setItem('refresh_token', d.refreshToken);
+        useAuthStore.setState({ accessToken: d.accessToken });
+        const back = new URLSearchParams(window.location.search).get('callbackUrl');
+        router.replace(back && back.startsWith('/') && !back.startsWith('//') ? back : '/dashboard');
+      })
+      .catch(() => {
+        void useAuthStore.getState().clearAuth();
+        setResuming(false);
+      });
+  }, [hydrated, authed, router]);
+
   const handleLogin = async (data: LoginFormData) => {
     try {
       const payload: Record<string, string> = {
@@ -127,6 +157,14 @@ export default function LoginPage() {
       toast.error(message);
     }
   };
+
+  if (resuming) {
+    return (
+      <div className="flex min-h-screen items-center justify-center gap-3 bg-background text-sm text-muted-foreground">
+        <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" /> Signing you back in…
+      </div>
+    );
+  }
 
   return (
     <div className="w-full">

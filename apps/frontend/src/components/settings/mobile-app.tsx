@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
-import { AlertTriangle, BellOff, BellRing, CheckCircle2, Download, Loader2, Share, Smartphone, Trash2 } from 'lucide-react';
+import { AlertTriangle, BellOff, BellRing, CheckCircle2, Download, Loader2, Lock, Share, Smartphone, Trash2 } from 'lucide-react';
+import { android, inAndroidApp } from '@/lib/android';
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 import { appSupported, currentSubscription, disablePush, enablePush, isIos, pushSupported, useInstallPrompt } from '@/lib/pwa';
 
@@ -93,6 +94,7 @@ export function MobileAppSettings() {
   return (
     <div className="grid gap-5 lg:grid-cols-2">
       <AndroidAppCard />
+      <AppLockCard />
       {/* Install */}
       <section className="rounded-xl border border-border bg-card p-5">
         <div className="flex items-start gap-3">
@@ -249,6 +251,53 @@ interface AndroidBuild {
 }
 
 /** The Android app (APK): download link, or the installed version when this page runs inside the app. */
+/** Fingerprint, face or PIN before the app opens (the Android app only). */
+function AppLockCard() {
+  const [on, setOn] = useState(false);
+  const [can, setCan] = useState(true);
+  useEffect(() => {
+    try {
+      const b = android();
+      setOn(!!b?.appLockEnabled?.());
+      setCan(b?.canAppLock ? b.canAppLock() : true);
+    } catch {
+      /* an older app without this */
+    }
+  }, []);
+  if (!inAndroidApp() || !android()?.setAppLock) return null;
+  const toggle = () => {
+    const next = !on;
+    android()?.setAppLock?.(next);
+    setOn(next);
+    toast.success(next ? 'App lock is on' : 'App lock is off');
+  };
+  return (
+    <section className="rounded-xl border border-border bg-card p-5">
+      <div className="flex items-start gap-3">
+        <Lock className="mt-0.5 h-5 w-5 text-primary" />
+        <div className="min-w-0 flex-1">
+          <h2 className="font-semibold text-foreground">App lock</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Ask for your fingerprint, face or phone PIN when IronWatch opens after a few minutes away. You stay signed in; the lock only protects the open app.
+          </p>
+          {can ? (
+            <button
+              onClick={toggle}
+              role="switch"
+              aria-checked={on}
+              className={`mt-3 flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${on ? 'bg-primary text-primary-foreground' : 'border border-border text-foreground'}`}
+            >
+              <Lock className="h-4 w-4" /> {on ? 'App lock is on' : 'Turn app lock on'}
+            </button>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">Set a screen lock (PIN, fingerprint or face) on this phone first.</p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function AndroidAppCard() {
   const inApp = typeof navigator !== 'undefined' && /IronWatchAndroid\//.test(navigator.userAgent);
   const appVersion = inApp ? navigator.userAgent.match(/IronWatchAndroid\/([\w.]+)/)?.[1] : null;

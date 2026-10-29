@@ -131,7 +131,9 @@ export function Header({ onMenuClick, breadcrumb }: HeaderProps) {
           </DropdownMenu.Root>
         )}
 
-        <EffectsToggle />
+        <span className="hidden sm:inline-flex">
+          <EffectsToggle />
+        </span>
 
         <AlertSoundToggle />
 

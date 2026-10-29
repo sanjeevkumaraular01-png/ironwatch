@@ -1,10 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.IronWatch" parent="Theme.AppCompat.NoActionBar">
+    <!-- Light; values-night/themes.xml has the dark one. The page's own theme adjusts the bars at runtime. -->
+    <style name="Theme.IronWatch" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="colorPrimary">@color/accent</item>
         <item name="colorAccent">@color/accent</item>
         <item name="android:windowBackground">@color/background</item>
         <item name="android:statusBarColor">@color/background</item>
         <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- Shown while the app starts: the icon on the page colour, then straight into IronWatch -->
+    <style name="Theme.IronWatch.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.IronWatch</item>
     </style>
 </resources>

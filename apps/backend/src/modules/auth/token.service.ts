@@ -6,6 +6,7 @@ import * as argon2 from 'argon2';
 import { OrgRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
+import { requestContext } from '../../common/access/access.service';
 
 export interface TokenPair {
   accessToken: string;
@@ -51,7 +52,10 @@ export class TokenService {
     const refreshTokenHash = await argon2.hash(refreshTokenRaw);
     const family = crypto.randomBytes(16).toString('hex');
 
-    const refreshExpiresIn = this.configService.get<string>('jwt.refreshExpiresIn', '7d');
+    const userAgent = String(requestContext.getStore()?.req.headers['user-agent'] ?? '');
+    const refreshExpiresIn = /IronWatchAndroid\//.test(userAgent)
+      ? this.configService.get<string>('jwt.refreshExpiresInApp', '30d')
+      : this.configService.get<string>('jwt.refreshExpiresIn', '7d');
     const expiresAt = this.parseExpiry(refreshExpiresIn);
 
     await this.prisma.refreshToken.create({

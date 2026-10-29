@@ -248,7 +248,36 @@ export default function AlertsPage() {
               />
             ) : (
               <div className="rounded-xl border border-border bg-card overflow-hidden">
-                <table className="w-full text-sm">
+                <ul className="divide-y divide-border md:hidden">
+                  {alerts.map((alert) => (
+                    <li key={alert.id} className="space-y-2 px-4 py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <SeverityBadge severity={alert.severity} />
+                        <span className="text-xs text-muted-foreground">{formatDistanceToNow(new Date(alert.createdAt), { addSuffix: true })}</span>
+                      </div>
+                      <div className="text-sm font-medium text-foreground">
+                        {alert.assetHostname || '—'} <span className="font-normal text-muted-foreground">· {alert.ruleName}</span>
+                      </div>
+                      <p className="text-sm text-muted-foreground">
+                        {alert.message}
+                        {alert.value != null && <span className="ml-1 font-mono text-foreground">{String(alert.value)}</span>}
+                      </p>
+                      {alert.status !== 'RESOLVED' && (
+                        <div className="flex gap-2">
+                          {alert.status === 'OPEN' && (
+                            <button onClick={() => handleAck(alert.id)} disabled={acknowledge.isPending} className="flex flex-1 items-center justify-center gap-1 rounded-md border border-border px-3 py-2 text-xs text-foreground">
+                              <CheckCheck className="h-3.5 w-3.5" /> Acknowledge
+                            </button>
+                          )}
+                          <button onClick={() => handleResolve(alert.id)} disabled={resolve.isPending} className="flex flex-1 items-center justify-center gap-1 rounded-md bg-green-500/10 px-3 py-2 text-xs text-green-600 dark:text-green-400">
+                            <X className="h-3.5 w-3.5" /> Resolve
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <table className="hidden w-full text-sm md:table">
                   <thead>
                     <tr className="border-b border-border bg-muted/40">
                       <th className="px-4 py-3 text-left font-medium text-muted-foreground">Severity</th>

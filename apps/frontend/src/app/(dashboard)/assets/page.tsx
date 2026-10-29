@@ -185,7 +185,7 @@ export default function AssetsPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Assets</h1>
           <p className="text-sm text-muted-foreground">
@@ -198,7 +198,8 @@ export default function AssetsPage() {
           className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent transition-colors"
         >
           <FileSpreadsheet className="h-4 w-4" />
-          Import from Excel
+          <span className="hidden sm:inline">Import from Excel</span>
+          <span className="sm:hidden">Import</span>
         </button>
         <ImportAssetsDialog open={importOpen} onOpenChange={setImportOpen} />
         <button
@@ -337,7 +338,36 @@ export default function AssetsPage() {
             }
           />
         ) : (
-          <div className="overflow-x-auto">
+          <>
+            <ul className="divide-y divide-border md:hidden">
+              {assets.map((asset) => (
+                <li key={asset.id} className="flex items-start gap-3 px-4 py-3 active:bg-accent/40" onClick={() => router.push(`/assets/${asset.id}`)}>
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(asset.id)}
+                    onChange={() => toggleSelect(asset.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-1 h-4 w-4 rounded border-border"
+                    aria-label={`Select ${asset.hostname}`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium text-foreground">{asset.hostname}</span>
+                      <StatusBadge status={asset.status} />
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                      <AssetTypeIcon type={asset.type} showLabel />
+                      {asset.ipAddress && <span className="font-mono">{asset.ipAddress}</span>}
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                      {[asset.vendor, asset.model].filter(Boolean).join(' ') || 'Model unknown'}
+                      {asset.lastSeen && <> · seen {formatDistanceToNow(new Date(asset.lastSeen), { addSuffix: true })}</>}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/40">
@@ -407,6 +437,7 @@ export default function AssetsPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 

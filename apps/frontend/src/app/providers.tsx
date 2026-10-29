@@ -3,6 +3,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { ThemeProvider } from 'next-themes';
+import { AndroidSync } from '@/components/layout/android-sync';
 import { Toaster } from 'sonner';
 import { getQueryClient } from '@/lib/query-client';
 import { EffectsBoot } from '@/components/layout/effects-mode';
@@ -28,6 +29,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       >
         <EffectsBoot />
         <PwaBoot />
+        <AndroidSync />
         {children}
         <Toaster
           position="top-right"
