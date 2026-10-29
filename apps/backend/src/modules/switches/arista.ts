@@ -131,7 +131,7 @@ export function parseEnvironment(temperature: unknown, cooling: unknown, power: 
 }
 
 const mac = (m: string | null | undefined) => (m ?? '').toLowerCase().replace(/[^0-9a-f]/g, '');
-const shortName = (n: string | null | undefined) => (n ?? '').toLowerCase().split('.')[0].trim();
+export const shortName = (n: string | null | undefined) => (n ?? '').toLowerCase().split('.')[0].trim();
 
 /**
  * Links each LLDP neighbour to a server in IronWatch: by MAC address (the server's own, or one of its network

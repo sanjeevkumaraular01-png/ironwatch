@@ -10,7 +10,8 @@ import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { CredentialsService } from '../assets/credentials.service';
 import type { HwInventory } from '../inventory/inventory.normalizer';
-import { matchNeighbors, parseEnvironment, parsePorts, parseSystem, SwitchPort } from './arista';
+import { matchNeighbors, parseEnvironment, parsePorts, parseSystem, SwitchPort, SwitchSystem } from './arista';
+import { buildTopology } from './topology';
 
 const COMMANDS = ['show version', 'show interfaces status', 'show interfaces counters rates', 'show lldp neighbors detail'];
 const ENV_COMMANDS = ['show environment temperature', 'show environment cooling', 'show environment power'];
@@ -179,5 +180,58 @@ export class SwitchesService {
       }
     }
     return out;
+  }
+
+  /** Network map of the servers the user may see: switches, links (LLDP + recorded cabling) and unknown neighbours. */
+  async map(orgId: string) {
+    const scope = await this.access.assetWhere();
+    const switches = await this.prisma.asset.findMany({
+      where: { organizationId: orgId, assetType: 'SWITCH', AND: [scope] },
+      select: { id: true, hostname: true, status: true, model: true, datacenter: true, rack: true, switchState: { select: { collectedAt: true, error: true, ports: true, system: true } } },
+      orderBy: { hostname: 'asc' },
+    });
+    const ids = switches.map((s) => s.id);
+    const recorded = await this.prisma.assetConnection.findMany({ where: { kind: 'SWITCH', targetId: { in: ids } }, select: { assetId: true, targetId: true, port: true, localPort: true } });
+    const { links, unknown } = buildTopology(
+      switches.map((s) => ({
+        id: s.id,
+        hostname: s.hostname,
+        status: s.status,
+        model: s.model ?? (s.switchState?.system as unknown as SwitchSystem | undefined)?.model ?? null,
+        datacenter: s.datacenter,
+        rack: s.rack,
+        collectedAt: s.switchState?.collectedAt ?? null,
+        error: s.switchState?.error ?? null,
+        ports: ((s.switchState?.ports as unknown as SwitchPort[] | undefined) ?? []),
+      })),
+      recorded,
+    );
+    // Devices at the other end, limited to what the user may see
+    const targetIds = [...new Set(links.flatMap((l) => [l.targetId, l.mismatch?.recordedId].filter((x): x is string => !!x)))].filter((id) => !ids.includes(id));
+    const devices = await this.prisma.asset.findMany({
+      where: { id: { in: targetIds }, organizationId: orgId, AND: [scope] },
+      select: { id: true, hostname: true, status: true, assetType: true, datacenter: true, rack: true, ipAddress: true },
+    });
+    const visible = new Set([...ids, ...devices.map((d) => d.id)]);
+    return {
+      switches: switches.map((s) => {
+        const ports = (s.switchState?.ports as unknown as SwitchPort[] | undefined) ?? [];
+        return {
+          id: s.id,
+          hostname: s.hostname,
+          status: s.status,
+          model: s.model,
+          datacenter: s.datacenter,
+          rack: s.rack,
+          collectedAt: s.switchState?.collectedAt ?? null,
+          error: s.switchState?.error ?? null,
+          portsUp: ports.filter((p) => p.status === 'up').length,
+          portsTotal: ports.length,
+        };
+      }),
+      devices,
+      links: links.filter((l) => visible.has(l.targetId)).map((l) => (l.mismatch?.recordedId && !visible.has(l.mismatch.recordedId) ? { ...l, mismatch: { ...l.mismatch, recordedId: null } } : l)),
+      unknown,
+    };
   }
 }

@@ -21,6 +21,12 @@ class MonthQuery {
 export class SwitchesController {
   constructor(private readonly switches: SwitchesService) {}
 
+  @Get('map')
+  @ApiOperation({ summary: 'Network map: switches, which server is on which port, and unknown neighbours' })
+  map(@OrganizationId() orgId: string) {
+    return this.switches.map(orgId);
+  }
+
   @Get(':assetId')
   @RequireAssetAction('hardware', 'assetId')
   @ApiOperation({ summary: 'Latest ports, neighbours and environment of a switch' })

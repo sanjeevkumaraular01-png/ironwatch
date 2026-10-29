@@ -36,6 +36,7 @@ import {
   BookOpen,
   Thermometer,
   Wrench,
+  Share2,
 } from 'lucide-react';
 
 export interface SidebarItem {
@@ -65,6 +66,7 @@ const sections: SidebarSection[] = [
       { label: 'Inventory', href: '/inventory', icon: Boxes },
       { label: 'Locations', href: '/locations', icon: MapPin },
       { label: 'IP Addresses', href: '/ipam', icon: Network },
+      { label: 'Network map', href: '/network', icon: Share2 },
       { label: 'Catalog', href: '/catalog', icon: BookOpen },
       { label: 'Customers', href: '/customers', icon: Building2 },
       { label: 'Orders', href: '/services', icon: ClipboardList },
