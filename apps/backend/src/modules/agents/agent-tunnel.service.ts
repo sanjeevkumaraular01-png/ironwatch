@@ -33,7 +33,7 @@ interface Connected {
   ws: WebSocket;
   channels: Map<number, AgentChannel>;
   pendingOpens: Map<number, { resolve: (c: AgentChannel) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>;
-  pendingProbes: Map<number, { resolve: (ok: boolean) => void; timer: NodeJS.Timeout }>;
+  pendingProbes: Map<number, { resolve: (ok: boolean, why?: string) => void; timer: NodeJS.Timeout }>;
   nextId: number;
   connectedAt: Date;
   remoteIp?: string;
@@ -147,7 +147,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       }
       for (const p of c.pendingProbes.values()) {
         clearTimeout(p.timer);
-        p.resolve(false);
+        p.resolve(false, 'DC agent disconnected');
       }
       void this.prisma.agent.update({ where: { id: c.agentId }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
       this.logger.log(`DC agent "${c.name}" disconnected: ${reason}`);
@@ -267,7 +267,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
         if (p) {
           clearTimeout(p.timer);
           conn.pendingProbes.delete(msg.id);
-          p.resolve(!!msg.ok);
+          p.resolve(!!msg.ok, msg.msg);
         }
         break;
       }
@@ -358,12 +358,23 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
     if (!conn) return false;
     if (conn.ports.length && !conn.ports.includes(port)) return false; // outside the agent's ALLOW_PORTS
     const id = conn.nextId++;
+    const started = Date.now();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         conn.pendingProbes.delete(id);
+        // The agent never answered: the link to it is the problem, not the BMC
+        this.logger.warn(
+          `Probe ${host}:${port} via DC agent "${conn.name}": no answer in ${Date.now() - started} ms (${conn.pendingProbes.size} other probes waiting, ${conn.ws.bufferedAmount} bytes queued to the agent, socket ${conn.ws.readyState === WebSocket.OPEN ? 'open' : 'not open'})`,
+        );
         resolve(false);
       }, timeoutMs + 2000);
-      conn.pendingProbes.set(id, { resolve, timer });
+      conn.pendingProbes.set(id, {
+        resolve: (ok, why) => {
+          if (!ok) this.logger.warn(`Probe ${host}:${port} via DC agent "${conn.name}" failed after ${Date.now() - started} ms: ${why ?? 'unknown'}`);
+          resolve(ok);
+        },
+        timer,
+      });
       this.send(conn, { t: 'probe', id, host, port, timeoutMs });
     });
   }

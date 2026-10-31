@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
 import { AssetStatus, MetricType, Prisma } from '@prisma/client';
@@ -17,6 +18,23 @@ import type { RedfishLogEntry } from '../security/bmc-log-parser';
 
 interface CollectJobData {
   assetId: string;
+}
+
+const PROBE_ATTEMPTS = 2;
+const PROBE_RETRY_MS = 2000;
+
+/**
+ * The status after a check. A server that answered is ONLINE (DEGRADED with a critical sensor). One that did not
+ * answer keeps its status while it was seen within the grace period, so a single lost probe does not raise and
+ * clear an offline alert every few minutes; two missed checks in a row make it OFFLINE. Maintenance is never changed.
+ */
+export function nextStatus(input: { previous: AssetStatus; reachable: boolean; critical: boolean; lastSeenAt: Date | null; graceMs: number; now?: number }): AssetStatus {
+  const { previous, reachable, critical, lastSeenAt, graceMs } = input;
+  if (previous === 'MAINTENANCE') return previous;
+  if (reachable) return critical ? 'DEGRADED' : 'ONLINE';
+  const now = input.now ?? Date.now();
+  const seenRecently = !!lastSeenAt && now - lastSeenAt.getTime() < graceMs;
+  return seenRecently && previous !== 'OFFLINE' ? previous : 'OFFLINE';
 }
 
 interface Reading {
@@ -66,6 +84,7 @@ export class MonitoringProcessor extends WorkerHost {
     private readonly security: SecurityService,
     private readonly inventory: InventoryService,
     private readonly tunnel: AgentTunnelService,
+    private readonly config: ConfigService,
   ) {
     super();
   }
@@ -73,6 +92,35 @@ export class MonitoringProcessor extends WorkerHost {
   async process(job: Job<CollectJobData>) {
     if (job.name !== 'collect') throw new Error(`Unknown monitoring job "${job.name}"`);
     return this.collect(job);
+  }
+
+  /** A server unreachable now stays as it was until it has missed two checks in a row (1.5 intervals + 30 s). */
+  private graceMs() {
+    const intervalSec = Math.max(30, Number(this.config.get<number>('monitoring.collectIntervalSeconds', 300)) || 300);
+    return intervalSec * 1.5 * 1000 + 30_000;
+  }
+
+  /**
+   * Does the BMC answer at all? Asked twice before saying no: one lost probe (a busy agent link, a BMC that was
+   * slow for a moment) must not look like a server that is down.
+   */
+  private async reachable(asset: { agentId: string | null; ipAddress: string | null }, host: string | undefined): Promise<boolean> {
+    if (!host) return false;
+    for (let attempt = 1; attempt <= PROBE_ATTEMPTS; attempt++) {
+      let ok: boolean;
+      if (asset.agentId) {
+        // Private DC network: ask the DC agent whether the BMC answers on HTTPS
+        ok = await this.tunnel.probe(asset.agentId, host, 443, 3000);
+      } else {
+        const reachableHost = asset.ipAddress || host;
+        // No direct probes into private networks from the cloud server (policy: agents only)
+        const blocked = privateBmcRequiresAgent() && isPrivateAddress(reachableHost);
+        ok = !blocked && (await ping(reachableHost, 2000)) !== null;
+      }
+      if (ok) return true;
+      if (attempt < PROBE_ATTEMPTS) await new Promise((r) => setTimeout(r, PROBE_RETRY_MS));
+    }
+    return false;
   }
 
   async collect(job: Job<CollectJobData>) {
@@ -148,15 +196,7 @@ export class MonitoringProcessor extends WorkerHost {
     }
 
     let reachable = protocolOk;
-    if (!reachable && asset.agentId && host) {
-      // Private DC network: ask the DC agent whether the BMC answers on HTTPS
-      reachable = await this.tunnel.probe(asset.agentId, host, 443, 3000);
-    } else if (!reachable) {
-      const reachableHost = asset.ipAddress || host;
-      // No direct probes into private networks from the cloud server (policy: agents only)
-      const blocked = !!reachableHost && privateBmcRequiresAgent() && isPrivateAddress(reachableHost);
-      reachable = !blocked && (reachableHost ? await ping(reachableHost, 2000) : null) !== null;
-    }
+    if (!reachable) reachable = await this.reachable(asset, host);
 
     if (readings.length > 0) {
       const now = new Date();
@@ -175,10 +215,11 @@ export class MonitoringProcessor extends WorkerHost {
     }
 
     const previous = asset.status;
-    let next: AssetStatus = previous;
-    if (previous !== 'MAINTENANCE') {
-      const critical = readings.some((r) => r.status && /crit|fail|nr|nc/i.test(r.status));
-      next = !reachable ? 'OFFLINE' : critical ? 'DEGRADED' : 'ONLINE';
+    const critical = readings.some((r) => r.status && /crit|fail|nr|nc/i.test(r.status));
+    const next = nextStatus({ previous, reachable, critical, lastSeenAt: asset.lastSeenAt, graceMs: this.graceMs() });
+    if (!reachable && next !== 'OFFLINE' && previous !== 'MAINTENANCE') {
+      const ago = asset.lastSeenAt ? Math.round((Date.now() - asset.lastSeenAt.getTime()) / 60_000) : null;
+      this.logger.warn(`${asset.hostname ?? host} did not answer this check (last seen ${ago} min ago); still ${next} until the next check fails too`);
     }
 
     const updated = await this.prisma.asset.update({
