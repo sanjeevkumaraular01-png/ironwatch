@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { Clock, Keyboard, Loader2, Maximize, Monitor, ShieldCheck } from 'lucide-react';
+import { Check, Clock, Copy, Keyboard, KeyRound, Loader2, Maximize, Monitor, ShieldCheck } from 'lucide-react';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 const wsBase = () => (API_URL.replace(/\/api\/v1\/?$/, '') || window.location.origin).replace(/^http/, 'ws');
@@ -19,6 +19,12 @@ interface Info {
 interface Progress {
   step: 'signing-in' | 'opening' | 'ready' | 'manual';
   message: string;
+}
+interface Login {
+  username: string;
+  password: string;
+  expiresAt: string;
+  minutes: number;
 }
 interface Connected {
   mode: 'vnc' | 'browser';
@@ -51,6 +57,10 @@ export default function SharedConsolePage() {
   const [endsAt, setEndsAt] = useState<number | null>(null);
   const [mode, setMode] = useState<'vnc' | 'browser'>('vnc');
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [login, setLogin] = useState<Login | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [copied, setCopied] = useState<'username' | 'password' | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const screenRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -128,6 +138,29 @@ export default function SharedConsolePage() {
     }
   };
 
+  // When the viewer did not open by itself: a 5-minute login inside the BMC, typed into the login page on the screen
+  const getLogin = async () => {
+    setLoginBusy(true);
+    setLoginError('');
+    try {
+      setLogin(await call<Login>(`/public/console/${token}/login`, 'POST'));
+    } catch (e) {
+      setLoginError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+  const copy = async (what: 'username' | 'password') => {
+    if (!login) return;
+    try {
+      await navigator.clipboard.writeText(login[what]);
+      setCopied(what);
+      setTimeout(() => setCopied(null), 1500);
+    } catch {
+      setLoginError('Copy failed; select the text and copy it by hand');
+    }
+  };
+
   const left = endsAt ? endsAt - now : null;
   const ended = info?.status === 'ENDED' || (left !== null && left <= 0 && state !== 'connected');
 
@@ -167,9 +200,34 @@ export default function SharedConsolePage() {
       <main className="flex min-h-0 flex-1 flex-col p-4">
         <div ref={frameRef} className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-white/10 bg-black">
           <div ref={screenRef} className="h-full w-full" />
-          {state === 'connected' && mode === 'browser' && progress && progress.step !== 'ready' && (
-            <div className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-2 px-3 py-2 text-xs ${progress.step === 'manual' ? 'bg-amber-500/20 text-amber-100' : 'bg-black/60 text-slate-200'}`}>
-              {progress.step !== 'manual' && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />} {progress.message}
+          {state === 'connected' && mode === 'browser' && progress && progress.step !== 'ready' && progress.step !== 'manual' && (
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-2 bg-black/60 px-3 py-2 text-xs text-slate-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> {progress.message}
+            </div>
+          )}
+          {state === 'connected' && mode === 'browser' && progress?.step === 'manual' && (
+            <div className="absolute inset-x-0 top-0 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 bg-amber-500/20 px-3 py-2 text-xs text-amber-100 backdrop-blur-sm">
+              {login ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5" /> Type this into the login page on the screen (valid {login.minutes} min):
+                  </span>
+                  {(['username', 'password'] as const).map((what) => (
+                    <button key={what} onClick={() => void copy(what)} className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/40 bg-black/40 px-2 py-1 font-mono text-sm text-white" title={`Copy ${what}`}>
+                      <span className="text-[10px] uppercase tracking-wider text-amber-200/80">{what}</span> {login[what]}
+                      {copied === what ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5 opacity-70" />}
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <span>{progress.message}</span>
+                  <button onClick={() => void getLogin()} disabled={loginBusy} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 font-semibold text-primary-foreground disabled:opacity-60">
+                    {loginBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />} Get a login for this server
+                  </button>
+                </>
+              )}
+              {loginError && <span className="text-red-200">{loginError}</span>}
             </div>
           )}
           {state !== 'connected' && (

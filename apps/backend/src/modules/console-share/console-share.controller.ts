@@ -75,4 +75,10 @@ export class PublicConsoleController {
   progress(@Param('token') token: string) {
     return this.shares.progress(token);
   }
+
+  @Post(':token/login')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  login(@Param('token') token: string) {
+    return this.shares.login(token);
+  }
 }

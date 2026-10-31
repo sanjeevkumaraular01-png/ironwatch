@@ -42,13 +42,16 @@ describe('ConsoleShareService: which console a customer gets', () => {
       update: jest.fn(async () => ({})),
     },
     eventLog: { create: jest.fn(async () => ({})) },
+    bmcClientAccess: { findMany: jest.fn(async () => []) },
   };
+  const clientAccess = { create: jest.fn(), remove: jest.fn(async () => true) };
   const service = new ConsoleShareService(
     prisma as never,
     { findOne: jest.fn(async () => asset) } as never,
     { findByAsset: jest.fn(async () => creds), decryptPassword: jest.fn(async () => 'pw') } as never,
     kvm as never,
     browser as never,
+    clientAccess as never,
   );
   const token = 'abcdefghijklmnopqrstuvwx';
 
@@ -108,6 +111,25 @@ describe('ConsoleShareService: which console a customer gets', () => {
     shareRow = { ...shareRow, status: 'ENDED', endedReason: 'The console time is up' };
     await expect(service.progress(token)).rejects.toThrow(GoneException);
     await service.revoke('a1', 'sh1', 'o1').catch(() => undefined);
+  });
+
+  it('gives the customer a temporary BMC login only while the console is open, and removes it with the link', async () => {
+    creds = [{ id: 'c1', type: 'REDFISH', username: 'ADMIN', port: null }];
+    await expect(service.login(token)).rejects.toThrow(BadRequestException); // PENDING: not started yet
+    shareRow = { ...shareRow, status: 'ACTIVE', endsAt: new Date(Date.now() + 60_000) };
+    clientAccess.create.mockResolvedValue({ username: 'iwk3m9qz', password: 'Abc123defGHJ45', expiresAt: new Date(), minutes: 5 });
+    const made = await service.login(token);
+    expect(made.username).toBe('iwk3m9qz');
+    expect(made.password).toBe('Abc123defGHJ45');
+    expect(clientAccess.create).toHaveBeenCalledWith('a1', 'o1', 'share:sh1');
+
+    clientAccess.create.mockRejectedValue(new Error('Add a Redfish credential with an administrator BMC account first'));
+    await expect(service.login(token)).rejects.toThrow(/contact Webyne support/);
+
+    prisma.bmcClientAccess.findMany.mockResolvedValueOnce([{ id: 'ca1', username: 'iwk3m9qz' }] as never);
+    prisma.consoleShare.findFirst = jest.fn(async () => ({ id: 'sh1' })) as never;
+    await service.revoke('a1', 'sh1', 'o1');
+    expect(clientAccess.remove).toHaveBeenCalledWith(expect.objectContaining({ id: 'ca1' }));
   });
 
   it('ending a link closes its VNC sessions and its console browser', async () => {

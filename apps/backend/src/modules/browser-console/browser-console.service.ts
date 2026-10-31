@@ -93,6 +93,19 @@ const CLICK_LAUNCH = `function (re) {
   return 'none';
 }`;
 
+/** What is on the page when the viewer could not be found: for the log, so the vendor rule can be fixed. No field values. */
+const PAGE_SNAPSHOT = `(function () {
+  const visible = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const text = (e) => ((e.innerText || e.value || e.title || '') + '').trim().replace(/\\s+/g, ' ');
+  const items = [];
+  for (const e of document.querySelectorAll('a,button,li,span,[role=menuitem],[role=button]')) {
+    const t = text(e);
+    if (visible(e) && t && t.length < 50 && /remote|console|kvm|html5|launch|viewer/i.test(t) && !items.includes(t)) items.push(t);
+  }
+  const screens = [...document.querySelectorAll('canvas,video')].map((c) => { const b = c.getBoundingClientRect(); return Math.round(b.width) + 'x' + Math.round(b.height); });
+  return JSON.stringify({ url: location.href, title: document.title, items: items.slice(0, 20), screens });
+})()`;
+
 export interface ConsoleProgress {
   /** signing-in → opening → ready; manual = the person finishes on the BMC page (reason in message) */
   step: 'signing-in' | 'opening' | 'ready' | 'manual';
@@ -375,39 +388,68 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
     if (signed === 'not-allowed') return set('manual', `Sign in on the BMC page, then open ${vendor.hint}.`);
     if (signed === 'no-form') return set('manual', `The BMC page shows no sign-in form that IronWatch recognises. Sign in yourself, then open ${vendor.hint}.`);
     // Wait for the BMC to accept the login (the password field goes away)
-    let accepted = false;
-    for (let i = 0; i < 20 && alive() && !accepted; i++) {
-      await sleep(1000);
-      accepted = !(await this.anyPage(browser, HAS_LOGIN));
+    if (!(await this.loginGone(browser, alive))) {
+      if (alive()) set('manual', `The BMC did not accept the saved login (Credentials → Redfish / IPMI). Sign in yourself, then open ${vendor.hint}.`);
+      return;
     }
-    if (!alive()) return;
-    if (!accepted) return set('manual', `The BMC did not accept the saved login (Credentials → Redfish / IPMI). Sign in yourself, then open ${vendor.hint}.`);
     session.progress = { ...session.progress, signedIn: true };
 
     set('opening', `Opening the ${vendor.label} console…`);
+    // 1. The signed-in page's own menu: single-page BMC UIs (Supermicro, AMI) keep the login only inside that page
+    if (await this.launch(browser, vendor, alive)) return set('ready', 'Connected');
+    // 2. The viewer's own page
     for (const path of vendor.viewerPaths) {
       if (!alive()) return;
       await this.navigate(browser, `https://${session.bmcHost}${path}`).catch(() => undefined);
-      for (let i = 0; i < 4 && alive(); i++) {
-        await sleep(1500);
-        if (await this.screenReady(browser)) return set('ready', 'Connected');
-      }
-      // Some pages log the session out when opened directly: back to the start page
+      if (await this.screenAppears(browser, alive, 4)) return set('ready', 'Connected');
+      // Opening a page directly logged the session out: sign in again and use the menu
       if (await this.anyPage(browser, HAS_LOGIN)) {
-        await this.navigate(browser, `https://${session.bmcHost}/`).catch(() => undefined);
-        await sleep(2000);
+        const again = await this.signIn(browser, asset, slot, trusted);
+        if (again === 'filled' && (await this.loginGone(browser, alive)) && (await this.launch(browser, vendor, alive))) return set('ready', 'Connected');
         break;
       }
     }
     if (!alive()) return;
-    const clicked = await this.anyPage(browser, `(${CLICK_LAUNCH})(${JSON.stringify(vendor.launchText)})`, (v) => typeof v === 'string' && v.startsWith('clicked'));
-    if (clicked) {
-      for (let i = 0; i < 10 && alive(); i++) {
-        await sleep(1500);
-        if (await this.screenReady(browser)) return set('ready', 'Connected');
-      }
+    this.logger.log(`Console: the ${vendor.label} viewer on ${session.bmcHost} did not open by itself; page: ${await this.snapshot(browser)}`);
+    set('manual', `Signed in, but the console viewer did not open by itself. On the BMC page open ${vendor.hint}.`);
+  }
+
+  /** Clicks the vendor's menu entry, then its launch button; true when the server's screen appeared. */
+  private async launch(browser: CdpBrowser, vendor: VendorConsole, alive: () => boolean) {
+    const click = (text: string) => this.anyPage(browser, `(${CLICK_LAUNCH})(${JSON.stringify(text)})`, (v) => typeof v === 'string' && v.startsWith('clicked'));
+    if (vendor.menuText && (await click(vendor.menuText))) await sleep(2500);
+    if (!alive()) return false;
+    const clicked = await click(vendor.launchText);
+    // The menu entry alone may have opened the viewer
+    return this.screenAppears(browser, alive, clicked ? 10 : 2);
+  }
+
+  private async screenAppears(browser: CdpBrowser, alive: () => boolean, tries: number) {
+    for (let i = 0; i < tries && alive(); i++) {
+      await sleep(1500);
+      if (await this.screenReady(browser)) return true;
     }
-    if (alive()) set('manual', `Signed in, but the console viewer did not open by itself. On the BMC page open ${vendor.hint}.`);
+    return false;
+  }
+
+  /** True once no login form is on screen any more (the BMC accepted the login), within 20 s. */
+  private async loginGone(browser: CdpBrowser, alive: () => boolean) {
+    for (let i = 0; i < 20 && alive(); i++) {
+      await sleep(1000);
+      if (!(await this.anyPage(browser, HAS_LOGIN))) return true;
+    }
+    return false;
+  }
+
+  /** The first page's address, title and console-looking menu items, for the log. */
+  private async snapshot(browser: CdpBrowser) {
+    const pages = (await browser.targets().catch(() => [] as CdpTarget[])).filter((t) => t.type === 'page');
+    const out: string[] = [];
+    for (const page of pages) {
+      const res = (await browser.pageCommand(page, 'Runtime.evaluate', { expression: PAGE_SNAPSHOT, returnByValue: true }).catch(() => null)) as { result?: { value?: unknown } } | null;
+      if (typeof res?.result?.value === 'string') out.push(res.result.value);
+    }
+    return out.join(' | ') || 'no page';
   }
 
   /**

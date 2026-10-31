@@ -9,5 +9,6 @@ import { ClientAccessService } from './client-access.service';
   imports: [AssetsModule, RedfishModule],
   controllers: [ClientAccessController],
   providers: [ClientAccessService],
+  exports: [ClientAccessService],
 })
 export class ClientAccessModule {}

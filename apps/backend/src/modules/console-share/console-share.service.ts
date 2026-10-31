@@ -1,4 +1,4 @@
-import { BadRequestException, GoneException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, GoneException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Tracked } from '../../common/ops/ops-registry';
 import { Interval } from '@nestjs/schedule';
 import { createHash, randomBytes } from 'crypto';
@@ -7,6 +7,7 @@ import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { KvmService } from '../kvm/kvm.service';
 import { BrowserConsoleService, ConsoleProgress } from '../browser-console/browser-console.service';
+import { ClientAccessService } from '../client-access/client-access.service';
 
 /** Console time a customer gets, counted from the first time they open the link. */
 export const SHARE_MINUTES = 5;
@@ -52,6 +53,7 @@ export class ConsoleShareService {
     private readonly credentials: CredentialsService,
     private readonly kvm: KvmService,
     private readonly browser: BrowserConsoleService,
+    private readonly clientAccess: ClientAccessService,
   ) {}
 
   /**
@@ -120,6 +122,31 @@ export class ConsoleShareService {
     await this.prisma.consoleShare.updateMany({ where: { id, status: { not: 'ENDED' } }, data: { status: 'ENDED', endedReason: reason } });
     this.kvm.endShare(id, reason);
     await this.browser.endForShare(id).catch(() => undefined);
+    // A BMC login made for this link goes with it
+    const logins = await this.prisma.bmcClientAccess.findMany({ where: { createdById: `share:${id}`, status: 'ACTIVE' } }).catch(() => []);
+    for (const row of logins) await this.clientAccess.remove(row);
+  }
+
+  /**
+   * A login inside the BMC for the customer, for when the viewer did not open by itself: they type it into the
+   * BMC's login page on the screen. Lives 5 minutes and is removed by itself; the link's end removes it too.
+   */
+  async login(token: string) {
+    const row = await this.byToken(token);
+    if (row.status === 'ENDED') throw new GoneException(row.endedReason ?? 'This console link has ended');
+    if (row.status !== 'ACTIVE') throw new BadRequestException('Start the console first');
+    if (row.asset.suspendedAt) throw new GoneException('This server is suspended; contact your provider');
+    let made: { username: string; password: string; expiresAt: Date; minutes: number };
+    try {
+      made = await this.clientAccess.create(row.assetId, row.organizationId, `share:${row.id}`);
+    } catch (err) {
+      this.logger.warn(`Console link ${row.id}: BMC login not created: ${err instanceof Error ? err.message : err}`);
+      throw new BadGatewayException('The server did not give out a login right now. Please contact Webyne support.');
+    }
+    await this.prisma.eventLog
+      .create({ data: { assetId: row.assetId, source: 'SYSTEM', severity: 'INFO', message: `Temporary BMC login ${made.username} created for a shared console`, details: { shareId: row.id } } })
+      .catch(() => undefined);
+    return { username: made.username, password: made.password, expiresAt: made.expiresAt, minutes: made.minutes };
   }
 
   /** Looks a link up and brings its status up to date (expired unopened, or time used up). */
