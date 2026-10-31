@@ -20,18 +20,25 @@ const IDLE_RELEASE_MS = 90_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * The password field of a BMC login page: type=password, or a text field named like one (Supermicro's new web UI
+ * uses <input type="text" name="pwd"> and masks it itself).
+ */
+const PASSWORD_FIELDS = `(doc) => [...doc.querySelectorAll('input')].filter((e) => e.type === 'password' || (/^(text|)$/.test(e.type) && /pass|pwd|passwd/i.test([e.name, e.id, e.placeholder, e.autocomplete, e.getAttribute('aria-label')].join(' '))))`;
+
+/**
  * Runs inside the BMC's login page: finds the visible password field (also in same-site frames), fills the user
  * name field before it and the password, and submits. Works on the common BMC login pages without vendor code.
  */
 const FILL_LOGIN = `function (user, pass) {
   const visible = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const passwordFields = ${PASSWORD_FIELDS};
   const docs = [document];
   for (const f of document.querySelectorAll('iframe,frame')) { try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {} }
   for (const doc of docs) {
-    const pw = [...doc.querySelectorAll('input[type=password]')].find(visible);
+    const pw = passwordFields(doc).find(visible);
     if (!pw) continue;
     if (pw.dataset.ironwatch === 'filled') return 'filled';
-    const fields = [...doc.querySelectorAll('input')].filter((e) => visible(e) && /^(text|email|)$/.test(e.type));
+    const fields = [...doc.querySelectorAll('input')].filter((e) => visible(e) && e !== pw && /^(text|email|)$/.test(e.type));
     const name = fields.filter((e) => e.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING).pop() || fields[0];
     const set = (el, v) => {
       const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
@@ -57,9 +64,10 @@ const FILL_LOGIN = `function (user, pass) {
 /** Is a login form still on screen (sign-in not accepted yet)? */
 const HAS_LOGIN = `(function () {
   const visible = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const passwordFields = ${PASSWORD_FIELDS};
   const docs = [document];
   for (const f of document.querySelectorAll('iframe,frame')) { try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {} }
-  return docs.some((d) => [...d.querySelectorAll('input[type=password]')].some(visible));
+  return docs.some((d) => passwordFields(d).some(visible));
 })()`;
 
 /** A console viewer draws the server's screen on a large canvas (or video). Charts on dashboards are smaller. */
@@ -521,7 +529,8 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
       socket.pipe(upstream);
       upstream.on('error', () => socket.destroy());
       socket.on('error', () => upstream.destroy());
-    } catch {
+    } catch (err) {
+      this.logger.warn(`Console browser ${slot.name} could not reach ${host}:${port}: ${err instanceof Error ? err.message : err}`);
       socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
     }
   }

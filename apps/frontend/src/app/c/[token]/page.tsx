@@ -132,7 +132,7 @@ export default function SharedConsolePage() {
   const ended = info?.status === 'ENDED' || (left !== null && left <= 0 && state !== 'connected');
 
   return (
-    <div className="dark flex min-h-screen flex-col bg-[#050a18] text-slate-100">
+    <div className="dark flex h-[100dvh] flex-col bg-[#050a18] text-slate-100">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary">
@@ -164,8 +164,8 @@ export default function SharedConsolePage() {
         </div>
       </header>
 
-      <main className="flex flex-1 flex-col p-4">
-        <div ref={frameRef} className="relative flex min-h-[60vh] flex-1 overflow-hidden rounded-xl border border-white/10 bg-black">
+      <main className="flex min-h-0 flex-1 flex-col p-4">
+        <div ref={frameRef} className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-white/10 bg-black">
           <div ref={screenRef} className="h-full w-full" />
           {state === 'connected' && mode === 'browser' && progress && progress.step !== 'ready' && (
             <div className={`pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center gap-2 px-3 py-2 text-xs ${progress.step === 'manual' ? 'bg-amber-500/20 text-amber-100' : 'bg-black/60 text-slate-200'}`}>
