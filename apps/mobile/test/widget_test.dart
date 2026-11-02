@@ -20,6 +20,6 @@ void main() {
     expect(statusColor('ONLINE'), IwColors.online);
     expect(statusColor('DEGRADED'), IwColors.degraded);
     expect(statusColor('OFFLINE'), IwColors.offline);
-    expect(statusColor('UNKNOWN'), IwColors.muted);
+    expect(statusColor('UNKNOWN'), Iw.unknown);
   });
 }

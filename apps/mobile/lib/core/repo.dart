@@ -18,16 +18,26 @@ final assetStatsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref
 });
 
 class AssetQuery {
-  const AssetQuery({this.search = '', this.status, this.page = 1});
+  const AssetQuery({this.search = '', this.status, this.page = 1, this.category = 'servers', this.type, this.datacenter = ''});
   final String search;
   final String? status;
   final int page;
-  AssetQuery copyWith({String? search, String? status, bool clearStatus = false, int? page}) =>
-      AssetQuery(search: search ?? this.search, status: clearStatus ? null : status ?? this.status, page: page ?? this.page);
+  /// servers | blades | network | power | storage | null (every device)
+  final String? category;
+  final String? type;
+  final String datacenter;
+  AssetQuery copyWith({String? search, String? status, bool clearStatus = false, int? page, String? category, bool clearCategory = false, String? type, bool clearType = false, String? datacenter}) => AssetQuery(
+        search: search ?? this.search,
+        status: clearStatus ? null : status ?? this.status,
+        page: page ?? this.page,
+        category: clearCategory ? null : category ?? this.category,
+        type: clearType ? null : type ?? this.type,
+        datacenter: datacenter ?? this.datacenter,
+      );
   @override
-  bool operator ==(Object other) => other is AssetQuery && other.search == search && other.status == status && other.page == page;
+  bool operator ==(Object other) => other is AssetQuery && other.search == search && other.status == status && other.page == page && other.category == category && other.type == type && other.datacenter == datacenter;
   @override
-  int get hashCode => Object.hash(search, status, page);
+  int get hashCode => Object.hash(search, status, page, category, type, datacenter);
 }
 
 final assetsProvider = FutureProvider.autoDispose.family<Paged<Asset>, AssetQuery>((ref, q) async {
@@ -35,11 +45,13 @@ final assetsProvider = FutureProvider.autoDispose.family<Paged<Asset>, AssetQuer
   final data = await ref.watch(apiProvider).get('/assets', query: {
     'page': q.page,
     'limit': 30,
-    'category': 'servers',
+    if (q.category != null) 'category': q.category,
     'sortBy': 'hostname',
     'sortOrder': 'asc',
     if (q.search.isNotEmpty) 'search': q.search,
     if (q.status != null) 'status': q.status,
+    if (q.type != null) 'type': q.type,
+    if (q.datacenter.isNotEmpty) 'datacenter': q.datacenter,
   });
   return Paged.from(data, Asset.new);
 });
@@ -62,19 +74,28 @@ final assetEventsProvider = FutureProvider.autoDispose.family<Paged<EventLog>, S
 });
 
 class AlertQuery {
-  const AlertQuery({this.status = 'OPEN', this.page = 1});
+  const AlertQuery({this.status = 'OPEN', this.page = 1, this.severity});
   final String? status; // OPEN | ACKNOWLEDGED | RESOLVED | null (all)
   final int page;
+  final String? severity;
   @override
-  bool operator ==(Object other) => other is AlertQuery && other.status == status && other.page == page;
+  bool operator ==(Object other) => other is AlertQuery && other.status == status && other.page == page && other.severity == severity;
   @override
-  int get hashCode => Object.hash(status, page);
+  int get hashCode => Object.hash(status, page, severity);
 }
 
 final alertsProvider = FutureProvider.autoDispose.family<Paged<AlertEvent>, AlertQuery>((ref, q) async {
   ref.watch(authProvider.select((a) => a.currentOrgId));
-  final data = await ref.watch(apiProvider).get('/alerting/events', query: {'page': q.page, 'limit': 30, if (q.status != null) 'status': q.status});
+  final data = await ref.watch(apiProvider).get('/alerting/events', query: {'page': q.page, 'limit': 30, if (q.status != null) 'status': q.status, if (q.severity != null) 'severity': q.severity});
   return Paged.from(data, AlertEvent.new);
+});
+
+/// Locations with their racks and device counts (the web's Locations page)
+final locationsProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
+  ref.watch(authProvider.select((a) => a.currentOrgId));
+  final d = await ref.watch(apiProvider).get('/locations');
+  final list = d is Map<String, dynamic> ? (d['items'] ?? d['data'] ?? []) : d;
+  return (list as List).whereType<Map<String, dynamic>>().toList();
 });
 
 class InboxPage {

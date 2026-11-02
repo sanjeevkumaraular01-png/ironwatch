@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'app/chrome.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/app_lock.dart';
@@ -35,7 +36,7 @@ class _IronWatchAppState extends ConsumerState<IronWatchApp> {
       debugShowCheckedModeBanner: false,
       theme: iwTheme(Brightness.light),
       darkTheme: iwTheme(Brightness.dark),
-      themeMode: ThemeMode.system,
+      themeMode: ref.watch(themeModeProvider),
       routerConfig: router,
       builder: (context, child) => AppLock(child: child ?? const SizedBox.shrink()),
     );

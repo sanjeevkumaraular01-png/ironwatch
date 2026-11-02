@@ -48,15 +48,19 @@ void main() {
     await tester.pumpWidget(app(api, const ServersScreen()));
     await tester.pumpAndSettle();
     expect(find.text('r750-01'), findsOneWidget);
-    expect(find.textContaining('Dell R750 · 10.12.14.11'), findsOneWidget);
+    expect(find.text('10.12.14.11'), findsOneWidget);
+    expect(find.textContaining('Dell R750'), findsOneWidget);
     expect(find.text('Online'), findsWidgets);
-    expect(find.text('2 servers'), findsOneWidget);
+    expect(find.textContaining('of 2'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Offline'));
+    // the status select: All Statuses → Offline
+    await tester.tap(find.text('All Statuses'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Offline').last);
     await tester.pumpAndSettle();
     expect(find.text('r750-01'), findsNothing);
     expect(find.text('10.12.14.58'), findsOneWidget);
-    expect(find.text('1 server'), findsOneWidget);
+    expect(find.textContaining('of 1'), findsOneWidget);
   });
 
   testWidgets('an open alert can be acknowledged', (tester) async {
@@ -64,10 +68,10 @@ void main() {
     await tester.pumpWidget(app(api, const AlertsScreen()));
     await tester.pumpAndSettle();
     expect(find.text('10.12.14.58 is offline'), findsOneWidget);
-    expect(find.text('Server Offline'), findsOneWidget);
+    expect(find.textContaining('Server Offline', findRichText: true), findsOneWidget);
     expect(find.text('Critical'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Acknowledge'));
+    await tester.tap(find.text('Acknowledge'));
     await tester.pumpAndSettle();
     expect(api.posted, ['/alerting/events/e1/acknowledge']);
     expect(find.text('Acknowledged'), findsWidgets);

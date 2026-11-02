@@ -276,6 +276,7 @@ class PortalAccountScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return MoreScreen(
       title: 'Account',
+      chrome: false,
       extra: [
         Card(
           child: ListTile(
