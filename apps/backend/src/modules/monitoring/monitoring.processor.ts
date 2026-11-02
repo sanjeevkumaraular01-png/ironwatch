@@ -22,6 +22,12 @@ interface CollectJobData {
 
 const PROBE_ATTEMPTS = 2;
 const PROBE_RETRY_MS = 2000;
+/**
+ * How long one TCP connect to the BMC may take. Linux resends a lost SYN after 1 s and again after 3 s; measured on
+ * 10.12.14.58 (2 Nov 2026), connects that needed a resend took 1–2 s and the ones cut off at 3 s were the misses,
+ * so 7 s gives the third SYN its chance while a dead BMC still fails within the check.
+ */
+const PROBE_TIMEOUT_MS = 7000;
 
 /** "P_VBAT Critical (0 V)": one failed sensor, as the status reason and the Health alert name it */
 export const describeFault = (r: { name: string; status?: string; value: number; unit?: string }) => `${r.name} ${r.status}${Number.isFinite(r.value) ? ` (${r.value}${r.unit ? ` ${r.unit}` : ''})` : ''}`;
@@ -115,7 +121,7 @@ export class MonitoringProcessor extends WorkerHost {
       let ok: boolean;
       if (asset.agentId) {
         // Private DC network: ask the DC agent whether the BMC answers on HTTPS
-        ok = await this.tunnel.probe(asset.agentId, host, 443, 3000);
+        ok = await this.tunnel.probe(asset.agentId, host, 443, PROBE_TIMEOUT_MS);
       } else {
         const reachableHost = asset.ipAddress || host;
         // No direct probes into private networks from the cloud server (policy: agents only)
