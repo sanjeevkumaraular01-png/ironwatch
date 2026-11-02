@@ -50,7 +50,9 @@ const FILL_LOGIN = `function (user, pass) {
     set(pw, pass);
     pw.dataset.ironwatch = 'filled';
     const scope = pw.form || doc;
-    const btn = [...scope.querySelectorAll('button,input[type=submit],input[type=button],a')].find((b) => visible(b) && /log ?in|sign ?in|submit|ok/i.test((b.innerText || b.value || b.id || b.className || '') + ''));
+    const buttons = [...scope.querySelectorAll('button,input[type=submit],input[type=button],a')].filter(visible);
+    // The form's own submit button first (AMI MegaRAC / ASRockRack say "Sign me in"), then anything that reads like one
+    const btn = buttons.find((b) => pw.form && b.type === 'submit') || buttons.find((b) => /log ?(me )?in|sign ?(me )?in|submit|^ok$/i.test(((b.innerText || b.value || b.id || b.className || '') + '').trim()));
     setTimeout(() => {
       if (btn) btn.click();
       else if (pw.form) pw.form.requestSubmit ? pw.form.requestSubmit() : pw.form.submit();
