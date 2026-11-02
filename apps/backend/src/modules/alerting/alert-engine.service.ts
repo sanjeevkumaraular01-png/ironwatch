@@ -5,6 +5,9 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { EventsGateway } from '../events/events.gateway';
 import { MaintenanceService } from '../maintenance/maintenance.service';
 
+/** A sensor status that counts as a fault: Redfish Critical / Failed, IPMI nr (non-recoverable) and nc (non-critical) */
+export const CRITICAL_STATUS = /crit|fail|nr|nc/i;
+
 const NUMERIC_CONDITIONS: AlertCondition[] = [
   'GREATER_THAN',
   'LESS_THAN',
@@ -152,7 +155,9 @@ export class AlertEngineService {
 
     if (rule.condition === 'STATUS_CHANGE') {
       const degraded = asset.status === 'DEGRADED' || asset.status === 'CRITICAL';
-      return { breached: degraded, message: `${label} status is ${asset.status}` };
+      // Say which sensor the BMC reports as failed, so the alert explains itself
+      const why = degraded ? await this.faultSummary(asset.id) : '';
+      return { breached: degraded, message: `${label} status is ${asset.status}${why ? `: ${why}` : ''}` };
     }
 
     if (!NUMERIC_CONDITIONS.includes(rule.condition) || !rule.metricType || rule.threshold == null) return null;
@@ -230,14 +235,27 @@ export class AlertEngineService {
     }
   }
 
-  async recordStatusChange(asset: Asset, previous: string) {
-    const details: Prisma.InputJsonValue = { from: previous, to: asset.status };
+  /** The sensors the BMC reported as failed in its latest reading: "P_VBAT Critical (0 V), Fan1A Critical (0 RPM)". */
+  async faultSummary(assetId: string): Promise<string> {
+    const latest = await this.prisma.metricReading.findFirst({ where: { assetId }, orderBy: { timestamp: 'desc' }, select: { timestamp: true } });
+    if (!latest) return '';
+    const readings = await this.prisma.metricReading.findMany({ where: { assetId, timestamp: latest.timestamp } });
+    return readings
+      .filter((r) => r.status && CRITICAL_STATUS.test(r.status))
+      .slice(0, 5)
+      .map((r) => `${r.name ?? r.metricType} ${r.status}${Number.isFinite(r.value) ? ` (${r.value}${r.unit ? ` ${r.unit}` : ''})` : ''}`)
+      .join(', ');
+  }
+
+  /** Writes the status change to the server's event history, with why the check decided so. */
+  async recordStatusChange(asset: Asset, previous: string, reason?: string) {
+    const details: Prisma.InputJsonValue = { from: previous, to: asset.status, ...(reason && { reason }) };
     await this.prisma.eventLog.create({
       data: {
         assetId: asset.id,
         source: 'SYSTEM',
         severity: asset.status === 'OFFLINE' ? 'WARNING' : 'INFO',
-        message: `Status changed from ${previous} to ${asset.status}`,
+        message: `Status changed from ${previous} to ${asset.status}${reason ? `: ${reason}` : ''}`,
         details,
       },
     });

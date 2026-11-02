@@ -9,7 +9,7 @@ import { isPrivateAddress, privateBmcRequiresAgent } from '../../common/utils/ne
 import { CredentialsService } from '../assets/credentials.service';
 import { IpmiService } from '../ipmi/ipmi.service';
 import { RedfishService } from '../redfish/redfish.service';
-import { AlertEngineService } from '../alerting/alert-engine.service';
+import { AlertEngineService, CRITICAL_STATUS } from '../alerting/alert-engine.service';
 import { EventsGateway } from '../events/events.gateway';
 import { SecurityService } from '../security/security.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -23,15 +23,20 @@ interface CollectJobData {
 const PROBE_ATTEMPTS = 2;
 const PROBE_RETRY_MS = 2000;
 
+/** "P_VBAT Critical (0 V)": one failed sensor, as the status reason and the Health alert name it */
+export const describeFault = (r: { name: string; status?: string; value: number; unit?: string }) => `${r.name} ${r.status}${Number.isFinite(r.value) ? ` (${r.value}${r.unit ? ` ${r.unit}` : ''})` : ''}`;
+
 /**
- * The status after a check. A server that answered is ONLINE (DEGRADED with a critical sensor). One that did not
- * answer keeps its status while it was seen within the grace period, so a single lost probe does not raise and
- * clear an offline alert every few minutes; two missed checks in a row make it OFFLINE. Maintenance is never changed.
+ * The status after a check. A server that answered is ONLINE, or DEGRADED while its BMC reports a critical sensor
+ * (critical = null: the sensors were not read this time, so a DEGRADED server stays DEGRADED rather than looking
+ * recovered until the next reading). One that did not answer keeps its status while it was seen within the grace
+ * period, so a single lost probe does not raise and clear an offline alert every few minutes; two missed checks in
+ * a row make it OFFLINE. Maintenance is never changed.
  */
-export function nextStatus(input: { previous: AssetStatus; reachable: boolean; critical: boolean; lastSeenAt: Date | null; graceMs: number; now?: number }): AssetStatus {
+export function nextStatus(input: { previous: AssetStatus; reachable: boolean; critical: boolean | null; lastSeenAt: Date | null; graceMs: number; now?: number }): AssetStatus {
   const { previous, reachable, critical, lastSeenAt, graceMs } = input;
   if (previous === 'MAINTENANCE') return previous;
-  if (reachable) return critical ? 'DEGRADED' : 'ONLINE';
+  if (reachable) return critical === null ? (previous === 'DEGRADED' ? 'DEGRADED' : 'ONLINE') : critical ? 'DEGRADED' : 'ONLINE';
   const now = input.now ?? Date.now();
   const seenRecently = !!lastSeenAt && now - lastSeenAt.getTime() < graceMs;
   return seenRecently && previous !== 'OFFLINE' ? previous : 'OFFLINE';
@@ -215,12 +220,27 @@ export class MonitoringProcessor extends WorkerHost {
     }
 
     const previous = asset.status;
-    const critical = readings.some((r) => r.status && /crit|fail|nr|nc/i.test(r.status));
+    const faults = readings.filter((r) => r.status && CRITICAL_STATUS.test(r.status));
+    // null: the sensors were not read this time, so nothing is known about faults
+    const critical = readings.length ? faults.length > 0 : null;
     const next = nextStatus({ previous, reachable, critical, lastSeenAt: asset.lastSeenAt, graceMs: this.graceMs() });
+    const ago = asset.lastSeenAt ? `${Math.round((Date.now() - asset.lastSeenAt.getTime()) / 60_000)} min ago` : 'never';
+    const how = asset.agentId ? 'port 443 via the DC agent' : 'ping';
+    const problems = errors.length ? errors.join('; ').slice(0, 300) : '';
     if (!reachable && next !== 'OFFLINE' && previous !== 'MAINTENANCE') {
-      const ago = asset.lastSeenAt ? Math.round((Date.now() - asset.lastSeenAt.getTime()) / 60_000) : null;
-      this.logger.warn(`${asset.hostname ?? host} did not answer this check (last seen ${ago} min ago); still ${next} until the next check fails too`);
+      this.logger.warn(`${asset.hostname ?? host} did not answer this check (${how}, ${PROBE_ATTEMPTS} tries; last seen ${ago}); still ${next} until the next check fails too`);
     }
+    // Why the status is what it is: goes with every status change into the server's event history
+    const reason =
+      next === 'OFFLINE'
+        ? `no answer on ${how} in ${PROBE_ATTEMPTS} tries, last seen ${ago}${problems ? `; ${problems}` : ''}`
+        : next === 'DEGRADED'
+          ? faults.length
+            ? faults.map(describeFault).join(', ')
+            : `sensors not read this time (${problems || 'no readings'}); the fault from the last reading stands`
+          : protocolOk
+            ? `${readings.length} sensor readings, none critical`
+            : `answered on ${how}${problems ? ` (sensors not read: ${problems})` : ''}`;
 
     const updated = await this.prisma.asset.update({
       where: { id: asset.id },
@@ -231,7 +251,7 @@ export class MonitoringProcessor extends WorkerHost {
     });
 
     if (next !== previous) {
-      await this.alertEngine.recordStatusChange(updated, previous);
+      await this.alertEngine.recordStatusChange(updated, previous, reason);
     }
 
     this.events.emitToOrg(asset.organizationId, 'metrics:update', { assetId: asset.id, readings: readings.length, status: next });

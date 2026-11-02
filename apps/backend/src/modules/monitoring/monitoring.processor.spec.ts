@@ -1,4 +1,4 @@
-import { nextStatus } from './monitoring.processor';
+import { describeFault, nextStatus } from './monitoring.processor';
 
 describe('status after a health check', () => {
   const now = Date.parse('2026-10-31T15:16:46Z');
@@ -23,6 +23,21 @@ describe('status after a health check', () => {
   it('a server never seen, or already offline, is offline at once', () => {
     expect(nextStatus({ previous: 'UNKNOWN', reachable: false, critical: false, lastSeenAt: null, graceMs: grace, now })).toBe('OFFLINE');
     expect(nextStatus({ previous: 'OFFLINE', reachable: false, critical: false, lastSeenAt: minutesAgo(1), graceMs: grace, now })).toBe('OFFLINE');
+  });
+
+  it('a check that could not read the sensors neither clears nor invents a fault', () => {
+    // 10.12.14.15: P_VBAT Critical on every reading; a check where Redfish timed out must not show it "recovered"
+    expect(nextStatus({ previous: 'DEGRADED', reachable: true, critical: null, lastSeenAt: minutesAgo(5), graceMs: grace, now })).toBe('DEGRADED');
+    expect(nextStatus({ previous: 'ONLINE', reachable: true, critical: null, lastSeenAt: minutesAgo(5), graceMs: grace, now })).toBe('ONLINE');
+    expect(nextStatus({ previous: 'OFFLINE', reachable: true, critical: null, lastSeenAt: minutesAgo(30), graceMs: grace, now })).toBe('ONLINE');
+    // A fresh reading without faults is the recovery
+    expect(nextStatus({ previous: 'DEGRADED', reachable: true, critical: false, lastSeenAt: minutesAgo(5), graceMs: grace, now })).toBe('ONLINE');
+  });
+
+  it('names the failed sensor the way the event history and the Health alert show it', () => {
+    expect(describeFault({ name: 'P_VBAT', status: 'Critical', value: 0, unit: 'V' })).toBe('P_VBAT Critical (0 V)');
+    expect(describeFault({ name: 'System Board Fan1A', status: 'Critical', value: 0, unit: 'RPM' })).toBe('System Board Fan1A Critical (0 RPM)');
+    expect(describeFault({ name: 'PSU2', status: 'Failed', value: NaN })).toBe('PSU2 Failed');
   });
 
   it('maintenance is never changed by a check', () => {

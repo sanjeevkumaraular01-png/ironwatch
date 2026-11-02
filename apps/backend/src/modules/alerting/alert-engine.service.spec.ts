@@ -191,6 +191,33 @@ describe('AlertEngineService', () => {
       expect(prisma.alertEvent.create).not.toHaveBeenCalled();
     });
 
+    it('a Health (status) alert names the sensor the BMC reports as failed', async () => {
+      const { prisma, engine } = setup();
+      const healthRule = { ...baseRule, id: 'rule-h', name: 'Health', condition: 'STATUS_CHANGE', severity: 'WARNING' };
+      prisma.asset.findUnique.mockResolvedValue(asset('DEGRADED'));
+      prisma.alertRule.findMany.mockResolvedValue([healthRule]);
+      prisma.metricReading.findFirst.mockResolvedValue({ timestamp: ts });
+      prisma.metricReading.findMany.mockResolvedValue([
+        { name: 'P_VBAT', metricType: 'BATTERY_VOLTAGE', value: 0, unit: 'V', status: 'Critical', timestamp: ts },
+        { name: 'CPU Temp', metricType: 'CPU_TEMP', value: 41, unit: '°C', status: 'OK', timestamp: ts },
+      ]);
+
+      const summary = await engine.evaluateAsset('asset-1');
+
+      expect(summary.raised).toBe(1);
+      expect(prisma.alertEvent.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ message: 'r750-01 status is DEGRADED: P_VBAT Critical (0 V)' }) }),
+      );
+    });
+
+    it('a status change is recorded with its reason', async () => {
+      const { prisma, engine } = setup();
+      await engine.recordStatusChange(asset('DEGRADED') as never, 'ONLINE', 'P_VBAT Critical (0 V)');
+      expect(prisma.eventLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ message: 'Status changed from ONLINE to DEGRADED: P_VBAT Critical (0 V)', details: { from: 'ONLINE', to: 'DEGRADED', reason: 'P_VBAT Critical (0 V)' } }) }),
+      );
+    });
+
     it('skips the rule when there are no recent readings', async () => {
       const { prisma, engine } = setup();
       prisma.asset.findUnique.mockResolvedValue(asset('ONLINE'));
