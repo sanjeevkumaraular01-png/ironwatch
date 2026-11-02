@@ -57,16 +57,25 @@ class _ConsoleScreenState extends ConsumerState<ConsoleScreen> {
 
   bool get _isShare => widget.shareToken != null;
 
+  bool _landscape = true;
+
+  void _applyOrientation() {
+    SystemChrome.setPreferredOrientations(_landscape ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight] : [DeviceOrientation.portraitUp]);
+  }
+
   @override
   void initState() {
     super.initState();
     WakelockPlus.enable();
+    // A 1600×900 screen reads best sideways; the rotate button brings portrait back
+    _applyOrientation();
     _clock = Timer.periodic(const Duration(seconds: 1), (_) => setState(() => _now = DateTime.now()));
     _isShare ? _loadShare() : _openStaff();
   }
 
   @override
   void dispose() {
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp, DeviceOrientation.portraitDown, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     WakelockPlus.disable();
     _progressTimer?.cancel();
     _clock?.cancel();
@@ -308,6 +317,14 @@ class _ConsoleScreenState extends ConsumerState<ConsoleScreen> {
                 ),
               ),
             ),
+          IconButton(
+            onPressed: () {
+              setState(() => _landscape = !_landscape);
+              _applyOrientation();
+            },
+            icon: const Icon(Icons.screen_rotation_outlined),
+            tooltip: 'Rotate',
+          ),
           if (_state == 'connected') IconButton(onPressed: () => setState(() => _showKeys = !_showKeys), icon: Icon(_showKeys ? Icons.keyboard_hide_outlined : Icons.keyboard_outlined), tooltip: 'Key bar'),
           if (_state == 'connected' || _state == 'opening' || _state == 'connecting')
             IconButton(onPressed: _end, icon: const Icon(Icons.power_settings_new, color: IwColors.offline), tooltip: 'End'),
