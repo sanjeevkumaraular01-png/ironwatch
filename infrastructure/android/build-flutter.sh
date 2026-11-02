@@ -11,6 +11,8 @@ set -euo pipefail
 
 VERSION="${1:-2.0.0}"
 BASE_URL="${BASE_URL:-https://163.227.190.66:8443}"
+# APK_NAME=ironwatch-beta.apk publishes under another name and leaves android.json (the app people are offered) alone
+APK_NAME="${APK_NAME:-ironwatch.apk}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$ROOT/apps/mobile"
 KEYS="$HOME/ironwatch-android"
@@ -48,8 +50,10 @@ APK="$SRC/build/app/outputs/flutter-apk/app-release.apk"
 UPLOADS=$(docker inspect nexusbmc-backend --format '{{range .Mounts}}{{if eq .Destination "/app/apps/backend/uploads"}}{{.Source}}{{end}}{{end}}')
 [ -n "$UPLOADS" ] || { echo "Could not find the backend uploads volume"; exit 1; }
 SIZE=$(stat -c %s "$APK"); SHA=$(sha256sum "$APK" | cut -d' ' -f1)
-docker run --rm -v "$UPLOADS":/u -v "$APK":/apk:ro alpine sh -c 'mkdir -p /u/mobile && cp /apk /u/mobile/ironwatch.apk'
-printf '{"versionName":"%s","versionCode":%s,"size":%s,"sha256":"%s","push":false,"flutter":true,"builtAt":"%s"}\n' \
-  "$VERSION" "$CODE" "$SIZE" "$SHA" "$(date -u +%FT%TZ)" > "$KEYS/android.json"
-docker run --rm -v "$UPLOADS":/u -v "$KEYS/android.json":/j:ro alpine cp /j /u/mobile/android.json
-echo "Published: $BASE_URL/uploads/mobile/ironwatch.apk ($((SIZE / 1024)) KB, sha256 $SHA)"
+docker run --rm -v "$UPLOADS":/u -v "$APK":/apk:ro alpine sh -c "mkdir -p /u/mobile && cp /apk /u/mobile/$APK_NAME"
+if [ "$APK_NAME" = "ironwatch.apk" ]; then
+  printf '{"versionName":"%s","versionCode":%s,"size":%s,"sha256":"%s","push":false,"flutter":true,"builtAt":"%s"}\n' \
+    "$VERSION" "$CODE" "$SIZE" "$SHA" "$(date -u +%FT%TZ)" > "$KEYS/android.json"
+  docker run --rm -v "$UPLOADS":/u -v "$KEYS/android.json":/j:ro alpine cp /j /u/mobile/android.json
+fi
+echo "Published: $BASE_URL/uploads/mobile/$APK_NAME ($((SIZE / 1024)) KB, sha256 $SHA)"
