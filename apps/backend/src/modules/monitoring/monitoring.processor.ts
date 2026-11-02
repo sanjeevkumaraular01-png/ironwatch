@@ -173,8 +173,8 @@ export class MonitoringProcessor extends WorkerHost {
       }
     }
 
-    // IPMI is UDP and does not travel through DC agents; Redfish covers those servers
-    if (!protocolOk && hasIpmi && host && !asset.agentId) {
+    // IPMI (UDP 623): direct, or through the DC agent's UDP relay (agent 1.2+)
+    if (!protocolOk && hasIpmi && host) {
       try {
         const sensors = await this.ipmiService.getSensors(asset.id, asset.organizationId);
         readings.push(...this.fromIpmi(sensors));

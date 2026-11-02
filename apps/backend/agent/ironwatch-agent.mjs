@@ -20,10 +20,11 @@
  *   ALLOW_PORTS=443,5900   TCP ports it may open on BMCs (default 443,5900,5901,5902: Redfish + VNC)
  *   AGENT_INSECURE_TLS=1   only when IronWatch uses a self-signed certificate
  */
+import dgram from 'node:dgram';
 import net from 'node:net';
 import os from 'node:os';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 // ── Configuration (environment variables, or --url / --token / --allow flags) ─────────────────
 const argv = process.argv.slice(2);
@@ -119,7 +120,7 @@ function closeAll(reason) {
   if (reason) log(`closed all connections: ${reason}`);
 }
 
-function openChannel({ ch, host, port }) {
+function openChannel({ ch, host, port, udp }) {
   if (!allowedHost(host)) {
     log(`refused ${host}:${port} (not in ALLOW_NETWORKS)`);
     return send({ t: 'error', ch, msg: `${host} is not in this agent's ALLOW_NETWORKS` });
@@ -128,6 +129,7 @@ function openChannel({ ch, host, port }) {
     log(`refused ${host}:${port} (port not in ALLOW_PORTS)`);
     return send({ t: 'error', ch, msg: `port ${port} is not in this agent's ALLOW_PORTS (${PORTS.join(',')})` });
   }
+  if (udp) return openUdp({ ch, host, port });
   const sock = net.connect({ host, port });
   sock.setNoDelay(true);
   channels.set(ch, sock);
@@ -155,6 +157,35 @@ function openChannel({ ch, host, port }) {
       send({ t: 'close', ch });
     }
   });
+}
+
+/** IPMI over LAN (UDP 623): each frame from IronWatch is one datagram to the BMC, each answer one frame back. */
+function openUdp({ ch, host, port }) {
+  const sock = dgram.createSocket('udp4');
+  const wrap = {
+    write: (buf) => sock.send(buf, port, host),
+    end: () => sock.close(),
+    destroy: () => {
+      try {
+        sock.close();
+      } catch {
+        // already closed
+      }
+    },
+  };
+  channels.set(ch, wrap);
+  sock.on('message', (msg) => sendData(ch, msg));
+  sock.on('error', (err) => {
+    if (channels.get(ch) === wrap) send({ t: 'error', ch, msg: `${host}:${port}/udp ${err.code ?? ''} ${err.message}`.trim() });
+    channels.delete(ch);
+  });
+  sock.on('close', () => {
+    if (channels.get(ch) === wrap) {
+      channels.delete(ch);
+      send({ t: 'close', ch });
+    }
+  });
+  send({ t: 'opened', ch });
 }
 
 function probe({ id, host, port, timeoutMs }) {

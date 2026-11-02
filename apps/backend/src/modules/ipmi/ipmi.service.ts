@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException, InternalServerErrorException, BadRequestException, Logger } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { RedfishService, RedfishPowerAction } from '../redfish/redfish.service';
 import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
 
 const execFileAsync = promisify(execFile);
 
@@ -44,6 +45,8 @@ interface IpmiTarget {
   host: string;
   username: string;
   password: string;
+  /** Set when the BMC sits behind a DC agent: ipmitool talks to a local UDP relay instead */
+  agentId?: string | null;
 }
 
 @Injectable()
@@ -54,6 +57,7 @@ export class IpmiService {
     private readonly assetsService: AssetsService,
     private readonly credentialsService: CredentialsService,
     private readonly redfishService: RedfishService,
+    private readonly tunnel: AgentTunnelService,
   ) {}
 
   /** Redfish is used transparently when the asset has Redfish credentials and IPMI is unavailable
@@ -77,21 +81,27 @@ export class IpmiService {
     const host = (asset.ipmiAddress || asset.ipAddress)?.trim(); // tolerate stray spaces in saved addresses
     if (!host) throw new BadRequestException('Asset has no IPMI/BMC or IP address configured');
 
-    // IPMI over LAN is UDP 623, which DC agents do not relay; callers fall back to Redfish
-    if (asset.agentId) {
-      throw new BadRequestException('IPMI over LAN is not relayed by DC agents. Add a Redfish credential for this server.');
-    }
-    await assertDirectBmcAllowed(host);
+    // A BMC behind a DC agent is reached through the agent's UDP relay (agent 1.2+, port 623 in its ALLOW_PORTS)
+    if (!asset.agentId) await assertDirectBmcAllowed(host);
 
     return {
       host,
       username: ipmiCred.username ?? '',
       password: await this.credentialsService.decryptPassword(ipmiCred.id),
+      agentId: asset.agentId,
     };
   }
 
   private async runIpmitool(target: IpmiTarget, args: string[]): Promise<string> {
-    const fullArgs = ['-I', 'lanplus', '-H', target.host, '-U', target.username, '-P', target.password, ...args];
+    let relay: { port: number; close: () => void } | null = null;
+    if (target.agentId) {
+      try {
+        relay = await this.tunnel.openUdpRelay(target.agentId, target.host, 623);
+      } catch (err) {
+        throw new BadGatewayException(`IPMI via the DC agent: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+    const fullArgs = ['-I', 'lanplus', '-H', relay ? '127.0.0.1' : target.host, ...(relay ? ['-p', String(relay.port)] : []), '-U', target.username, '-P', target.password, ...args];
     try {
       const { stdout } = await execFileAsync('ipmitool', fullArgs, { timeout: 30000, windowsHide: true });
       return stdout.trim();

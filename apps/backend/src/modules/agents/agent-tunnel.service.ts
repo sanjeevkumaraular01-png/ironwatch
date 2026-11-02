@@ -1,9 +1,11 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { IncomingMessage } from 'http';
+import * as dgram from 'dgram';
 import * as http from 'http';
 import * as https from 'https';
 import * as net from 'net';
+import type { AddressInfo } from 'net';
 import * as tls from 'tls';
 import type { Duplex } from 'stream';
 import { createHash } from 'crypto';
@@ -32,6 +34,8 @@ interface Connected {
   name: string;
   ws: WebSocket;
   channels: Map<number, AgentChannel>;
+  /** UDP relays by channel: each frame from the agent is one datagram from the BMC */
+  udp: Map<number, (payload: Buffer) => void>;
   pendingOpens: Map<number, { resolve: (c: AgentChannel) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>;
   pendingProbes: Map<number, { resolve: (ok: boolean, why?: string) => void; timer: NodeJS.Timeout }>;
   nextId: number;
@@ -118,7 +122,10 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       }
       if (isBinary) {
         const f = parseDataFrame(data);
-        if (f) conn.channels.get(f.ch)?.deliver(f.payload);
+        if (!f) return;
+        const udp = conn.udp.get(f.ch);
+        if (udp) udp(f.payload);
+        else conn.channels.get(f.ch)?.deliver(f.payload);
         return;
       }
       let msg: ControlMessage;
@@ -208,6 +215,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       name: agent.name,
       ws,
       channels: new Map(),
+      udp: new Map(),
       pendingOpens: new Map(),
       pendingProbes: new Map(),
       nextId: 1,
@@ -332,6 +340,65 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       conn.pendingOpens.set(ch, { resolve, reject, timer });
       this.send(conn, { t: 'open', ch, host, port });
     });
+  }
+
+  /**
+   * IPMI over LAN through the agent. UDP does not stream, so the agent gets a datagram socket to the BMC and the
+   * backend a local one: whatever ipmitool sends to 127.0.0.1:<port> comes out of the agent towards host:port, and
+   * the BMC's answers come back the same way. One relay per ipmitool run; close() frees both ends.
+   */
+  async openUdpRelay(agentId: string, host: string, port: number): Promise<{ port: number; close: () => void }> {
+    const conn = this.require(agentId);
+    if (conn.ports.length && !conn.ports.includes(port)) {
+      throw new Error(`DC agent "${conn.name}" only opens ports ${conn.ports.join(', ')} (its ALLOW_PORTS); ${host}:${port} UDP was refused. Add ${port} to the agent's ALLOW_PORTS.`);
+    }
+    const ch = conn.nextId++;
+    const channel = new AgentChannel(
+      ch,
+      (frame) => {
+        if (conn.ws.readyState !== WebSocket.OPEN) throw new Error('DC agent disconnected');
+        conn.ws.send(frame, { binary: true });
+      },
+      (msg) => this.send(conn, msg),
+      (id) => conn.channels.delete(id),
+    );
+    conn.channels.set(ch, channel);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        conn.pendingOpens.delete(ch);
+        conn.channels.delete(ch);
+        reject(new Error(`DC agent "${conn.name}" did not open a UDP relay to ${host}:${port} in time`));
+      }, OPEN_TIMEOUT_MS);
+      conn.pendingOpens.set(ch, { resolve: () => resolve(), reject, timer });
+      this.send(conn, { t: 'open', ch, host, port, udp: true });
+    });
+
+    const local = dgram.createSocket('udp4');
+    let peer: { address: string; port: number } | null = null;
+    local.on('message', (msg, rinfo) => {
+      peer = { address: rinfo.address, port: rinfo.port };
+      channel.write(msg);
+    });
+    conn.udp.set(ch, (payload) => {
+      if (peer) local.send(payload, peer.port, peer.address);
+    });
+    await new Promise<void>((resolve, reject) => {
+      local.once('error', reject);
+      local.bind(0, '127.0.0.1', () => resolve());
+    });
+    const localPort = (local.address() as AddressInfo).port;
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      conn.udp.delete(ch);
+      channel.end();
+      channel.destroy();
+      local.close();
+    };
+    channel.on('close', close);
+    channel.on('error', close);
+    return { port: localPort, close };
   }
 
   /** A connected stream to host:port: through the agent when agentId is set, otherwise direct. */

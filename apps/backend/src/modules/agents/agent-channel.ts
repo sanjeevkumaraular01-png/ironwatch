@@ -12,7 +12,7 @@ export type ControlMessage =
   // Application-level heartbeat from the agent (WebSocket ping/pong covers the other direction)
   | { t: 'ping'; ts?: number }
   | { t: 'pong'; ts?: number }
-  | { t: 'open'; ch: number; host: string; port: number }
+  | { t: 'open'; ch: number; host: string; port: number; udp?: boolean }
   | { t: 'opened'; ch: number }
   | { t: 'close'; ch: number }
   | { t: 'error'; ch: number; msg: string }

@@ -1,3 +1,4 @@
+import * as dgram from 'dgram';
 import * as http from 'http';
 import * as net from 'net';
 import type { AddressInfo } from 'net';
@@ -22,6 +23,19 @@ function runFakeAgent(url: string, token = TOKEN, ports?: number[]) {
       }
       const msg = JSON.parse(data.toString());
       if (msg.t === 'welcome') resolve();
+      if (msg.t === 'open' && msg.udp) {
+        // UDP like the real agent: one frame = one datagram each way
+        const u = dgram.createSocket('udp4');
+        let open = true;
+        const shut = () => {
+          if (open) u.close();
+          open = false;
+        };
+        socks.set(msg.ch, { write: (b: Buffer) => u.send(b, msg.port, msg.host), end: shut, destroy: shut } as unknown as net.Socket);
+        u.on('message', (m) => ws.send(dataFrame(msg.ch, m)));
+        ws.send(JSON.stringify({ t: 'opened', ch: msg.ch }));
+        return;
+      }
       if (msg.t === 'open') {
         const s = net.connect({ host: msg.host, port: msg.port });
         socks.set(msg.ch, s);
@@ -114,6 +128,28 @@ describe('AgentTunnelService', () => {
     await new Promise((r) => setTimeout(r, 150));
     const actions = audit.log.mock.calls.map((c) => (c as unknown as [{ action: string }])[0].action);
     expect(actions).toEqual(expect.arrayContaining(['AGENT_REJECTED', 'AGENT_CONNECTED', 'AGENT_DISCONNECTED']));
+  });
+
+  it('relays UDP (IPMI) through the agent: a local port answers like the BMC', async () => {
+    // A "BMC" that answers every datagram with it reversed
+    const bmc = dgram.createSocket('udp4');
+    bmc.on('message', (m, r) => bmc.send(Buffer.from(m).reverse(), r.port, r.address));
+    await new Promise<void>((r) => bmc.bind(0, '127.0.0.1', r));
+    const bmcPort = (bmc.address() as AddressInfo).port;
+    const agent = runFakeAgent(wsUrl);
+    await agent.welcomed;
+    try {
+      const relay = await tunnel.openUdpRelay('agent1', '127.0.0.1', bmcPort);
+      const client = dgram.createSocket('udp4');
+      const answer = new Promise<string>((r) => client.once('message', (m) => r(m.toString())));
+      client.send(Buffer.from('ipmi?'), relay.port, '127.0.0.1');
+      expect(await answer).toBe('?impi');
+      client.close();
+      relay.close();
+    } finally {
+      agent.stop();
+      bmc.close();
+    }
   });
 
   it('refuses ports outside the agent ALLOW_PORTS', async () => {

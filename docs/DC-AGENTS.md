@@ -28,6 +28,7 @@ Browser ──HTTPS :443──► IronWatch VPS (nginx → NestJS → Bull worke
 |---|---|
 | Agent authentication | 256-bit random token (`iwa_…`), shown once, stored only as a SHA-256 hash. First frame must be `hello` with the token within 5 s, or the socket is closed (4401). |
 | Transport | WSS through nginx `/agent/ws`; the agent verifies the IronWatch certificate (unless `AGENT_INSECURE_TLS=1` for a lab). |
+| IPMI over LAN | Agent 1.2+ relays UDP: `open` with `udp: true` gives the agent a datagram socket to the BMC (port 623 must be in ALLOW_PORTS); each frame is one datagram each way. ipmitool on the IronWatch server talks to a local relay port. |
 | Command authentication | Commands (`open`, `probe`, `close`) are accepted only on an authenticated agent connection and only for servers of that agent's organization that a logged-in user is allowed to operate. One live connection per agent; a second one replaces the first. |
 | Command timeout | Opening a BMC connection: 10 s. Reachability probe: requested timeout + 2 s. Redfish request: 15 s. |
 | Result reporting | `opened` / `error` (with the reason, e.g. *not in ALLOW_NETWORKS*) / `close` per channel, `probe-result` per probe. Users see the reason in the UI. |
@@ -88,7 +89,7 @@ Give every server behind an agent a **Redfish** credential (all current iDRAC, i
 IRONWATCH_URL=https://ironwatch.example.com \
 AGENT_TOKEN=iwa_... \
 ALLOW_NETWORKS=10.10.1.0/24 \
-ALLOW_PORTS=443,5900,5901,5902 \
+ALLOW_PORTS=443,623,5900,5901,5902 \
 node ironwatch-agent.mjs
 ```
 
