@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/theme.dart';
 import '../../core/api.dart';
@@ -99,11 +98,9 @@ class _PortalServerScreenState extends ConsumerState<PortalServerScreen> {
     setState(() => _busy = 'console');
     try {
       final r = await ref.read(apiProvider).post('/portal/servers/${widget.id}/console') as Map<String, dynamic>;
-      final url = Uri.parse(r['url'] as String);
-      if (!mounted) return;
-      // Milestone 2 shows this console inside the app; until then the phone's browser opens the console page
-      final opened = await launchUrl(url, mode: LaunchMode.externalApplication);
-      if (!opened && mounted) toast(context, 'Could not open the console page', error: true);
+      // The link is <origin>/c/<token>; the token opens the same 5-minute console inside the app
+      final token = Uri.parse(r['url'] as String).pathSegments.last;
+      if (mounted) context.push('/share-console/$token');
     } catch (e) {
       if (mounted) toast(context, ApiClient.describe(e).message, error: true);
     } finally {

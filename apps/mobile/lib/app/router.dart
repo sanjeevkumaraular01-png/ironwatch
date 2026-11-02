@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../console/console_screen.dart';
 import '../core/auth.dart';
 import '../features/alerts/alerts_screen.dart';
 import '../features/auth/login_screen.dart';
@@ -37,6 +38,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/splash', builder: (_, __) => const SplashScreen()),
       GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
       GoRoute(path: '/console/:id', builder: (_, s) => ConsoleScreen(assetId: s.pathParameters['id']!)),
+      GoRoute(path: '/share-console/:token', builder: (_, s) => ConsoleScreen(shareToken: s.pathParameters['token']!)),
       StatefulShellRoute.indexedStack(
         builder: (context, state, shell) => MainShell(shell: shell),
         branches: [

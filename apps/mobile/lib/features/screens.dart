@@ -107,25 +107,3 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
     if (id != null) await ref.read(authProvider.notifier).switchOrganization(id);
   }
 }
-
-/// Milestone 2 brings the native viewer; until then the page says so.
-class ConsoleScreen extends StatelessWidget {
-  const ConsoleScreen({super.key, required this.assetId});
-  final String assetId;
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Console')),
-      body: const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.monitor_outlined, size: 40, color: IwColors.muted),
-            SizedBox(height: 12),
-            Text('The console viewer comes in the next app update. Until then, open the console on the web app.', textAlign: TextAlign.center, style: TextStyle(color: IwColors.muted)),
-          ]),
-        ),
-      ),
-    );
-  }
-}
