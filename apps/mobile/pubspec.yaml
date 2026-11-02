@@ -1,0 +1,30 @@
+name: ironwatch
+description: Webyne IronWatch - servers, alerts and consoles on the phone.
+publish_to: 'none'
+
+# versionCode is set at build time (infrastructure/android/build-flutter.sh): --build-name / --build-number
+version: 2.0.0+1
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  dio: ^5.8.0
+  go_router: ^14.8.1
+  flutter_secure_storage: ^9.2.4
+  shared_preferences: ^2.5.3
+  local_auth: ^2.3.0
+  crypto: ^3.0.6
+  intl: ^0.20.2
+  web_socket_channel: ^3.0.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
