@@ -230,11 +230,14 @@ export class IpmiService {
       .split('\n')
       .filter((line) => line.trim().length > 0)
       .map((line) => {
+        // "Inlet_Temp | 19 degrees C | ok": the number is the value, the rest its unit ("no reading" has none)
         const parts = line.split('|').map((p) => p.trim());
+        const reading = parts[1] || 'N/A';
+        const m = reading.match(/^(-?\d+(?:\.\d+)?)\s*(.*)$/);
         return {
           name: parts[0] || '',
-          value: parts[1] || 'N/A',
-          unit: parts[1]?.split(' ')[1] || '',
+          value: m ? m[1] : reading,
+          unit: m ? m[2] : '',
           status: parts[2] || 'Unknown',
         };
       });
@@ -248,10 +251,10 @@ export class IpmiService {
       powerControl?: Array<{ Name?: string; PowerConsumedWatts?: number }>;
     };
     const out: IpmiSensor[] = [];
-    for (const t of s.temperatures ?? []) if (typeof t.ReadingCelsius === 'number') out.push({ name: t.Name ?? 'Temp', value: `${t.ReadingCelsius} degrees C`, unit: 'degrees C', status: t.Status?.Health ?? 'ok' });
-    for (const f of s.fans ?? []) if (typeof f.Reading === 'number') out.push({ name: f.Name ?? 'Fan', value: `${f.Reading} ${f.ReadingUnits ?? 'RPM'}`, unit: f.ReadingUnits ?? 'RPM', status: f.Status?.Health ?? 'ok' });
-    for (const v of s.voltages ?? []) if (typeof v.ReadingVolts === 'number') out.push({ name: v.Name ?? 'Voltage', value: `${v.ReadingVolts} Volts`, unit: 'Volts', status: v.Status?.Health ?? 'ok' });
-    for (const p of s.powerControl ?? []) if (typeof p.PowerConsumedWatts === 'number') out.push({ name: p.Name ?? 'Power', value: `${p.PowerConsumedWatts} Watts`, unit: 'Watts', status: 'ok' });
+    for (const t of s.temperatures ?? []) if (typeof t.ReadingCelsius === 'number') out.push({ name: t.Name ?? 'Temp', value: `${t.ReadingCelsius}`, unit: 'degrees C', status: t.Status?.Health ?? 'ok' });
+    for (const f of s.fans ?? []) if (typeof f.Reading === 'number') out.push({ name: f.Name ?? 'Fan', value: `${f.Reading}`, unit: f.ReadingUnits ?? 'RPM', status: f.Status?.Health ?? 'ok' });
+    for (const v of s.voltages ?? []) if (typeof v.ReadingVolts === 'number') out.push({ name: v.Name ?? 'Voltage', value: `${v.ReadingVolts}`, unit: 'Volts', status: v.Status?.Health ?? 'ok' });
+    for (const p of s.powerControl ?? []) if (typeof p.PowerConsumedWatts === 'number') out.push({ name: p.Name ?? 'Power', value: `${p.PowerConsumedWatts}`, unit: 'Watts', status: 'ok' });
     return out;
   }
 

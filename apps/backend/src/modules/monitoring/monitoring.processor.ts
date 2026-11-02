@@ -321,7 +321,7 @@ export class MonitoringProcessor extends WorkerHost {
       const num = parseFloat(s.value);
       if (isNaN(num)) continue;
       const n = s.name.toLowerCase();
-      const raw = s.value.toLowerCase();
+      const raw = `${s.value} ${s.unit}`.toLowerCase();
       let metricType: MetricType | null = null;
       let unit = s.unit;
       if (raw.includes('degrees') || n.includes('temp')) { metricType = classifyTemp(s.name); unit = '°C'; }

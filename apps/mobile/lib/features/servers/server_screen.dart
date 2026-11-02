@@ -305,7 +305,7 @@ class _IpmiTab extends ConsumerWidget {
                         Container(width: 8, height: 8, decoration: BoxDecoration(color: s.bad ? Iw.offline : Iw.online, shape: BoxShape.circle)),
                         const SizedBox(width: 10),
                         Expanded(child: Text(s.name, style: const TextStyle(fontSize: 14))),
-                        Text(s.value, style: TextStyle(fontWeight: FontWeight.w600, fontFamily: 'monospace', fontSize: 13, color: s.bad ? Iw.offline : c.foreground)),
+                        Text([s.value, s.unit].where((v) => v.isNotEmpty).join(' '), style: TextStyle(fontWeight: FontWeight.w600, fontFamily: 'monospace', fontSize: 13, color: s.bad ? Iw.offline : c.foreground)),
                       ]),
                     ),
                 ]),
