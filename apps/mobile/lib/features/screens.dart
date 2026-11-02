@@ -4,87 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../app/theme.dart';
 import '../core/app_lock.dart';
 import '../core/auth.dart';
+import '../core/config.dart';
 
-/// Milestone 0: the pages exist and the pipeline works; each is filled in with its real content in milestone 1.
-class _Soon extends StatelessWidget {
-  const _Soon(this.title, this.icon);
-  final String title;
-  final IconData icon;
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 40, color: IwColors.muted),
-          const SizedBox(height: 12),
-          Text('$title is next', style: const TextStyle(color: IwColors.muted)),
-        ]),
-      ),
-    );
-  }
-}
-
-class DashboardScreen extends StatelessWidget {
-  const DashboardScreen({super.key});
-  @override
-  Widget build(BuildContext context) => const _Soon('Dashboard', Icons.dashboard_outlined);
-}
-
-class ServersScreen extends StatelessWidget {
-  const ServersScreen({super.key});
-  @override
-  Widget build(BuildContext context) => const _Soon('Servers', Icons.dns_outlined);
-}
-
-class ServerScreen extends StatelessWidget {
-  const ServerScreen({super.key, required this.id});
-  final String id;
-  @override
-  Widget build(BuildContext context) => const _Soon('Server', Icons.dns_outlined);
-}
-
-class AlertsScreen extends StatelessWidget {
-  const AlertsScreen({super.key});
-  @override
-  Widget build(BuildContext context) => const _Soon('Alerts', Icons.notifications_active_outlined);
-}
-
-class InboxScreen extends StatelessWidget {
-  const InboxScreen({super.key});
-  @override
-  Widget build(BuildContext context) => const _Soon('Inbox', Icons.inbox_outlined);
-}
-
-class PortalServersScreen extends StatelessWidget {
-  const PortalServersScreen({super.key});
-  @override
-  Widget build(BuildContext context) => const _Soon('My servers', Icons.dns_outlined);
-}
-
-class PortalServerScreen extends StatelessWidget {
-  const PortalServerScreen({super.key, required this.id});
-  final String id;
-  @override
-  Widget build(BuildContext context) => const _Soon('Server', Icons.dns_outlined);
-}
-
-class PortalUptimeScreen extends StatelessWidget {
-  const PortalUptimeScreen({super.key});
-  @override
-  Widget build(BuildContext context) => const _Soon('Uptime', Icons.show_chart);
-}
-
-class PortalAccountScreen extends ConsumerWidget {
-  const PortalAccountScreen({super.key});
-  @override
-  Widget build(BuildContext context, WidgetRef ref) => const MoreScreen(title: 'Account');
-}
-
-/// Who is signed in, the organization, app lock, sign out.
+/// Who is signed in, the organization, app lock, sign out (staff "More" and the customer "Account" page).
 class MoreScreen extends ConsumerStatefulWidget {
-  const MoreScreen({super.key, this.title = 'More'});
+  const MoreScreen({super.key, this.title = 'More', this.extra = const []});
   final String title;
+  final List<Widget> extra;
   @override
   ConsumerState<MoreScreen> createState() => _MoreScreenState();
 }
@@ -116,25 +42,26 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
         children: [
           Card(
             child: ListTile(
-              leading: CircleAvatar(backgroundColor: IwColors.accent.withValues(alpha: 0.2), child: Text((user?.name.isNotEmpty == true ? user!.name[0] : '?').toUpperCase(), style: const TextStyle(color: IwColors.accent, fontWeight: FontWeight.w700))),
+              leading: CircleAvatar(
+                backgroundColor: IwColors.accent.withValues(alpha: 0.2),
+                child: Text((user?.name.isNotEmpty == true ? user!.name[0] : '?').toUpperCase(), style: const TextStyle(color: IwColors.accent, fontWeight: FontWeight.w700)),
+              ),
               title: Text(user?.name ?? ''),
               subtitle: Text(user?.email ?? ''),
             ),
           ),
           const SizedBox(height: 12),
-          if (auth.organizations.length > 1)
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.business_outlined),
-                title: const Text('Organization'),
-                subtitle: Text(auth.currentOrg?.name ?? ''),
-                trailing: const Icon(Icons.unfold_more),
-                onTap: () => _pickOrganization(auth),
-              ),
-            )
-          else
-            Card(child: ListTile(leading: const Icon(Icons.business_outlined), title: const Text('Organization'), subtitle: Text(auth.currentOrg?.name ?? ''))),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.business_outlined),
+              title: const Text('Organization'),
+              subtitle: Text(auth.currentOrg?.name ?? ''),
+              trailing: auth.organizations.length > 1 ? const Icon(Icons.unfold_more) : null,
+              onTap: auth.organizations.length > 1 ? () => _pickOrganization(auth) : null,
+            ),
+          ),
           const SizedBox(height: 12),
+          for (final w in widget.extra) ...[w, const SizedBox(height: 12)],
           Card(
             child: SwitchListTile(
               secondary: const Icon(Icons.fingerprint),
@@ -157,6 +84,8 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
               onTap: () => ref.read(authProvider.notifier).logout(),
             ),
           ),
+          const SizedBox(height: 24),
+          Center(child: Text('IronWatch ${AppConfig.appVersion} · ${AppConfig.baseUrl.replaceFirst(RegExp(r'^https?://'), '')}', style: const TextStyle(color: IwColors.muted, fontSize: 12))),
         ],
       ),
     );
@@ -176,5 +105,27 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
       ),
     );
     if (id != null) await ref.read(authProvider.notifier).switchOrganization(id);
+  }
+}
+
+/// Milestone 2 brings the native viewer; until then the page says so.
+class ConsoleScreen extends StatelessWidget {
+  const ConsoleScreen({super.key, required this.assetId});
+  final String assetId;
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Console')),
+      body: const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.monitor_outlined, size: 40, color: IwColors.muted),
+            SizedBox(height: 12),
+            Text('The console viewer comes in the next app update. Until then, open the console on the web app.', textAlign: TextAlign.center, style: TextStyle(color: IwColors.muted)),
+          ]),
+        ),
+      ),
+    );
   }
 }
