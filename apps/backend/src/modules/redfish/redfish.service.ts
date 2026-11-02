@@ -54,6 +54,10 @@ export function describeAxiosError(err: unknown, fallback: string): { status?: n
     if (status === 403) {
       return { status, message: `The BMC account is not allowed to do this (HTTP 403)${raw ? `: ${raw}` : ''}. Give it the Operator or Administrator role.` };
     }
+    // An HTML 404 from the BMC's web server: there is no Redfish service at all, not a wrong path
+    if (status === 404 && !data?.error) {
+      return { status, message: "The BMC answers no Redfish at /redfish/v1 (HTTP 404). Switch Redfish on in the BMC's web interface (AMI MegaRAC: Settings → Services → Redfish), or its firmware is too old for Redfish; then test again." };
+    }
     if (!err.response) {
       const hint = networkHint(err.code, err.message);
       if (hint) return { message: hint };
