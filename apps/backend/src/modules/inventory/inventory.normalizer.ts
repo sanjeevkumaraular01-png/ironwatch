@@ -94,6 +94,38 @@ export interface HwVolume extends HwHealth {
   controller: string | null;
 }
 
+/** A PCIe add-in or onboard device as the BMC lists it (GPUs, NICs, RAID and NVMe controllers, bridges). */
+export interface HwPcieDevice extends HwHealth {
+  id: string;
+  name: string | null;
+  manufacturer: string | null;
+  model: string | null;
+  /** PCI vendor and device ids, upper-case hex ("10DE", "20B0"), when the BMC gives them */
+  vendorId: string | null;
+  deviceId: string | null;
+  /** Class of the device's first function: DisplayController, NetworkController, MassStorageController, Bridge, ... */
+  deviceClass: string | null;
+  slot: string | null;
+  firmware: string | null;
+  serialNumber: string | null;
+  partNumber: string | null;
+}
+
+export interface HwGpu extends HwHealth {
+  id: string;
+  name: string | null;
+  manufacturer: string | null;
+  model: string | null;
+  /** Memory on the card; measured by the BMC when it says so, else the nominal size of that model */
+  memoryGiB: number | null;
+  firmware: string | null;
+  serialNumber: string | null;
+  partNumber: string | null;
+  slot: string | null;
+  /** Where the BMC listed it: the Processors collection (Dell, HPE, Lenovo) or the PCIe device list (AMI, Supermicro) */
+  source: 'processor' | 'pcie';
+}
+
 /** Motherboard / chassis identity (the BMC's view of the board). */
 export interface HwBoard {
   manufacturer: string | null;
@@ -132,9 +164,12 @@ export interface HwInventory {
   network: HwNic[];
   powerSupplies: HwPowerSupply[];
   firmware: HwFirmware[];
+  /** Older stored inventories (before GPUs were read) lack these two */
+  gpus?: HwGpu[];
+  pcieDevices?: HwPcieDevice[];
 }
 
-const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : null);
+export const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() && !Number.isNaN(Number(v)) ? Number(v) : null);
 const obj = (v: unknown): R => (v && typeof v === 'object' ? (v as R) : {});
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -268,6 +303,40 @@ export function normalizeDrive(r: R): HwDrive {
   };
 }
 
+/** HPE SmartStorage physical drive (iLO 4/5: /Systems/1/SmartStorage/ArrayControllers/N/DiskDrives/M). */
+export function normalizeHpeDrive(r: R): HwDrive {
+  const used = num(r.SSDEnduranceUtilizationPercentage);
+  return {
+    ...health(r),
+    id: str(r.Location) ?? str(r.Id) ?? 'Drive',
+    name: str(r.Location) ? `Bay ${str(r.Location)}` : str(r.Name),
+    model: str(r.Model),
+    manufacturer: null,
+    capacityGB: num(r.CapacityGB),
+    mediaType: str(r.MediaType),
+    protocol: str(r.InterfaceType),
+    serialNumber: str(r.SerialNumber),
+    firmware: str(obj(obj(r.FirmwareVersion).Current).VersionString),
+    lifeLeftPercent: used !== null ? Math.max(0, 100 - used) : null,
+    failurePredicted: null,
+  };
+}
+
+/** HPE SmartStorage logical drive (RAID set) of one array controller. */
+export function normalizeHpeLogicalDrive(r: R, controller: string | null): HwVolume {
+  const mib = num(r.CapacityMiB);
+  const raid = str(r.Raid);
+  return {
+    ...health(r),
+    id: `LD${str(r.Id) ?? ''}`,
+    name: str(r.LogicalDriveName) ?? `Logical drive ${str(r.Id) ?? ''}`.trim(),
+    raidType: raid ? (/^raid/i.test(raid) ? raid.toUpperCase() : `RAID${raid}`) : null,
+    capacityGB: mib ? Math.round((mib * 1024 * 1024) / 1e9) : null,
+    driveIds: [], // filled from the controller's DataDrives links by the collector
+    controller,
+  };
+}
+
 export function normalizeNic(r: R): HwNic {
   const ipv4 = (Array.isArray(r.IPv4Addresses) ? r.IPv4Addresses : [])
     .map((a) => str(obj(a).Address))
@@ -326,6 +395,125 @@ export function normalizeVolume(r: R, controller: string | null): HwVolume {
   };
 }
 
+// ── GPUs and PCIe devices ────────────────────────────────────────────────────
+
+/** PCI vendor ids the BMC shows as bare numbers (AMI, HPE), to a name. */
+const PCI_VENDORS: Record<string, string> = {
+  '10DE': 'NVIDIA', '1002': 'AMD', '1022': 'AMD', '8086': 'Intel', '14E4': 'Broadcom', '1000': 'Broadcom / LSI', '15B3': 'NVIDIA Mellanox',
+  '144D': 'Samsung', '1E0F': 'KIOXIA', '1179': 'Toshiba', '1C5C': 'SK hynix', '1344': 'Micron', '1B4B': 'Marvell', '1077': 'Marvell QLogic',
+  '1A03': 'ASPEED', '102B': 'Matrox', '10EC': 'Realtek', '1924': 'Solarflare', '1137': 'Cisco', '19E5': 'Huawei', '1D0F': 'Amazon', '104C': 'Texas Instruments',
+};
+
+/** NVIDIA data-center and workstation GPUs by PCI device id: model and nominal memory. */
+const NVIDIA_GPUS: Record<string, { model: string; memoryGiB: number }> = {
+  '20B0': { model: 'A100-SXM4-40GB', memoryGiB: 40 }, '20B2': { model: 'A100-SXM4-80GB', memoryGiB: 80 }, '20B5': { model: 'A100 PCIe 80GB', memoryGiB: 80 },
+  '20F1': { model: 'A100 PCIe 40GB', memoryGiB: 40 }, '20B7': { model: 'A30', memoryGiB: 24 }, '2235': { model: 'A40', memoryGiB: 48 }, '2236': { model: 'A10', memoryGiB: 24 },
+  '2237': { model: 'A10G', memoryGiB: 24 }, '27B8': { model: 'L4', memoryGiB: 24 }, '26B9': { model: 'L40S', memoryGiB: 48 }, '26B5': { model: 'L40', memoryGiB: 48 },
+  '2330': { model: 'H100 SXM5 80GB', memoryGiB: 80 }, '2331': { model: 'H100 PCIe 80GB', memoryGiB: 80 }, '2321': { model: 'H100 NVL', memoryGiB: 94 },
+  '2322': { model: 'H800 PCIe', memoryGiB: 80 }, '2335': { model: 'H200 SXM', memoryGiB: 141 }, '1DB4': { model: 'V100 PCIe 16GB', memoryGiB: 16 },
+  '1DB5': { model: 'V100 SXM2 16GB', memoryGiB: 16 }, '1DB6': { model: 'V100 PCIe 32GB', memoryGiB: 32 }, '1DF6': { model: 'V100S PCIe 32GB', memoryGiB: 32 },
+  '1EB8': { model: 'T4', memoryGiB: 16 }, '2230': { model: 'RTX A6000', memoryGiB: 48 }, '2231': { model: 'RTX A5000', memoryGiB: 24 },
+  '2204': { model: 'GeForce RTX 3090', memoryGiB: 24 }, '2684': { model: 'GeForce RTX 4090', memoryGiB: 24 },
+};
+
+/** "0x10DE", "10DE", "4139" (decimal, HPE) or "10DE27B8" (vendor+device, AMI) → "10DE". */
+export function pciId(v: unknown, part: 'vendor' | 'device' = 'vendor'): string | null {
+  const s = str(v);
+  if (!s) return null;
+  const t = s.trim();
+  if (/^0x[0-9a-f]{1,4}$/i.test(t)) return t.slice(2).toUpperCase().padStart(4, '0');
+  if (/^[0-9a-f]{8}$/i.test(t)) return (part === 'vendor' ? t.slice(0, 4) : t.slice(4)).toUpperCase();
+  if (/^[0-9a-f]{4}$/i.test(t) && /[a-f]/i.test(t)) return t.toUpperCase();
+  if (/^\d{1,5}$/.test(t)) return Number(t).toString(16).toUpperCase().padStart(4, '0');
+  if (/^[0-9a-f]{4}$/i.test(t)) return t.toUpperCase();
+  return null;
+}
+
+const CODE_NAME = /^(PCIeDevice_)?[0-9A-F]{2}_[0-9A-F]{2}_[0-9A-F]{2}$/i;
+/** AMI MegaRAC descriptions are codes, not names: "10DE NIC Slot 2", "1022 UNCL Onboard" */
+const AMI_DESC = /^[0-9A-F]{4}\s*[A-Z-]+\s*(Slot\s*\d+|Onboard)$/i;
+/** NVIDIA devices that are not GPUs: the NVSwitch fabric chips of V100, A100 and H100 systems */
+const NVIDIA_NOT_GPU = new Set(['1AC2', '1AF1', '22A3']);
+
+/** One PCIe device, with its first function (for the class and ids) when the collector fetched it. */
+export function normalizePcieDevice(r: R, fn: R | null): HwPcieDevice {
+  const man = str(r.Manufacturer);
+  const manIsCode = !!man && /^[0-9a-f]{8}$/i.test(man);
+  const vendorId = pciId(fn?.VendorId) ?? (manIsCode ? pciId(man, 'vendor') : null);
+  const deviceId = pciId(fn?.DeviceId, 'device') ?? (manIsCode ? pciId(man, 'device') : null);
+  const id = str(r.Id) ?? str(r.Name) ?? 'pcie';
+  const rawName = str(r.Name);
+  const desc = str(r.Description);
+  const name = rawName && !CODE_NAME.test(rawName) && rawName !== id ? rawName : desc && !AMI_DESC.test(desc) ? desc : null;
+  const known = vendorId === '10DE' && deviceId ? NVIDIA_GPUS[deviceId] : undefined;
+  const slotObj = obj(obj(obj(r.Slot).Location).PartLocation);
+  const descSlot = desc?.match(/Slot\s*(\d+)$/i);
+  return {
+    ...health(r),
+    id,
+    name: name ?? known?.model ?? null,
+    manufacturer: man && !manIsCode ? man : vendorId ? (PCI_VENDORS[vendorId] ?? null) : null,
+    model: str(r.Model) ?? known?.model ?? null,
+    vendorId,
+    deviceId,
+    deviceClass: str(fn?.DeviceClass) ?? (str(r.DeviceType) === 'GPU' ? 'DisplayController' : null),
+    slot: str(slotObj.ServiceLabel) ?? (descSlot ? `Slot ${descSlot[1]}` : desc && /Onboard$/i.test(desc) ? 'Onboard' : null),
+    firmware: str(r.FirmwareVersion),
+    serialNumber: str(r.SerialNumber),
+    partNumber: str(r.PartNumber),
+  };
+}
+
+/** A GPU, not the board's own VGA chip (ASPEED, Matrox) and not a bridge or NIC that shares the vendor. */
+export function isGpuDevice(d: HwPcieDevice): boolean {
+  const cls = (d.deviceClass ?? '').toLowerCase();
+  const text = [d.name, d.model, d.manufacturer].filter(Boolean).join(' ').toLowerCase();
+  if (/bridge|network|serialbus|massstorage|memorycontroller|usb|smbus|audio|input|docking|encryption/.test(cls)) return false;
+  if (/aspeed|matrox|embedded video|nvswitch/.test(text) || d.vendorId === '1A03' || d.vendorId === '102B') return false;
+  if (d.vendorId === '10DE') return !(d.deviceId && NVIDIA_NOT_GPU.has(d.deviceId));
+  if (/displaycontroller|processingaccelerator|coprocessor|3d/.test(cls)) return true;
+  return /\b(gpu|tesla|instinct|radeon pro|arc a\d|data center gpu)\b/.test(text);
+}
+
+export function gpuFromPcie(d: HwPcieDevice): HwGpu {
+  const known = d.vendorId === '10DE' && d.deviceId ? NVIDIA_GPUS[d.deviceId] : undefined;
+  return {
+    health: d.health,
+    state: d.state,
+    id: d.id,
+    name: d.name ?? known?.model ?? d.model,
+    manufacturer: d.manufacturer,
+    model: known?.model ?? d.model ?? d.name,
+    memoryGiB: known?.memoryGiB ?? null,
+    firmware: d.firmware,
+    serialNumber: d.serialNumber,
+    partNumber: d.partNumber,
+    slot: d.slot,
+    source: 'pcie',
+  };
+}
+
+export const isGpuProcessor = (r: R) => /^(GPU|Accelerator|FPGA|DSP)$/i.test(str(r.ProcessorType) ?? '');
+
+/** A GPU listed in the Processors collection (ProcessorType "GPU" or "Accelerator": Dell, HPE, Lenovo). */
+export function normalizeGpuProcessor(r: R): HwGpu {
+  const mem = num(obj(r.MemorySummary).TotalMemorySizeMiB);
+  const location = obj(obj(r.Location).PartLocation);
+  return {
+    ...health(r),
+    id: str(r.Id) ?? str(r.Name) ?? 'GPU',
+    name: str(r.Name),
+    manufacturer: str(r.Manufacturer),
+    model: str(r.Model),
+    memoryGiB: mem ? Math.round(mem / 1024) : null,
+    firmware: str(r.FirmwareVersion),
+    serialNumber: str(r.SerialNumber),
+    partNumber: str(r.PartNumber),
+    slot: str(location.ServiceLabel) ?? str(r.Socket),
+    source: 'processor',
+  };
+}
+
 export function normalizeBoard(chassis: R, manager: R): HwBoard {
   return {
     manufacturer: str(chassis.Manufacturer),
@@ -372,5 +560,5 @@ export function cpuGeneration(model: string | null, manufacturer: string | null 
 }
 
 export function emptyInventory(): HwInventory {
-  return { system: null, processors: [], memory: [], memorySummary: null, controllers: [], drives: [], volumes: [], board: null, network: [], powerSupplies: [], firmware: [] };
+  return { system: null, processors: [], memory: [], memorySummary: null, controllers: [], drives: [], volumes: [], board: null, network: [], powerSupplies: [], firmware: [], gpus: [], pcieDevices: [] };
 }

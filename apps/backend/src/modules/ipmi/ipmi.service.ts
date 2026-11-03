@@ -1,4 +1,5 @@
 import { BadGatewayException, BadRequestException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { AssetsService } from '../assets/assets.service';
@@ -78,7 +79,7 @@ export class IpmiService {
       );
     }
 
-    const host = (asset.ipmiAddress || asset.ipAddress)?.trim(); // tolerate stray spaces in saved addresses
+    const host = bmcHostOf(asset); // tolerate stray spaces in saved addresses
     if (!host) throw new BadRequestException('Asset has no IPMI/BMC or IP address configured');
 
     // A BMC behind a DC agent is reached through the agent's UDP relay (agent 1.2+, port 623 in its ALLOW_PORTS)

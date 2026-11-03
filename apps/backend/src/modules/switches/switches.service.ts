@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import { Cron, Interval } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import axios from 'axios';
@@ -37,7 +38,7 @@ export class SwitchesService {
   private async eapi(asset: { id: string; agentId: string | null; ipmiAddress: string | null; ipAddress: string | null }, cmds: string[]) {
     const cred = (await this.credentials.findByAsset(asset.id)).find((c) => c.type === 'EAPI');
     if (!cred) throw new BadRequestException('Add the switch\'s eAPI login under Credentials (type "Arista eAPI")');
-    const host = (asset.ipmiAddress || asset.ipAddress)?.trim();
+    const host = bmcHostOf(asset);
     if (!host) throw new BadRequestException('The switch has no management address');
     if (!asset.agentId) await assertDirectBmcAllowed(host);
     const password = await this.credentials.decryptPassword(cred.id);

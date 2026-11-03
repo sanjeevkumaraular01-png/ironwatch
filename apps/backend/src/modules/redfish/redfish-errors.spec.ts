@@ -32,6 +32,19 @@ describe('Redfish power and error details', () => {
     expect(describeAxiosError(err, 'failed').message).toBe('Server is already powered ON.');
   });
 
+  it('tells a BMC without Redfish from a BMC that merely lacks one resource (HTTP 404)', () => {
+    const notFound = (url: string, data: unknown) =>
+      new AxiosError('Request failed with status code 404', 'ERR_BAD_REQUEST', { baseURL: 'https://10.12.14.58/redfish/v1', url } as never, undefined, { status: 404, data } as never);
+    // lighttpd's own HTML 404 for /Systems: no Redfish service at all (seen on 10.12.14.58, Inspur / AMI SP-X)
+    expect(describeAxiosError(notFound('/Systems', '<html>404</html>'), 'failed').message).toContain('answers no Redfish at /redfish/v1');
+    // Supermicro X11 answers an HTML 404 for the firmware list it does not have, while the rest of Redfish works (10.12.14.153)
+    expect(describeAxiosError(notFound('/UpdateService/FirmwareInventory', '<html>404</html>'), 'failed').message).toBe(
+      'This BMC has no /UpdateService/FirmwareInventory (HTTP 404): it does not offer that over Redfish.',
+    );
+    // A Redfish error body is shown as it is
+    expect(describeAxiosError(notFound('/Chassis/Self', { error: { message: 'The resource at the URI /redfish/v1/Chassis/Self was not found.' } }), 'failed').message).toContain('was not found');
+  });
+
   it('picks a reset type the BMC offers', () => {
     expect(pickResetType('ForceRestart', ['On', 'ForceOff', 'GracefulRestart', 'PushPowerButton', 'Nmi'])).toBe('GracefulRestart');
     expect(pickResetType('GracefulShutdown', ['On', 'ForceOff', 'PushPowerButton'])).toBe('PushPowerButton');

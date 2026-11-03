@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import { ConfigService } from '@nestjs/config';
 import axios, { AxiosInstance } from 'axios';
 import * as https from 'https';
@@ -75,7 +76,7 @@ export class VirtualMediaService {
 
   private async redfishClient(assetId: string): Promise<AxiosInstance | null> {
     const asset = await this.prisma.asset.findUnique({ where: { id: assetId } });
-    const host = asset?.ipmiAddress || asset?.ipAddress;
+    const host = asset && bmcHostOf(asset);
     if (!host) return null;
     const creds = await this.credentialsService.findByAsset(assetId);
     const cred = creds.find((c) => c.type === 'REDFISH');

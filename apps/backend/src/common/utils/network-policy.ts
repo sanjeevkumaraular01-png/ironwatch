@@ -65,3 +65,26 @@ export async function assertDirectBmcAllowed(host: string): Promise<void> {
     );
   }
 }
+
+// ── Picking the DC agent for an address ──────────────────────────────────────
+
+/** True when the IPv4 address lies in the CIDR network ("10.12.14.0/24"). */
+export function inCidr(ip: string, cidr: string): boolean {
+  const [base, bitsRaw = '32'] = cidr.split('/');
+  const bits = Number(bitsRaw);
+  if (isIP(ip) !== 4 || isIP(base) !== 4 || !(bits >= 0 && bits <= 32)) return false;
+  return inV4(ip, base, bits);
+}
+
+/** The agent whose allowed networks contain the address, most specific network first. */
+export function agentForAddress<A extends { allowedNetworks: string[] }>(agents: A[], ip: string | undefined): A | undefined {
+  if (!ip) return undefined;
+  let best: { agent: A; bits: number } | undefined;
+  for (const a of agents) {
+    for (const n of a.allowedNetworks) {
+      const bits = Number(n.split('/')[1] ?? 32);
+      if (inCidr(ip, n) && (!best || bits > best.bits)) best = { agent: a, bits };
+    }
+  }
+  return best?.agent;
+}

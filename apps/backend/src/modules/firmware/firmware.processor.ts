@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import type { Job } from 'bullmq';
@@ -49,7 +50,7 @@ export class FirmwareProcessor extends WorkerHost {
     }
 
     try {
-      const client = await this.buildRedfishClient(update.assetId, update.asset.ipmiAddress || update.asset.ipAddress);
+      const client = await this.buildRedfishClient(update.assetId, bmcHostOf(update.asset) ?? null);
       await this.firmwareService.setProgress(updateId, 10);
 
       const updateService = await client.get('/UpdateService');

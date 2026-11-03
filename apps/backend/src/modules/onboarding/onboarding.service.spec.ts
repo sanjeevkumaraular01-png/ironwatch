@@ -35,6 +35,12 @@ describe('OnboardingService', () => {
     expect(prisma.assetConnection.create).toHaveBeenCalledWith({ data: expect.objectContaining({ assetId: 'new1', kind: 'SWITCH', targetId: 'sw1', port: 'Ethernet12/1' }) });
   });
 
+  it('a device named by its private IP is saved with that IP as its BMC address', async () => {
+    const { svc, assets } = make();
+    await svc.onboard('o1', 'u1', { name: ' 10.12.14.153 ', type: 'BLADE_CHASSIS' as never });
+    expect(assets.create).toHaveBeenCalledWith('o1', expect.objectContaining({ hostname: '10.12.14.153', ipmiAddress: '10.12.14.153', ipAddress: undefined }), 'u1');
+  });
+
   it('removes the half-added device when a later step fails', async () => {
     const { svc, credentials, prisma } = make();
     credentials.create.mockRejectedValueOnce(new Error('encryption failed'));
@@ -45,6 +51,8 @@ describe('OnboardingService', () => {
   it('refuses a BMC that is already in IronWatch, and a "switch" that is not one, before saving anything', async () => {
     const { svc, assets } = make();
     await expect(svc.onboard('o1', 'u1', { name: 'x', type: 'SERVER' as never, bmcAddress: '10.12.14.203' })).rejects.toThrow('already in IronWatch as Webyne Host');
+    // A device named by its BMC IP, with the BMC field left empty, is that BMC
+    await expect(svc.onboard('o1', 'u1', { name: '10.12.14.203', type: 'SERVER' as never })).rejects.toThrow('already in IronWatch as Webyne Host');
     await expect(svc.onboard('o1', 'u1', { name: 'x', type: 'SERVER' as never, switchId: 'srv', switchPort: '1' })).rejects.toThrow('gpu-07 is not a switch');
     expect(assets.create).not.toHaveBeenCalled();
   });

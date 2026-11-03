@@ -136,27 +136,8 @@ export function parseDay(s: string | undefined): string | null | undefined {
   return date.toISOString().slice(0, 10);
 }
 
-const ipToInt = (ip: string) => ip.split('.').reduce((n, p) => n * 256 + Number(p), 0) >>> 0;
-function inCidr(ip: string, cidr: string): boolean {
-  const [base, bitsRaw = '32'] = cidr.split('/');
-  const bits = Number(bitsRaw);
-  if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip) || !/^\d+\.\d+\.\d+\.\d+$/.test(base) || !(bits >= 0 && bits <= 32)) return false;
-  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-  return ((ipToInt(ip) & mask) >>> 0) === ((ipToInt(base) & mask) >>> 0);
-}
-
-/** Agent whose allowed networks contain the address, most specific network first. */
-export function agentForAddress(agents: ImportContext['agents'], ip: string | undefined) {
-  if (!ip) return undefined;
-  let best: { agent: ImportContext['agents'][number]; bits: number } | undefined;
-  for (const a of agents) {
-    for (const n of a.allowedNetworks) {
-      const bits = Number(n.split('/')[1] ?? 32);
-      if (inCidr(ip, n) && (!best || bits > best.bits)) best = { agent: a, bits };
-    }
-  }
-  return best?.agent;
-}
+import { agentForAddress } from '../../../common/utils/network-policy';
+export { agentForAddress };
 
 /** Validates and normalizes every row; duplicates are checked within the file and against existing servers. */
 export function checkRows(rows: RawRow[], ctx: ImportContext): CheckedRow[] {

@@ -1,4 +1,5 @@
 import { BadGatewayException, BadRequestException, GoneException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import { Tracked } from '../../common/ops/ops-registry';
 import { Interval } from '@nestjs/schedule';
 import { createHash, randomBytes } from 'crypto';
@@ -76,7 +77,7 @@ export class ConsoleShareService {
   /** Creates a console link for a customer; the link itself is returned once and never stored. */
   async create(assetId: string, orgId: string, userId: string, origin: string) {
     const asset = await this.assets.findOne(assetId, orgId);
-    if (!(asset.ipmiAddress || asset.ipAddress)) throw new BadRequestException('This server has no BMC address');
+    if (!bmcHostOf(asset)) throw new BadRequestException('This server has no BMC address');
     await this.way(assetId);
     const token = randomBytes(24).toString('base64url');
     const row = await this.prisma.consoleShare.create({

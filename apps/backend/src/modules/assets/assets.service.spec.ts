@@ -25,6 +25,10 @@ const prismaMock = {
   alertEvent: {
     count: jest.fn(),
   },
+  agent: {
+    findFirst: jest.fn(),
+    findMany: jest.fn(async () => []),
+  },
 };
 
 const auditServiceMock = {
@@ -187,6 +191,32 @@ describe('AssetsService', () => {
       expect(prismaMock.asset.create).toHaveBeenCalledTimes(1);
     });
 
+    it('a device named by its private IP gets that IP as BMC address and the DC agent of that network', async () => {
+      prismaMock.asset.create.mockResolvedValue(sampleAsset);
+      prismaMock.agent.findMany.mockResolvedValueOnce([
+        { id: 'ag-other', allowedNetworks: ['10.20.0.0/16'] },
+        { id: 'ag-blr', allowedNetworks: ['10.12.12.0/24', '10.12.14.0/24'] },
+      ] as never);
+
+      await service.create('org-1', { hostname: '10.12.14.153', type: AssetType.SERVER } as any, 'user-1');
+
+      expect(prismaMock.asset.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ hostname: '10.12.14.153', ipmiAddress: '10.12.14.153', agentId: 'ag-blr' }) }),
+      );
+    });
+
+    it('a device named by a public IP gets it as host address and is reached directly', async () => {
+      prismaMock.asset.create.mockResolvedValue(sampleAsset);
+
+      await service.create('org-1', { hostname: '103.118.182.128', type: AssetType.SERVER } as any, 'user-1');
+
+      const data = (prismaMock.asset.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
+      expect(data.ipAddress).toBe('103.118.182.128');
+      expect(data.ipmiAddress).toBeUndefined();
+      expect(data.agentId).toBeUndefined();
+      expect(prismaMock.agent.findMany).not.toHaveBeenCalled();
+    });
+
     it('writes an audit CREATE event', async () => {
       prismaMock.asset.create.mockResolvedValue(sampleAsset);
 
@@ -211,6 +241,29 @@ describe('AssetsService', () => {
       const result = await service.update('asset-1', 'org-1', { hostname: 'bmc-01-updated.lab' } as any, 'user-1');
 
       expect(result.hostname).toBe('bmc-01-updated.lab');
+    });
+
+    it('picks the DC agent of the network when a BMC address is given to a device without an agent', async () => {
+      prismaMock.asset.findFirst.mockResolvedValue({ ...sampleAsset, agentId: null });
+      prismaMock.asset.update.mockResolvedValue(sampleAsset);
+      prismaMock.agent.findMany.mockResolvedValueOnce([{ id: 'ag-blr', allowedNetworks: ['10.12.14.0/24'] }] as never);
+
+      await service.update('asset-1', 'org-1', { ipmiAddress: '10.12.14.153' } as any, 'user-1');
+
+      expect(prismaMock.asset.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ ipmiAddress: '10.12.14.153', agentId: 'ag-blr' }) }),
+      );
+    });
+
+    it('leaves "Reached via" alone when the operator chose it or the device already has an agent', async () => {
+      prismaMock.asset.findFirst.mockResolvedValue({ ...sampleAsset, agentId: 'ag-old' });
+      prismaMock.asset.update.mockResolvedValue(sampleAsset);
+
+      await service.update('asset-1', 'org-1', { ipmiAddress: '10.12.14.153' } as any, 'user-1');
+
+      expect(prismaMock.agent.findMany).not.toHaveBeenCalled();
+      const data = (prismaMock.asset.update.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
+      expect(data.agentId).toBeUndefined();
     });
 
     it('writes an audit UPDATE event', async () => {

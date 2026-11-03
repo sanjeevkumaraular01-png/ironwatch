@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { impliedAddresses } from '../../common/utils/bmc-host';
 import { AssetType, CredentialType, Prisma } from '@prisma/client';
 import axios from 'axios';
 import * as https from 'https';
@@ -87,9 +88,11 @@ export class OnboardingService {
     if (d.customerId && !(await this.prisma.customer.findFirst({ where: { id: d.customerId, organizationId: orgId }, select: { id: true } }))) throw new BadRequestException('Customer not found');
     if (d.switchId) await this.target(orgId, d.switchId, 'SWITCH');
     if (d.pduId) await this.target(orgId, d.pduId, 'PDU');
-    if (d.bmcAddress) {
-      const dupe = await this.prisma.asset.findFirst({ where: { organizationId: orgId, ipmiAddress: d.bmcAddress.trim() }, select: { hostname: true } });
-      if (dupe) throw new BadRequestException(`BMC ${d.bmcAddress} is already in IronWatch as ${dupe.hostname ?? 'another device'}`);
+    // A device named by its IP ("10.12.14.153") is reached at that IP
+    const addresses = impliedAddresses({ hostname: d.name.trim(), ipAddress: d.ipAddress?.trim() || undefined, ipmiAddress: d.bmcAddress?.trim() || undefined });
+    if (addresses.ipmiAddress) {
+      const dupe = await this.prisma.asset.findFirst({ where: { organizationId: orgId, ipmiAddress: addresses.ipmiAddress }, select: { hostname: true } });
+      if (dupe) throw new BadRequestException(`BMC ${addresses.ipmiAddress} is already in IronWatch as ${dupe.hostname ?? 'another device'}`);
     }
 
     const asset = await this.assets.create(
@@ -97,8 +100,8 @@ export class OnboardingService {
       {
         hostname: d.name.trim(),
         type: d.type,
-        ipAddress: d.ipAddress?.trim() || undefined,
-        ipmiAddress: d.bmcAddress?.trim() || undefined,
+        ipAddress: addresses.ipAddress,
+        ipmiAddress: addresses.ipmiAddress,
         agentId: d.agentId || undefined,
         vendor: d.vendor?.trim() || undefined,
         model: d.model?.trim() || undefined,

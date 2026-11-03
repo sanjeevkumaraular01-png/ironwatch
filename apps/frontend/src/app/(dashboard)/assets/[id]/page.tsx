@@ -6,13 +6,13 @@ import * as Tabs from '@radix-ui/react-tabs';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { OpenBmcConsoleButton } from '@/components/servers/open-bmc-console';
 import { apiGet, apiPost, apiDelete, apiPatch } from '@/lib/api';
-import { useAgents, suggestAgent } from '@/hooks/use-agents';
+import { useAgents, suggestAgent, isIpv4 } from '@/hooks/use-agents';
 import { useFeatures } from '@/hooks/use-features';
 import { HardwareInventory } from '@/components/assets/hardware-inventory';
 import { ClientAccessCard } from '@/components/assets/client-access-card';
 import { ConsoleShareCard } from '@/components/assets/console-share-card';
 import { ConsoleRecordings } from '@/components/assets/console-recordings';
-import { CustomerField, DatacenterField, RackField, TagsField, EditableField, TypeField, WarrantyText, addressCheck } from '@/components/assets/asset-location-fields';
+import { CustomerField, DatacenterField, RackField, TagsField, EditableField, TypeField, WarrantyText, addressCheck, isHostOrIp } from '@/components/assets/asset-location-fields';
 import { useAsset, useAssetSensors, useAssetEvents, useAssetSel, useAssetFirmware, useAssetMetrics, useAssetPowerAction, type SelEntry } from '@/hooks/use-assets';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ServerIdField, SuspensionField } from '@/components/assets/suspension-field';
@@ -857,6 +857,22 @@ function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] 
   const selected = CREDENTIAL_TYPES.find((t) => t.value === type)!;
   const inputCls = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary';
 
+  // Without a BMC address there is nothing to test; a device named by its IP ("10.12.14.153") starts with that
+  const address = asset?.ipmiAddress || asset?.ipAddress || '';
+  const [bmcDraft, setBmcDraft] = useState(asset?.hostname && isIpv4(asset.hostname.trim()) ? asset.hostname.trim() : '');
+  const saveAddress = useMutation({
+    mutationFn: () => apiPatch(`/assets/${assetId}`, { ipmiAddress: bmcDraft.trim() }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['asset', assetId] });
+      qc.invalidateQueries({ queryKey: ['assets'] });
+      toast.success('BMC address saved');
+    },
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      toast.error(msg || 'Could not save the address');
+    },
+  });
+
   return (
     <div className="space-y-5">
       <div className="rounded-xl border border-border bg-card p-5">
@@ -864,6 +880,33 @@ function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] 
         <p className="mb-4 text-xs text-muted-foreground">
           Used for monitoring, power control, sensors, firmware and virtual media. Passwords are encrypted at rest and never shown again.
         </p>
+        {!address && (
+          <form
+            onSubmit={(e) => { e.preventDefault(); if (isHostOrIp(bmcDraft.trim())) saveAddress.mutate(); }}
+            className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3"
+          >
+            <p className="text-sm font-medium text-foreground">This device has no BMC address yet</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Tests, monitoring, power control and the console need the BMC (iDRAC / iLO / IPMI) IP. A private address is reached through the DC agent of that network automatically.
+            </p>
+            <div className="mt-2 flex gap-2">
+              <input
+                value={bmcDraft}
+                onChange={(e) => setBmcDraft(e.target.value)}
+                placeholder="10.12.14.96"
+                aria-label="BMC address"
+                className={`${inputCls} font-mono`}
+              />
+              <button
+                type="submit"
+                disabled={!isHostOrIp(bmcDraft.trim()) || saveAddress.isPending}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              >
+                {saveAddress.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save address'}
+              </button>
+            </div>
+          </form>
+        )}
         {isLoading ? (
           <PageLoader />
         ) : !creds || creds.length === 0 ? (
@@ -890,7 +933,8 @@ function CredentialsTab({ asset }: { asset: ReturnType<typeof useAsset>['data'] 
                   {(c.type === 'REDFISH' || c.type === 'IPMI') && (
                     <button
                       onClick={() => { setTestResult(null); test.mutate(c.type); }}
-                      disabled={test.isPending}
+                      disabled={test.isPending || !address}
+                      title={address ? undefined : 'Set the BMC address first'}
                       className="flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-foreground hover:bg-accent disabled:opacity-50"
                     >
                       {test.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <PlugZap className="h-3 w-3" />}

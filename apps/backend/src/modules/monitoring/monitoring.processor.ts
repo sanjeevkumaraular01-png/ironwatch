@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import { ConfigService } from '@nestjs/config';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
@@ -144,7 +145,7 @@ export class MonitoringProcessor extends WorkerHost {
     const creds = await this.credentialsService.findByAsset(asset.id);
     const hasRedfish = creds.some((c) => c.type === 'REDFISH');
     const hasIpmi = creds.some((c) => c.type === 'IPMI');
-    const host = (asset.ipmiAddress || asset.ipAddress)?.trim(); // tolerate stray spaces in saved addresses
+    const host = bmcHostOf(asset); // tolerate stray spaces in saved addresses
 
     const readings: Reading[] = [];
     const errors: string[] = [];

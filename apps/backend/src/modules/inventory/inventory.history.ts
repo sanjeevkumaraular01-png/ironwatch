@@ -1,10 +1,10 @@
-import type { HwDrive, HwInventory, HwMemory, HwNic, HwPowerSupply } from './inventory.normalizer';
+import type { HwDrive, HwGpu, HwInventory, HwMemory, HwNic, HwPowerSupply } from './inventory.normalizer';
 
 export type ChangeAction = 'added' | 'removed' | 'replaced' | 'changed';
 
 /** One hardware difference between two inventory reads of the same server. */
 export interface InventoryChange {
-  component: 'Memory' | 'Processor' | 'Drive' | 'Power supply' | 'Network' | 'Firmware' | 'Board';
+  component: 'Memory' | 'Processor' | 'GPU' | 'Drive' | 'Power supply' | 'Network' | 'Firmware' | 'Board';
   action: ChangeAction;
   /** Where: DIMM slot, CPU socket, drive bay, PSU name, NIC, firmware name */
   item: string;
@@ -70,6 +70,11 @@ export function diffInventory(prev: Inv, next: Inv, prevErrors?: Errors, nextErr
 
   if (!failed('processors')) {
     compare(out, 'Processor', prev.processors ?? [], next.processors ?? [], (p) => p.socket ?? p.id, (p) => p.socket ?? p.id, (p) => join(p.model, p.cores ? `${p.cores} cores` : null), (a, b) => !same(a.model, b.model));
+  }
+
+  if (!failed('processors') && !failed('pcie') && (prev.gpus || next.gpus)) {
+    const key = (g: HwGpu) => (g.serialNumber ? `sn:${g.serialNumber.trim().toLowerCase()}` : `id:${g.id}`);
+    compare(out, 'GPU', prev.gpus ?? [], next.gpus ?? [], key, (g) => g.model ?? g.name ?? g.id, (g) => join(g.model ?? g.name, g.memoryGiB ? `${g.memoryGiB} GB` : null, g.slot), () => false);
   }
 
   if (!failed('storage')) {

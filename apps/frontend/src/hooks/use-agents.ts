@@ -69,7 +69,7 @@ export function useDeleteAgent() {
 // ── Picking the agent for a BMC address ──────────────────────────────────────
 
 const ipToInt = (ip: string) => ip.split('.').reduce((n, p) => n * 256 + Number(p), 0) >>> 0;
-const isIpv4 = (s: string) => /^(\d{1,3})(\.\d{1,3}){3}$/.test(s) && s.split('.').every((p) => Number(p) <= 255);
+export const isIpv4 = (s: string) => /^(\d{1,3})(\.\d{1,3}){3}$/.test(s) && s.split('.').every((p) => Number(p) <= 255);
 
 export function inCidr(ip: string, cidr: string): boolean {
   const [base, bitsRaw = '32'] = cidr.split('/');

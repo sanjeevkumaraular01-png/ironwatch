@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import { randomBytes } from 'crypto';
 import * as https from 'https';
 import { AssetsService } from '../assets/assets.service';
@@ -75,7 +76,7 @@ export class BmcConsoleService implements OnModuleDestroy {
       throw new ForbiddenException('The BMC web console is turned off for this organization. Use the KVM console, or switch it on under Settings → Features.');
     }
     const asset = await this.assets.findOne(assetId, orgId);
-    const host = (asset.ipmiAddress || asset.ipAddress)?.trim();
+    const host = bmcHostOf(asset);
     if (!host) throw new BadRequestException('This server has no BMC address');
 
     let agent: https.Agent;

@@ -12,6 +12,14 @@ import {
   normalizeBoard,
   normalizeController,
   normalizeDrive,
+  gpuFromPcie,
+  HwPcieDevice,
+  isGpuDevice,
+  isGpuProcessor,
+  normalizeGpuProcessor,
+  normalizePcieDevice,
+  normalizeHpeDrive,
+  normalizeHpeLogicalDrive,
   normalizeFirmware,
   normalizeMemory,
   normalizeNic,
@@ -19,6 +27,7 @@ import {
   normalizeProcessor,
   normalizeSystem,
   normalizeVolume,
+  str,
   summarizeMemory,
 } from './inventory.normalizer';
 
@@ -138,6 +147,88 @@ export class InventoryService {
     void this.refresh(assetId, orgId).catch((e) => this.logger.debug(`Inventory for ${assetId} failed: ${e instanceof Error ? e.message : e}`));
   }
 
+  /**
+   * Every PCIe device the BMC lists: under the system (links or a collection) and under each chassis.
+   * Read two at a time: AMI MegaRAC answers 403 to a burst of parallel reads. The first function of a
+   * device is fetched when the class or vendor is not known yet.
+   */
+  private async pcieDevices(get: Get, system: R, systemPath: string): Promise<HwPcieDevice[]> {
+    const paths = new Set<string>();
+    let failure: unknown;
+    const noteFailure = (e: unknown) => {
+      const status = (e as { response?: { status?: number } })?.response?.status;
+      if (status !== 404) failure = failure ?? e;
+    };
+    const expanded = new Map<string, R>();
+    // A collection: $expand gives every member in one answer when the BMC supports it
+    const collection = async (col: string) => {
+      const x = await get(`${col}?$expand=.($levels=1)`).catch(() => null);
+      const list = (x?.Members as R[] | undefined) ?? [];
+      if (list.length && list.every((m) => Object.keys(m).length > 2)) {
+        for (const m of list) {
+          const l = link(m);
+          if (l) (paths.add(l), expanded.set(l, m));
+        }
+        return;
+      }
+      const plain = await get(col).catch((e: unknown) => (noteFailure(e), null));
+      for (const l of ((plain?.Members as R[] | undefined) ?? []).map(link)) if (l) paths.add(l);
+    };
+    for (const l of Array.isArray(system.PCIeDevices) ? (system.PCIeDevices as R[]).map(link) : []) if (l) paths.add(l);
+    if (!paths.size) await collection(`${systemPath}/PCIeDevices`);
+    const chassisCol = await get('/Chassis').catch((e: unknown) => (noteFailure(e), null));
+    for (const c of ((chassisCol?.Members as R[] | undefined) ?? []).map(link).filter((l): l is string => !!l)) {
+      const chassis = await get(c).catch(() => null);
+      if (!chassis) continue;
+      for (const l of (((chassis.Links as R | undefined)?.PCIeDevices as R[] | undefined) ?? []).map(link)) if (l) paths.add(l);
+      const colLink = link(chassis.PCIeDevices);
+      if (colLink) await collection(colLink);
+    }
+    const devices = await mapLimit([...paths], 2, async (path) => {
+      const d = expanded.get(path) ?? (await get(path).catch((e: unknown) => (noteFailure(e), null)));
+      if (!d) return null;
+      const quick = normalizePcieDevice(d, null);
+      const wantFunction = !quick.deviceClass && (!quick.vendorId || ['10DE', '1002', '8086'].includes(quick.vendorId));
+      const fnCol = wantFunction ? link(d.PCIeFunctions) : null;
+      if (!fnCol) return quick;
+      const col = await get(fnCol).catch(() => null);
+      const first = link(((col?.Members as R[] | undefined) ?? [])[0]);
+      const fn = first ? await get(first).catch(() => null) : null;
+      return normalizePcieDevice(d, fn);
+    });
+    const out = devices.filter((d): d is NonNullable<typeof d> => !!d);
+    if (!out.length && failure) throw failure;
+    return out;
+  }
+
+  /** Drives and RAID sets of HPE Smart Array controllers (iLO 4/5 OEM tree). Quiet when the BMC has none. */
+  private async hpeSmartStorage(get: Get, systemPath: string, inv: HwInventory) {
+    const root = await get(`${systemPath}/SmartStorage`).catch(() => null);
+    if (!root) return;
+    const controllersLink = link((root.Links as R | undefined)?.ArrayControllers) ?? `${systemPath}/SmartStorage/ArrayControllers`;
+    for (const ac of await members(get, controllersLink).catch(() => [] as R[])) {
+      const name = str(ac.Model) ?? str(ac.Name) ?? `Array controller ${str(ac.Id) ?? ''}`.trim();
+      inv.controllers.push({
+        ...normalizeController(ac, `smartarray-${str(ac.Id) ?? inv.controllers.length}`),
+        name,
+        firmware: str((ac.FirmwareVersion as R | undefined)?.Current && ((ac.FirmwareVersion as R).Current as R).VersionString),
+      });
+      const links = (ac.Links as R | undefined) ?? {};
+      const physical = link(links.PhysicalDrives) ? await members(get, link(links.PhysicalDrives)!).catch(() => [] as R[]) : [];
+      physical.forEach((d) => inv.drives.push(normalizeHpeDrive(d)));
+      const logical = link(links.LogicalDrives) ? await members(get, link(links.LogicalDrives)!).catch(() => [] as R[]) : [];
+      for (const ld of logical) {
+        const vol = normalizeHpeLogicalDrive(ld, name);
+        const dataDrives = link((ld.Links as R | undefined)?.DataDrives);
+        if (dataDrives) {
+          const ids = (await members(get, dataDrives).catch(() => [] as R[])).map((d) => str(d.Location) ?? str(d.Id)).filter((x): x is string => !!x);
+          vol.driveIds = ids;
+        }
+        inv.volumes.push(vol);
+      }
+    }
+  }
+
   private async collect(assetId: string, orgId: string) {
     const asset = await this.assets.findOne(assetId, orgId);
     const creds = await this.credentials.findByAsset(assetId);
@@ -169,9 +260,10 @@ export class InventoryService {
 
     await section('processors', async () => {
       const col = link(system.Processors) ?? `${systemPath}/Processors`;
-      inv.processors = (await members(get, col))
-        .filter((p) => !p.ProcessorType || p.ProcessorType === 'CPU')
-        .map(normalizeProcessor);
+      const all = await members(get, col);
+      inv.processors = all.filter((p) => !p.ProcessorType || p.ProcessorType === 'CPU').map(normalizeProcessor);
+      // Dell, HPE and Lenovo list GPUs here as processors of type GPU / Accelerator
+      inv.gpus = all.filter(isGpuProcessor).map(normalizeGpuProcessor);
     });
 
     await section('memory', async () => {
@@ -182,7 +274,12 @@ export class InventoryService {
 
     await section('storage', async () => {
       const col = link(system.Storage) ?? `${systemPath}/Storage`;
-      for (const s of await members(get, col)) {
+      let standardError: unknown;
+      const standard = await members(get, col).catch((e: unknown) => {
+        standardError = e;
+        return [] as R[];
+      });
+      for (const s of standard) {
         const inline = Array.isArray(s.StorageControllers) ? (s.StorageControllers as R[]) : [];
         inline.forEach((c, k) => inv.controllers.push(normalizeController(c, `${String(s.Id ?? 'storage')}-${k}`)));
         const driveLinks = (Array.isArray(s.Drives) ? (s.Drives as R[]) : []).map(link).filter((l): l is string => !!l);
@@ -223,6 +320,19 @@ export class InventoryService {
             }
           }
         }
+        // HPE iLO 4/5: Smart Array drives live under SmartStorage, and /Storage may answer "not ready" for them
+        if (!inv.drives.length) await this.hpeSmartStorage(get, systemPath, inv);
+      }
+      if (!inv.drives.length && !inv.controllers.length && standardError) throw standardError;
+    });
+
+    await section('pcie', async () => {
+      inv.pcieDevices = await this.pcieDevices(get, system, systemPath);
+      // GPUs the BMC shows only as PCIe devices (AMI MegaRAC, Supermicro, DGX)
+      const seen = new Set((inv.gpus ?? []).map((g) => g.serialNumber ?? g.id));
+      for (const d of inv.pcieDevices.filter(isGpuDevice)) {
+        if (seen.has(d.serialNumber ?? d.id)) continue;
+        (inv.gpus ??= []).push(gpuFromPcie(d));
       }
     });
 
@@ -267,9 +377,13 @@ export class InventoryService {
         .sort((a, b) => a.name.localeCompare(b.name));
     });
 
-    for (const [name, message] of Object.entries(errors)) this.logger.warn(`Inventory ${asset.hostname ?? assetId}: ${name} not read: ${message}`);
+    if (Object.keys(errors).length) {
+      const byReason = new Map<string, string[]>();
+      for (const [name, message] of Object.entries(errors)) byReason.set(message, [...(byReason.get(message) ?? []), name]);
+      this.logger.warn(`Inventory ${asset.hostname ?? assetId}: ${[...byReason].map(([m, names]) => `${names.join(', ')} not read: ${m}`).join(' | ')}`);
+    }
 
-    if (!inv.system && Object.keys(errors).length >= 7) {
+    if (!inv.system && Object.keys(errors).length >= 8) {
       throw new BadRequestException(`Could not read the BMC: ${errors.system ?? Object.values(errors)[0]}`);
     }
 

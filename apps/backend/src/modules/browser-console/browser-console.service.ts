@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import * as dns from 'dns/promises';
 import * as http from 'http';
 import * as net from 'net';
@@ -282,7 +283,7 @@ export class BrowserConsoleService implements OnModuleInit, OnModuleDestroy {
   }
 
   private bmcHostOf(asset: ConsoleAsset) {
-    const bmcHost = (asset.ipmiAddress || asset.ipAddress)?.trim();
+    const bmcHost = bmcHostOf(asset);
     if (!bmcHost) throw new BadRequestException('Set the BMC address of this server first (Overview → BMC)');
     if (asset.agentId && !this.tunnel.isOnline(asset.agentId)) throw new ServiceUnavailableException('The DC agent for this server is offline. Check that the agent is running in that data center.');
     return bmcHost;

@@ -60,6 +60,9 @@ export interface HwInventory {
   network: (Health & { id: string; name: string | null; mac: string | null; speedMbps: number | null; linkStatus: string | null; ipv4: string[]; vlanIds?: number[] })[];
   powerSupplies: (Health & { name: string | null; model: string | null; manufacturer: string | null; capacityW: number | null; serialNumber: string | null; firmware: string | null })[];
   firmware: { name: string; version: string | null; updateable: boolean | null }[];
+  /** GPUs (from the Processors collection or the PCIe list) and every PCIe device; older inventories lack both */
+  gpus?: (Health & { id: string; name: string | null; manufacturer: string | null; model: string | null; memoryGiB: number | null; firmware: string | null; serialNumber: string | null; partNumber: string | null; slot: string | null; source: 'processor' | 'pcie' })[];
+  pcieDevices?: (Health & { id: string; name: string | null; manufacturer: string | null; model: string | null; vendorId: string | null; deviceId: string | null; deviceClass: string | null; slot: string | null; firmware: string | null; serialNumber: string | null; partNumber: string | null })[];
   /** RAID volumes (logical drives); older inventories do not have them */
   volumes?: (Health & { id: string; name: string | null; raidType: string | null; capacityGB: number | null; driveIds: string[]; controller: string | null })[];
   board?: { manufacturer: string | null; model: string | null; serialNumber: string | null; partNumber: string | null; assetTag: string | null; bmcFirmware: string | null; bmcModel: string | null } | null;
@@ -89,7 +92,7 @@ export function useRefreshInventory(assetId: string) {
 
 /** One hardware difference found between two reads of the same server. */
 export interface InventoryChange {
-  component: 'Memory' | 'Processor' | 'Drive' | 'Power supply' | 'Network' | 'Firmware' | 'Board';
+  component: 'Memory' | 'Processor' | 'GPU' | 'Drive' | 'Power supply' | 'Network' | 'Firmware' | 'Board';
   action: 'added' | 'removed' | 'replaced' | 'changed';
   item: string;
   before: string | null;

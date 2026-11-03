@@ -8,7 +8,7 @@ import { AxiosError } from 'axios';
 import { Check, CheckCircle2, Eye, EyeOff, Loader2, Network, Plug, Server, X, XCircle, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiGet, apiPost } from '@/lib/api';
-import { useAgents, suggestAgent } from '@/hooks/use-agents';
+import { useAgents, suggestAgent, isIpv4, isPrivateIpv4 } from '@/hooks/use-agents';
 
 const STEPS = ['Primary details', 'Location', 'Network', 'Switch connection', 'PDU connection', 'BMC login'] as const;
 
@@ -103,6 +103,20 @@ export function AddDeviceWizard({ open, onOpenChange }: { open: boolean; onOpenC
   const ports = switchState?.state?.ports ?? [];
   const racks = locations?.find((l) => l.name === f.datacenter)?.racks ?? [];
   const suggested = suggestAgent(agents, f.bmcAddress || f.ipAddress);
+
+  // Opening the BMC step: a device named by its private IP ("10.12.14.153") is that BMC, so the
+  // address and the DC agent of its network are filled in (still editable)
+  const goTo = (next: number) => {
+    if (next === 5) {
+      setF((x) => {
+        const name = x.name.trim();
+        const bmcAddress = x.bmcAddress || (!x.ipAddress && isIpv4(name) && isPrivateIpv4(name) ? name : '');
+        const agentId = x.agentId || suggestAgent(agents, bmcAddress || x.ipAddress)?.id || '';
+        return bmcAddress === x.bmcAddress && agentId === x.agentId ? x : { ...x, bmcAddress, agentId };
+      });
+    }
+    setStep(next);
+  };
 
   // Picking a catalog model fills vendor and height
   const models = catalog?.models ?? [];
@@ -202,7 +216,7 @@ export function AddDeviceWizard({ open, onOpenChange }: { open: boolean; onOpenC
               {STEPS.map((s, i) => (
                 <li key={s}>
                   <button
-                    onClick={() => setStep(i)}
+                    onClick={() => goTo(i)}
                     className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium ${step === i ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground'}`}
                   >
                     <span className={`flex h-4 w-4 items-center justify-center rounded text-[10px] ${step === i ? 'bg-primary-foreground/20' : 'border border-border'}`}>{i + 1}</span>
@@ -477,7 +491,7 @@ export function AddDeviceWizard({ open, onOpenChange }: { open: boolean; onOpenC
                 </button>
               )}
               {step < STEPS.length - 1 ? (
-                <button onClick={() => setStep((s) => s + 1)} className="rounded-lg bg-primary px-5 py-2 text-sm font-medium text-primary-foreground">
+                <button onClick={() => goTo(step + 1)} className="rounded-lg bg-primary px-5 py-2 text-sm font-medium text-primary-foreground">
                   Continue
                 </button>
               ) : (

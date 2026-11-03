@@ -1,4 +1,5 @@
 import { BadGatewayException, Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import { randomUUID } from 'crypto';
 import type { Duplex } from 'stream';
 import { EventEmitter } from 'events';
@@ -56,7 +57,7 @@ export class KvmService {
   ): Promise<KvmSession> {
     const asset = await this.assetsService.findOne(assetId, orgId);
 
-    const host = (asset.ipmiAddress || asset.ipAddress)?.trim(); // tolerate stray spaces in saved addresses
+    const host = bmcHostOf(asset); // tolerate stray spaces in saved addresses
     if (!host) throw new NotFoundException('Asset has no BMC or IP address configured for KVM');
 
     const port = options.port && options.port > 0 && options.port < 65536 ? Math.floor(options.port) : 5900;
@@ -125,7 +126,7 @@ export class KvmService {
     const hit = this.vncChecks.get(assetId);
     if (hit && Date.now() - hit.at < 10 * 60_000) return hit.result;
     const asset = await this.assetsService.findOne(assetId, orgId);
-    const host = (asset.ipmiAddress || asset.ipAddress)?.trim();
+    const host = bmcHostOf(asset);
     if (!host) return { vnc: false, web: false, checked: false };
     const agentId = asset.agentId ?? null;
     if (agentId && !this.tunnel.isOnline(agentId)) return { vnc: false, web: false, checked: false };

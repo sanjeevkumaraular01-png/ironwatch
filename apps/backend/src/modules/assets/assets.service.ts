@@ -5,6 +5,8 @@ import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { CreateAssetDto, UpdateAssetDto, AssetFilterDto } from './dto/asset.dto';
 import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../../common/access/access.service';
+import { agentForAddress, isPrivateAddress } from '../../common/utils/network-policy';
+import { bmcHostOf, impliedAddresses } from '../../common/utils/bmc-host';
 
 /** Date-only strings (2024-03-15) from the API become Dates; null clears the field. */
 function withDates<T extends { purchaseDate?: string | null; warrantyExpiry?: string | null }>(dto: T) {
@@ -135,10 +137,19 @@ export class AssetsService {
     return agent.id;
   }
 
+  /** The DC agent whose network holds a private BMC address, for a device whose "Reached via" was left to IronWatch. */
+  private async agentFor(orgId: string, host: string | undefined): Promise<string | undefined> {
+    if (!host || !isPrivateAddress(host)) return undefined;
+    const agents = await this.prisma.agent.findMany({ where: { organizationId: orgId }, select: { id: true, allowedNetworks: true } });
+    return agentForAddress(agents, host)?.id;
+  }
+
   async create(orgId: string, dto: CreateAssetDto, userId: string) {
     await this.access.assertUnrestricted();
-    const { type, agentId, ...rest } = dto;
-    const resolvedAgentId = await this.resolveAgentId(orgId, agentId);
+    const { type, agentId, ...given } = dto;
+    // A device named by its IP ("10.12.14.153") is reached at that IP
+    const rest = impliedAddresses(given);
+    const resolvedAgentId = agentId === undefined ? await this.agentFor(orgId, bmcHostOf(rest)) : await this.resolveAgentId(orgId, agentId);
     const asset = await this.prisma.asset.create({
       data: {
         ...withDates(rest),
@@ -169,7 +180,9 @@ export class AssetsService {
       if (!chassis || chassis.assetType !== 'BLADE_CHASSIS') throw new BadRequestException('Pick a blade chassis of this organization');
       if (parentId === id) throw new BadRequestException('A chassis cannot sit in itself');
     }
-    const resolvedAgentId = await this.resolveAgentId(orgId, agentId);
+    // An address given to a device that had no agent: reach it through the DC agent of that network
+    const address = rest.ipmiAddress?.trim() || rest.ipAddress?.trim();
+    const resolvedAgentId = agentId === undefined && address && !existing.agentId ? await this.agentFor(orgId, address) : await this.resolveAgentId(orgId, agentId);
     // A customer of this organization only
     if (customerId) {
       const c = await this.prisma.customer.findFirst({ where: { id: customerId, organizationId: orgId }, select: { id: true } });

@@ -248,6 +248,7 @@ class _HardwareTab extends ConsumerWidget {
             const Text('Hardware', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             const SizedBox(height: 12),
             section('Processors', list('processors'), (p) => '${p['model'] ?? p['name'] ?? 'CPU'} · ${p['cores'] ?? '?'} cores'),
+            section('GPUs', list('gpus'), (g) => '${g['model'] ?? g['name'] ?? 'GPU'}${g['memoryGiB'] != null ? ' · ${g['memoryGiB']} GB' : ''}${g['slot'] != null ? ' · ${g['slot']}' : ''} · ${g['health'] ?? ''}'),
             section('Memory', list('memory'), (m) => '${m['slot'] ?? m['name'] ?? 'DIMM'} · ${m['sizeGB'] ?? m['capacityGB'] ?? '?'} GB ${m['type'] ?? ''}'),
             section('Drives', list('drives'), (dr) => '${dr['model'] ?? dr['name'] ?? 'Drive'} · ${dr['sizeGB'] ?? dr['capacityGB'] ?? '?'} GB · ${dr['health'] ?? dr['status'] ?? ''}'),
             section('Power supplies', list('powerSupplies'), (p) => '${p['name'] ?? 'PSU'} · ${p['status'] ?? p['health'] ?? ''}'),

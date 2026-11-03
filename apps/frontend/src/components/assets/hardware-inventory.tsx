@@ -15,15 +15,17 @@ import {
   Server,
   KeyRound,
   History,
+  Microchip,
 } from 'lucide-react';
 import { useInventory, useInventoryHistory, useRefreshInventory, type HwInventory, type InventoryChange } from '@/hooks/use-inventory';
 
-type Section = 'summary' | 'memory' | 'processors' | 'storage' | 'network' | 'power' | 'firmware' | 'history';
+type Section = 'summary' | 'memory' | 'processors' | 'gpus' | 'storage' | 'network' | 'power' | 'firmware' | 'history';
 
 const SECTIONS: { key: Section; label: string; icon: typeof Cpu }[] = [
   { key: 'summary', label: 'Summary', icon: Server },
   { key: 'memory', label: 'Memory', icon: MemoryStick },
   { key: 'processors', label: 'Processors', icon: Cpu },
+  { key: 'gpus', label: 'GPUs / PCIe', icon: Microchip },
   { key: 'storage', label: 'Storage', icon: HardDrive },
   { key: 'network', label: 'Network', icon: Network },
   { key: 'power', label: 'Power supplies', icon: PlugZap },
@@ -75,6 +77,7 @@ function problems(inv: HwInventory): string[] {
   return [
     ...inv.memory.filter((m) => m.populated && bad(m.health)).map((m) => `Memory ${m.slot}: ${m.health}`),
     ...inv.processors.filter((p) => bad(p.health)).map((p) => `${p.socket ?? p.id}: ${p.health}`),
+    ...(inv.gpus ?? []).filter((g) => bad(g.health)).map((g) => `GPU ${g.model ?? g.name ?? g.id}${g.slot ? ` (${g.slot})` : ''}: ${g.health}`),
     ...inv.drives.filter((d) => d.failurePredicted).map((d) => `${d.name ?? d.id}: predicts its own failure (SMART) — replace soon`),
     ...inv.drives.filter((d) => bad(d.health)).map((d) => `${d.name ?? d.id}: ${d.health}`),
     ...inv.drives.filter((d) => d.lifeLeftPercent !== null && d.lifeLeftPercent <= 20).map((d) => `${d.name ?? d.id}: ${d.lifeLeftPercent}% life left`),
@@ -136,12 +139,15 @@ export function HardwareInventory({
   const populated = inv.memory.filter((m) => m.populated);
   const installedGiB = Math.round(populated.reduce((n, m) => n + (m.sizeGiB ?? 0), 0) * 10) / 10;
   const totalDriveGB = inv.drives.reduce((n, d) => n + (d.capacityGB ?? 0), 0);
+  const gpus = inv.gpus ?? [];
+  const gpuGiB = gpus.reduce((n, g) => n + (g.memoryGiB ?? 0), 0);
   const issues = problems(inv);
   const failed = Object.keys(inv.errors ?? {});
   const counts: Record<Section, number | null> = {
     summary: null,
     memory: inv.memory.length,
     processors: inv.processors.length,
+    gpus: (inv.gpus ?? []).length,
     storage: inv.drives.length,
     network: inv.network.length,
     power: inv.powerSupplies.length,
@@ -211,16 +217,19 @@ export function HardwareInventory({
             </div>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
             <SummaryTile icon={Cpu} label="Processors" onClick={() => setSection('processors')}
               value={inv.processors.length ? `${inv.processors.length} × ${inv.processors[0].model ?? s?.processorModel ?? 'CPU'}` : s?.processorModel ?? '—'}
               sub={inv.processors.length ? `${inv.processors.reduce((n, p) => n + (p.cores ?? 0), 0)} cores · ${inv.processors.reduce((n, p) => n + (p.threads ?? 0), 0)} threads` : ''} />
+            <SummaryTile icon={Microchip} label="GPUs" onClick={() => setSection('gpus')}
+              value={gpus.length ? `${gpus.length} × ${gpus[0].model ?? gpus[0].name ?? 'GPU'}` : inv.errors?.pcie ? 'Not readable' : inv.gpus ? 'None reported' : '—'}
+              sub={gpus.length ? (gpuGiB ? `${gpuGiB} GB total · ` : '') + `${gpus.filter((g) => (g.health ?? '').toLowerCase() === 'ok').length} healthy` : inv.errors?.pcie ? 'The BMC refused its PCIe list' : inv.gpus ? `${(inv.pcieDevices ?? []).length} PCIe devices, none a GPU` : 'Refresh to read'} />
             <SummaryTile icon={MemoryStick} label="Memory" onClick={() => setSection('memory')}
               value={`${installedGiB || s?.totalMemoryGiB || 0} GB`}
               sub={`${populated.length} of ${inv.memory.length} slots · ${inv.memorySummary ?? ''}`} />
             <SummaryTile icon={HardDrive} label="Storage" onClick={() => setSection('storage')}
-              value={inv.drives.length ? `${inv.drives.length} drive${inv.drives.length === 1 ? '' : 's'} · ${tb(totalDriveGB)}` : '—'}
-              sub={inv.controllers.map((c) => c.model).filter(Boolean).join(', ')} />
+              value={inv.drives.length ? `${inv.drives.length} drive${inv.drives.length === 1 ? '' : 's'} · ${tb(totalDriveGB)}` : inv.errors?.storage ? 'Not readable' : 'None reported'}
+              sub={inv.controllers.map((c) => c.model).filter(Boolean).join(', ') || (inv.drives.length || inv.errors?.storage ? '' : 'The BMC lists no drives')} />
             <SummaryTile icon={PlugZap} label="Power supplies" onClick={() => setSection('power')}
               value={inv.powerSupplies.length ? `${inv.powerSupplies.length} × ${inv.powerSupplies[0].capacityW ?? '?'} W` : '—'}
               sub={`${inv.powerSupplies.filter((p) => (p.health ?? '').toLowerCase() === 'ok').length} healthy`} />
@@ -316,8 +325,61 @@ export function HardwareInventory({
         </Table>
       )}
 
+      {section === 'gpus' && (
+        <div className="space-y-3">
+          {gpus.length > 0 ? (
+            <Table head={['GPU', 'Model', 'Memory', 'Slot', 'Firmware', 'Serial', 'Part number', 'Health']}>
+              {gpus.map((g) => (
+                <tr key={g.id}>
+                  <td className={`${td} font-medium`}>{dash(g.name ?? g.id)}</td>
+                  <td className={td}>{[g.manufacturer, g.model].filter(Boolean).join(' ') || '—'}</td>
+                  <td className={`${td} whitespace-nowrap`}>{g.memoryGiB ? `${g.memoryGiB} GB` : '—'}</td>
+                  <td className={td}>{dash(g.slot)}</td>
+                  <td className={`${td} ${mono}`}>{dash(g.firmware)}</td>
+                  <td className={`${td} ${mono}`}>{dash(g.serialNumber)}</td>
+                  <td className={`${td} ${mono}`}>{dash(g.partNumber)}</td>
+                  <td className={td}><HealthBadge health={g.health} state={g.state} /></td>
+                </tr>
+              ))}
+            </Table>
+          ) : (
+            <div className="rounded-lg border border-dashed border-border px-4 py-5 text-sm text-muted-foreground">
+              {inv.errors?.pcie
+                ? 'The BMC did not let IronWatch read its PCIe device list, so GPUs cannot be seen here.'
+                : inv.gpus
+                  ? 'This BMC lists no GPU: none is installed, or the BMC does not expose it (the OS still sees it). Every PCIe device it does list is below.'
+                  : 'GPUs were not read yet: click Refresh.'}
+            </div>
+          )}
+          {(inv.pcieDevices ?? []).length > 0 && (
+            <>
+              <h4 className="pt-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">All PCIe devices</h4>
+              <Table head={['Device', 'Class', 'Vendor', 'Model', 'IDs', 'Slot', 'Firmware', 'Health']}>
+                {(inv.pcieDevices ?? []).map((d) => (
+                  <tr key={d.id}>
+                    <td className={`${td} font-medium`}>{dash(d.name ?? d.id)}</td>
+                    <td className={td}>{d.deviceClass ? d.deviceClass.replace(/([a-z])([A-Z])/g, '$1 $2') : '—'}</td>
+                    <td className={td}>{dash(d.manufacturer)}</td>
+                    <td className={td}>{dash(d.model)}</td>
+                    <td className={`${td} ${mono}`}>{d.vendorId ? `${d.vendorId}:${d.deviceId ?? '????'}` : '—'}</td>
+                    <td className={td}>{dash(d.slot)}</td>
+                    <td className={`${td} ${mono}`}>{dash(d.firmware)}</td>
+                    <td className={td}><HealthBadge health={d.health} state={d.state} /></td>
+                  </tr>
+                ))}
+              </Table>
+            </>
+          )}
+        </div>
+      )}
+
       {section === 'storage' && (
         <div className="space-y-3">
+          {inv.drives.length === 0 && inv.controllers.length === 0 && !inv.errors?.storage && (
+            <div className="rounded-lg border border-dashed border-border px-4 py-5 text-sm text-muted-foreground">
+              The BMC lists no drives. Disks on the board&apos;s own SATA or NVMe ports, without a RAID controller, are not visible to the BMC; only the operating system sees them.
+            </div>
+          )}
           {inv.controllers.length > 0 && (
             <Table head={['Controller', 'Model', 'Firmware', 'Health']}>
               {inv.controllers.map((c) => (

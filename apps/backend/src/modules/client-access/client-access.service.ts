@@ -1,4 +1,5 @@
 import { BadGatewayException, BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import { Tracked } from '../../common/ops/ops-registry';
 import { Interval } from '@nestjs/schedule';
 import { BmcClientAccess } from '@prisma/client';
@@ -82,7 +83,7 @@ export class ClientAccessService {
     const creds = await this.credentials.findByAsset(assetId);
     const cred = creds.find((c) => c.type === 'REDFISH');
     if (!cred) throw new BadRequestException('Add a Redfish credential with an administrator BMC account first (Credentials tab).');
-    const host = (asset.ipmiAddress || asset.ipAddress)?.trim();
+    const host = bmcHostOf(asset);
     if (!host) throw new BadRequestException('This server has no BMC address');
 
     const open = await this.prisma.bmcClientAccess.findMany({ where: { assetId, status: { in: ['ACTIVE', 'REMOVE_FAILED'] } } });

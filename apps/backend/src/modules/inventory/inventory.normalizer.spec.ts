@@ -1,4 +1,4 @@
-import { dimmGiB, normalizeDrive, normalizeMemory, normalizeNic, normalizeSystem, summarizeMemory } from './inventory.normalizer';
+import { dimmGiB, gpuFromPcie, isGpuDevice, isGpuProcessor, normalizeDrive, normalizeGpuProcessor, normalizeHpeDrive, normalizeHpeLogicalDrive, normalizeMemory, normalizeNic, normalizePcieDevice, normalizeSystem, pciId, summarizeMemory } from './inventory.normalizer';
 
 describe('inventory normalizer', () => {
   it('reads an HPE iLO DIMM and an empty iLO slot', () => {
@@ -78,6 +78,72 @@ describe('inventory normalizer', () => {
       speedMbps: 25000,
       ipv4: ['10.0.0.5'],
     });
+  });
+});
+
+describe('HPE Smart Array (iLO 4/5 SmartStorage)', () => {
+  it('reads a physical drive and a RAID 5 logical drive as 10.12.14.36 reports them', () => {
+    expect(
+      normalizeHpeDrive({ Id: '7', Model: 'INTEL SSDSC2BB48', CapacityGB: 480, MediaType: 'SSD', InterfaceType: 'SATA', Location: '2I:0:8', SerialNumber: 'BTWH5060005E480BGN', FirmwareVersion: { Current: { VersionString: 'G2010150' } }, SSDEnduranceUtilizationPercentage: 93, Status: { Health: 'Critical', State: 'Enabled' } }),
+    ).toMatchObject({ id: '2I:0:8', name: 'Bay 2I:0:8', capacityGB: 480, mediaType: 'SSD', protocol: 'SATA', firmware: 'G2010150', lifeLeftPercent: 7, health: 'Critical' });
+    expect(normalizeHpeLogicalDrive({ Id: '1', Raid: '5', CapacityMiB: 915660, LogicalDriveName: 'LogicalDrive1', Status: { Health: 'Warning', State: 'Enabled' } }, 'HPE Smart Array P408i-a SR Gen10')).toMatchObject({
+      id: 'LD1',
+      name: 'LogicalDrive1',
+      raidType: 'RAID5',
+      capacityGB: 960,
+      controller: 'HPE Smart Array P408i-a SR Gen10',
+      health: 'Warning',
+    });
+  });
+});
+
+describe('GPUs and PCIe devices', () => {
+  it('reads PCI ids in every spelling BMCs use', () => {
+    expect(pciId('0x10DE')).toBe('10DE');
+    expect(pciId('0X102B')).toBe('102B');
+    expect(pciId('4139')).toBe('102B'); // HPE iLO: decimal
+    expect(pciId('10DE20B0')).toBe('10DE'); // AMI: vendor+device in Manufacturer
+    expect(pciId('10DE20B0', 'device')).toBe('20B0');
+    expect(pciId('Broadcom')).toBeNull();
+  });
+
+  it('finds the A100s of a DGX (AMI MegaRAC codes, no PCIeFunctions) and leaves the NVSwitches out', () => {
+    // As 10.12.14.69 lists them
+    const a100 = normalizePcieDevice({ Id: '00_BD_00', Name: '00_BD_00', Manufacturer: '10DE20B0', Description: '10DE NIC Slot 2', DeviceType: 'Simulated', Status: { Health: 'OK', State: 'Enabled' } }, null);
+    expect(a100).toMatchObject({ vendorId: '10DE', deviceId: '20B0', manufacturer: 'NVIDIA', model: 'A100-SXM4-40GB', slot: 'Slot 2', health: 'OK' });
+    expect(isGpuDevice(a100)).toBe(true);
+    expect(gpuFromPcie(a100)).toMatchObject({ model: 'A100-SXM4-40GB', memoryGiB: 40, slot: 'Slot 2', source: 'pcie' });
+
+    const nvswitch = normalizePcieDevice({ Id: '00_C9_00', Name: '00_C9_00', Manufacturer: '10DE1AF1', Description: '10DE OTHER Slot 12', DeviceType: 'Simulated' }, null);
+    expect(isGpuDevice(nvswitch)).toBe(false);
+    const chipset = normalizePcieDevice({ Id: '00_B0_05', Name: '00_B0_05', Manufacturer: '10221482', Description: '1022 UNCL Onboard', DeviceType: 'Simulated' }, null);
+    expect(chipset).toMatchObject({ manufacturer: 'AMD', vendorId: '1022', slot: 'Onboard', name: null });
+    expect(isGpuDevice(chipset)).toBe(false);
+  });
+
+  it('finds an L4 by its function class (ASRockRack) and not the board VGA chip (HPE Matrox, ASPEED)', () => {
+    // 10.12.14.44
+    const l4 = normalizePcieDevice({ Id: '00_01_00', Name: '00_01_00', Manufacturer: '10DE27B8', Description: '10DE NIC Slot 21', DeviceType: 'SingleFunction' }, { DeviceClass: 'DisplayController', VendorId: '0x10DE', DeviceId: '0x27B8' });
+    expect(l4).toMatchObject({ deviceClass: 'DisplayController', model: 'L4', slot: 'Slot 21' });
+    expect(isGpuDevice(l4)).toBe(true);
+    expect(gpuFromPcie(l4).memoryGiB).toBe(24);
+    // 10.12.14.36 (iLO 5): decimal ids, embedded video
+    const matrox = normalizePcieDevice({ Id: '132', Name: 'Embedded Video Controller', Manufacturer: '', Model: '' }, { DeviceClass: 'DisplayController', VendorId: '4139', DeviceId: '1336' });
+    expect(matrox).toMatchObject({ name: 'Embedded Video Controller', vendorId: '102B', manufacturer: 'Matrox' });
+    expect(isGpuDevice(matrox)).toBe(false);
+    // 10.12.14.46 (Gigabyte): named devices, no function read
+    const aspeed = normalizePcieDevice({ Id: '00_04_00', Name: 'ASPEED Graphics Family', Manufacturer: 'ASPEED Technology, Inc.', Model: 'ASPEED Graphics Family' }, null);
+    expect(isGpuDevice(aspeed)).toBe(false);
+    const nic = normalizePcieDevice({ Id: '135', Name: '10Gb 2-port Base-T BCM57416 OCP3 Adapter', Manufacturer: 'Broadcom', Model: 'P10095-001' }, { DeviceClass: 'NetworkController', VendorId: '5348', DeviceId: '5848' });
+    expect(nic).toMatchObject({ manufacturer: 'Broadcom', vendorId: '14E4' });
+    expect(isGpuDevice(nic)).toBe(false);
+  });
+
+  it('reads a GPU that iDRAC / iLO list under Processors', () => {
+    const r = { Id: 'Video.Slot.3-1', Name: 'GPU 1', ProcessorType: 'GPU', Manufacturer: 'NVIDIA', Model: 'NVIDIA A100-PCIE-40GB', MemorySummary: { TotalMemorySizeMiB: 40960 }, FirmwareVersion: '92.00.45.00.03', SerialNumber: '1322120012345', Location: { PartLocation: { ServiceLabel: 'PCIe Slot 3' } }, Status: { Health: 'OK', State: 'Enabled' } };
+    expect(isGpuProcessor(r)).toBe(true);
+    expect(isGpuProcessor({ ProcessorType: 'CPU' })).toBe(false);
+    expect(normalizeGpuProcessor(r)).toMatchObject({ id: 'Video.Slot.3-1', model: 'NVIDIA A100-PCIE-40GB', memoryGiB: 40, slot: 'PCIe Slot 3', serialNumber: '1322120012345', source: 'processor', health: 'OK' });
   });
 });
 

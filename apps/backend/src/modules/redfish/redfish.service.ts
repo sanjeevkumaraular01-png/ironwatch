@@ -1,4 +1,5 @@
 import { BadGatewayException, Injectable, NotFoundException, InternalServerErrorException, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 import * as https from 'https';
 import { AssetsService } from '../assets/assets.service';
@@ -30,6 +31,15 @@ export function networkHint(code: string | undefined, message: string): string |
   return null;
 }
 
+/** The part of a request URL below /redfish/v1 ("/UpdateService/FirmwareInventory"), without query. */
+function redfishPath(baseURL?: string, url?: string): string | null {
+  const full = `${baseURL ?? ''}${url ?? ''}`.split('?')[0];
+  const k = full.indexOf('/redfish/v1');
+  if (k < 0) return null;
+  const rest = full.slice(k + '/redfish/v1'.length);
+  return rest.startsWith('/') ? rest : `/${rest}`;
+}
+
 export function describeAxiosError(err: unknown, fallback: string): { status?: number; message: string } {
   if (axios.isAxiosError(err)) {
     const status = err.response?.status;
@@ -54,9 +64,14 @@ export function describeAxiosError(err: unknown, fallback: string): { status?: n
     if (status === 403) {
       return { status, message: `The BMC account is not allowed to do this (HTTP 403)${raw ? `: ${raw}` : ''}. Give it the Operator or Administrator role.` };
     }
-    // An HTML 404 from the BMC's web server: there is no Redfish service at all, not a wrong path
     if (status === 404 && !data?.error) {
-      return { status, message: "The BMC answers no Redfish at /redfish/v1 (HTTP 404). Switch Redfish on in the BMC's web interface (AMI MegaRAC: Settings → Services → Redfish), or its firmware is too old for Redfish; then test again." };
+      // A 404 without a Redfish error body on the service root or a top-level collection: there is no
+      // Redfish service at all (the web server's own 404 page). Deeper down it is a resource this BMC lacks.
+      const path = redfishPath(err.config?.baseURL, err.config?.url);
+      if (!path || /^\/(Systems|Chassis|Managers)?(\/[^/]+)?\/?$/.test(path)) {
+        return { status, message: "The BMC answers no Redfish at /redfish/v1 (HTTP 404). Switch Redfish on in the BMC's web interface (AMI MegaRAC: Settings → Services → Redfish), or its firmware is too old for Redfish; then test again." };
+      }
+      return { status, message: `This BMC has no ${path} (HTTP 404): it does not offer that over Redfish.` };
     }
     if (!err.response) {
       const hint = networkHint(err.code, err.message);
@@ -116,7 +131,7 @@ export class RedfishService {
 
     if (!cred) throw new NotFoundException('No Redfish credentials found for asset');
 
-    const host = (asset.ipmiAddress || asset.ipAddress)?.trim(); // tolerate stray spaces in saved addresses
+    const host = bmcHostOf(asset); // tolerate stray spaces in saved addresses
     if (!host) throw new NotFoundException('Asset has no BMC or IP address configured');
 
     // Private BMCs only through their DC agent: never a direct route from this server
