@@ -35,14 +35,26 @@ function compare<T>(
   text: (x: T) => string,
   swapped: (a: T, b: T) => boolean,
 ) {
+  // Parts that share a name (two DIMMs both called "DIMM 0" on ASRockRack, two HPE power supplies both
+  // "HpeServerPowerSupply") are told apart by their full description, so a different listing order is
+  // not a swap; a real exchange then reads as removed + added.
+  const count = new Map<string, number>();
+  for (const x of [...before, ...after]) {
+    const k = key(x);
+    if (k) count.set(k, (count.get(k) ?? 0) + 1);
+  }
+  const keyOf = (x: T) => {
+    const k = key(x);
+    return k && (count.get(k) ?? 0) > 2 ? `${k}|${text(x)}` : k;
+  };
   const prev = new Map<string, T>();
   for (const x of before) {
-    const k = key(x);
+    const k = keyOf(x);
     if (k) prev.set(k, x);
   }
   const seen = new Set<string>();
   for (const x of after) {
-    const k = key(x);
+    const k = keyOf(x);
     if (!k) continue;
     seen.add(k);
     const old = prev.get(k);

@@ -44,6 +44,22 @@ describe('inventory history', () => {
     expect(diffInventory(old, now)).toEqual([]);
   });
 
+  it('tells two parts with the same name apart by their description: a new listing order is not a swap', () => {
+    // ASRockRack 10.12.14.44 names both DIMMs "DIMM 0"; HPE names both power supplies "HpeServerPowerSupply"
+    const a = { ...dimm('DIMM 0', '181DC474', 64), id: 'dimm-a' };
+    const b = { ...dimm('DIMM 0', '17F7D74E', 64), id: 'dimm-b' };
+    expect(diffInventory(inv({ memory: [a, b] }), inv({ memory: [b, a] }))).toEqual([]);
+    // One of them really exchanged: removed + added, not a flip every six hours
+    const c = { ...dimm('DIMM 0', 'NEW00001', 64), id: 'dimm-c' };
+    const changes = diffInventory(inv({ memory: [a, b] }), inv({ memory: [a, c] }));
+    expect(changes.map((x) => x.action).sort()).toEqual(['added', 'removed']);
+    // A GPU that disappears is reported
+    const gpu = (id: string, slot: string) => ({ id, name: 'A100', manufacturer: 'NVIDIA', model: 'A100-SXM4-40GB', memoryGiB: 40, firmware: null, serialNumber: null, partNumber: null, slot, source: 'pcie' as const, health: 'OK', state: 'Enabled' });
+    expect(diffInventory(inv({ gpus: [gpu('g1', 'Slot 1'), gpu('g2', 'Slot 2')] }), inv({ gpus: [gpu('g1', 'Slot 1')] }))).toEqual([
+      expect.objectContaining({ component: 'GPU', action: 'removed', item: 'A100-SXM4-40GB' }),
+    ]);
+  });
+
   it('reports a motherboard swap', () => {
     const after = inv({ ...before, board: { ...before.board!, serialNumber: 'CN999' } });
     expect(diffInventory(before, after)).toEqual([expect.objectContaining({ component: 'Board', action: 'replaced' })]);
