@@ -176,7 +176,9 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 
 function health(r: R): HwHealth {
   const s = obj(r.Status);
-  return { health: str(s.HealthRollup) ?? str(s.Health), state: str(s.State) };
+  const h = str(s.HealthRollup) ?? str(s.Health);
+  // ASRockRack writes Health "N/A" on an empty PSU bay: that is no health, not a fault
+  return { health: h && /^n\/?a$/i.test(h) ? null : h, state: str(s.State) };
 }
 
 export function normalizeSystem(r: R): HwSystem {
@@ -357,13 +359,21 @@ export function normalizeNic(r: R): HwNic {
   };
 }
 
+/** Dell names the wattage only in the model ("PWR SPLY,750W,RDNT,DELTA") */
+export const wattsFromModel = (model: string | null): number | null => {
+  const m = model?.match(/(\d{3,4})\s*W\b/i);
+  return m ? Number(m[1]) : null;
+};
+
 export function normalizePowerSupply(r: R): HwPowerSupply {
+  const model = str(r.Model);
   return {
     ...health(r),
     name: str(r.Name) ?? str(r.MemberId),
-    model: str(r.Model),
+    model,
     manufacturer: str(r.Manufacturer),
-    capacityW: num(r.PowerCapacityWatts) ?? num(obj(r.InputRanges).OutputWattage),
+    // ASRockRack writes "0W" into an empty bay: no capacity
+    capacityW: num(r.PowerCapacityWatts) || num(obj(r.InputRanges).OutputWattage) || wattsFromModel(model),
     serialNumber: str(r.SerialNumber),
     firmware: str(r.FirmwareVersion),
   };

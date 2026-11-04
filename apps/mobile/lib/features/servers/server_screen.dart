@@ -251,7 +251,7 @@ class _HardwareTab extends ConsumerWidget {
             section('GPUs', list('gpus'), (g) => '${g['model'] ?? g['name'] ?? 'GPU'}${g['memoryGiB'] != null ? ' · ${g['memoryGiB']} GB' : ''}${g['slot'] != null ? ' · ${g['slot']}' : ''} · ${g['health'] ?? ''}'),
             section('Memory', list('memory'), (m) => '${m['slot'] ?? m['name'] ?? 'DIMM'} · ${m['sizeGB'] ?? m['capacityGB'] ?? '?'} GB ${m['type'] ?? ''}'),
             section('Drives', list('drives'), (dr) => '${dr['model'] ?? dr['name'] ?? 'Drive'} · ${dr['sizeGB'] ?? dr['capacityGB'] ?? '?'} GB · ${dr['health'] ?? dr['status'] ?? ''}'),
-            section('Power supplies', list('powerSupplies'), (p) => '${p['name'] ?? 'PSU'} · ${p['status'] ?? p['health'] ?? ''}'),
+            section('Power supplies', list('powerSupplies'), (p) => '${p['name'] ?? 'PSU'}${p['capacityW'] != null ? ' · ${p['capacityW']} W' : ''} · ${p['state'] == 'Absent' ? 'not detected by the BMC' : (p['health'] ?? '')}'),
             section('Network', list('network'), (n) => '${n['name'] ?? 'NIC'} · ${n['mac'] ?? ''}'),
             section('Firmware', list('firmware'), (f) => '${f['name'] ?? ''} ${f['version'] ?? ''}'),
             if (d['collectedAt'] != null) Text('Read from the server ${timeAgo(d['collectedAt'] as String?)}', style: TextStyle(fontSize: 12, color: c.mutedForeground)),

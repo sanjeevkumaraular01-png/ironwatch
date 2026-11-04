@@ -310,7 +310,9 @@ export class MonitoringProcessor extends WorkerHost {
       out.push({ metricType: classifyVoltage(v.Name ?? ''), name: v.Name ?? 'Voltage', value: v.ReadingVolts, unit: 'V', status: v.Status?.Health });
     }
     for (const p of s.powerControl ?? []) {
-      if (typeof p.PowerConsumedWatts !== 'number') continue;
+      // A BMC without a power meter (Giga Computing R113/MC62, ASRockRack ROMED8: no PMBus link to the
+      // PSUs) reports PowerConsumedWatts 0 with PowerCapacityWatts 65535; a running server never draws 0 W
+      if (typeof p.PowerConsumedWatts !== 'number' || p.PowerConsumedWatts <= 0) continue;
       out.push({ metricType: 'POWER_USAGE', name: p.Name ?? 'Power', value: p.PowerConsumedWatts, unit: 'W' });
     }
     return out;

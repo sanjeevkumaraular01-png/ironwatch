@@ -33,8 +33,8 @@ const SECTIONS: { key: Section; label: string; icon: typeof Cpu }[] = [
   { key: 'history', label: 'History', icon: History },
 ];
 
-function HealthBadge({ health, state }: { health: string | null; state?: string | null }) {
-  if (state === 'Absent') return <span className="text-xs text-muted-foreground">Empty</span>;
+function HealthBadge({ health, state, absentLabel = 'Empty' }: { health: string | null; state?: string | null; absentLabel?: string }) {
+  if (state === 'Absent') return <span className="text-xs text-muted-foreground">{absentLabel}</span>;
   const h = (health ?? '').toLowerCase();
   const cls =
     h === 'ok'
@@ -81,7 +81,7 @@ function problems(inv: HwInventory): string[] {
     ...inv.drives.filter((d) => d.failurePredicted).map((d) => `${d.name ?? d.id}: predicts its own failure (SMART) — replace soon`),
     ...inv.drives.filter((d) => bad(d.health)).map((d) => `${d.name ?? d.id}: ${d.health}`),
     ...inv.drives.filter((d) => d.lifeLeftPercent !== null && d.lifeLeftPercent <= 20).map((d) => `${d.name ?? d.id}: ${d.lifeLeftPercent}% life left`),
-    ...inv.powerSupplies.filter((p) => bad(p.health)).map((p) => `${p.name ?? 'Power supply'}: ${p.health}`),
+    ...inv.powerSupplies.filter((p) => p.state !== 'Absent' && bad(p.health)).map((p) => `${p.name ?? 'Power supply'}: ${p.health}`),
     ...inv.controllers.filter((c) => bad(c.health)).map((c) => `${c.model ?? c.id}: ${c.health}`),
   ];
 }
@@ -141,6 +141,11 @@ export function HardwareInventory({
   const totalDriveGB = inv.drives.reduce((n, d) => n + (d.capacityGB ?? 0), 0);
   const gpus = inv.gpus ?? [];
   const gpuGiB = gpus.reduce((n, g) => n + (g.memoryGiB ?? 0), 0);
+  const psus = inv.powerSupplies.filter((p) => p.state !== 'Absent');
+  // Every bay "Absent" on a server that is running: the BMC has no link to its power supplies (Giga Computing
+  // R113 / MC62, ASRockRack ROMED8 have no PMBus), it is not two empty bays
+  const psusUnseen = inv.powerSupplies.length > 0 && psus.length === 0;
+  const psuWatts = psus.find((p) => p.capacityW)?.capacityW ?? null;
   const issues = problems(inv);
   const failed = Object.keys(inv.errors ?? {});
   const counts: Record<Section, number | null> = {
@@ -231,8 +236,10 @@ export function HardwareInventory({
               value={inv.drives.length ? `${inv.drives.length} drive${inv.drives.length === 1 ? '' : 's'} · ${tb(totalDriveGB)}` : inv.errors?.storage ? 'Not readable' : 'None reported'}
               sub={inv.controllers.map((c) => c.model).filter(Boolean).join(', ') || (inv.drives.length || inv.errors?.storage ? '' : 'The BMC lists no drives')} />
             <SummaryTile icon={PlugZap} label="Power supplies" onClick={() => setSection('power')}
-              value={inv.powerSupplies.length ? `${inv.powerSupplies.length} × ${inv.powerSupplies[0].capacityW ?? '?'} W` : '—'}
-              sub={`${inv.powerSupplies.filter((p) => (p.health ?? '').toLowerCase() === 'ok').length} healthy`} />
+              value={psus.length ? `${psus.length} × ${psuWatts ? `${psuWatts} W` : 'PSU'}` : psusUnseen ? 'Not detected' : inv.errors?.power ? 'Not readable' : '—'}
+              sub={psus.length
+                ? `${psus.filter((p) => (p.health ?? '').toLowerCase() === 'ok').length} healthy` + (inv.powerSupplies.length > psus.length ? ` · ${inv.powerSupplies.length - psus.length} bay${inv.powerSupplies.length - psus.length === 1 ? '' : 's'} empty` : '')
+                : psusUnseen ? `${inv.powerSupplies.length} bays, none readable by the BMC` : ''} />
           </div>
 
           <dl className="grid gap-x-8 rounded-xl border border-border bg-card p-4 text-sm sm:grid-cols-2">
@@ -456,19 +463,28 @@ export function HardwareInventory({
       )}
 
       {section === 'power' && (
-        <Table head={['Power supply', 'Model', 'Capacity', 'Manufacturer', 'Serial', 'Firmware', 'Health']}>
-          {inv.powerSupplies.map((p, k) => (
-            <tr key={`${p.name}-${k}`}>
-              <td className={`${td} font-medium`}>{dash(p.name)}</td>
-              <td className={td}>{dash(p.model)}</td>
-              <td className={td}>{p.capacityW ? `${p.capacityW} W` : '—'}</td>
-              <td className={td}>{dash(p.manufacturer)}</td>
-              <td className={`${td} ${mono}`}>{dash(p.serialNumber)}</td>
-              <td className={`${td} ${mono}`}>{dash(p.firmware)}</td>
-              <td className={td}><HealthBadge health={p.health} state={p.state} /></td>
-            </tr>
-          ))}
-        </Table>
+        <div className="space-y-3">
+          {psusUnseen && (
+            <div className="rounded-lg border border-dashed border-border px-4 py-5 text-sm text-muted-foreground">
+              The BMC reports all {inv.powerSupplies.length} power-supply bays as empty{s?.powerState === 'On' ? ' although the server is powered on' : ''}.
+              On this board{[s?.manufacturer, s?.model].filter(Boolean).length ? ` (${[s?.manufacturer, s?.model].filter(Boolean).join(' ')})` : ''} the power supplies have no PMBus link to the BMC,
+              so their model, wattage and health cannot be read here. Power draw is not measured on it either.
+            </div>
+          )}
+          <Table head={['Power supply', 'Model', 'Capacity', 'Manufacturer', 'Serial', 'Firmware', 'Health']}>
+            {inv.powerSupplies.map((p, k) => (
+              <tr key={`${p.name}-${k}`}>
+                <td className={`${td} font-medium`}>{dash(p.name)}</td>
+                <td className={td}>{dash(p.model)}</td>
+                <td className={td}>{p.capacityW ? `${p.capacityW} W` : '—'}</td>
+                <td className={td}>{dash(p.manufacturer)}</td>
+                <td className={`${td} ${mono}`}>{dash(p.serialNumber)}</td>
+                <td className={`${td} ${mono}`}>{dash(p.firmware)}</td>
+                <td className={td}><HealthBadge health={p.health} state={p.state} absentLabel={psusUnseen ? 'Not detected' : 'Empty'} /></td>
+              </tr>
+            ))}
+          </Table>
+        </div>
       )}
 
       {section === 'firmware' && (

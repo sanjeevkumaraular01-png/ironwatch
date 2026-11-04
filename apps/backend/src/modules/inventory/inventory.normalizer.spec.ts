@@ -1,4 +1,4 @@
-import { dimmGiB, gpuFromPcie, isGpuDevice, isGpuProcessor, normalizeDrive, normalizeGpuProcessor, normalizeHpeDrive, normalizeHpeLogicalDrive, normalizeMemory, normalizeNic, normalizePcieDevice, normalizeSystem, pciId, summarizeMemory } from './inventory.normalizer';
+import { dimmGiB, gpuFromPcie, isGpuDevice, isGpuProcessor, normalizeDrive, normalizeGpuProcessor, normalizeHpeDrive, normalizeHpeLogicalDrive, normalizeMemory, normalizeNic, normalizePcieDevice, normalizePowerSupply, normalizeSystem, pciId, summarizeMemory, wattsFromModel } from './inventory.normalizer';
 
 describe('inventory normalizer', () => {
   it('reads an HPE iLO DIMM and an empty iLO slot', () => {
@@ -94,6 +94,26 @@ describe('HPE Smart Array (iLO 4/5 SmartStorage)', () => {
       controller: 'HPE Smart Array P408i-a SR Gen10',
       health: 'Warning',
     });
+  });
+});
+
+describe('power supplies', () => {
+  it('reads a Dell PSU whose wattage is only in the model name', () => {
+    // 10.12.14.11 (R730xd)
+    const psu = normalizePowerSupply({ MemberId: '0', Name: 'PS1 Status', Model: 'PWR SPLY,750W,RDNT,DELTA', Manufacturer: 'Dell', SerialNumber: 'CN1797254K3MDJ', FirmwareVersion: '00.24.6D', Status: { Health: 'OK', State: 'Enabled' } });
+    expect(psu).toMatchObject({ name: 'PS1 Status', capacityW: 750, manufacturer: 'Dell', health: 'OK', state: 'Enabled' });
+    expect(wattsFromModel('PWR SPLY,1600W,RDNT,FLX')).toBe(1600);
+    expect(wattsFromModel('HpeServerPowerSupply')).toBeNull();
+    expect(normalizePowerSupply({ Name: 'PS1', PowerCapacityWatts: 1100, Model: 'PWR SPLY,1100W,RDNT,DELTA' }).capacityW).toBe(1100);
+  });
+
+  it('keeps a bay the BMC cannot sense as Absent without inventing a fault', () => {
+    // Giga Computing R113-C10 (AMI MegaRAC 13.06.18): no model, no serial, State Absent
+    const giga = normalizePowerSupply({ MemberId: '0', Name: 'PS1_Status', Status: { State: 'Absent' } });
+    expect(giga).toMatchObject({ name: 'PS1_Status', model: null, capacityW: null, health: null, state: 'Absent' });
+    // ASRockRack ROMED8-2T: empty strings, "0W", Health "N/A"
+    const asrock = normalizePowerSupply({ MemberId: '0', Name: 'PSU1', Model: '', Manufacturer: '', SerialNumber: '', PowerCapacityWatts: '0W', Status: { Health: 'N/A', State: 'Absent' } });
+    expect(asrock).toMatchObject({ name: 'PSU1', model: null, manufacturer: null, serialNumber: null, capacityW: null, health: null, state: 'Absent' });
   });
 });
 

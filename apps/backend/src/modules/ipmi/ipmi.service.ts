@@ -156,7 +156,8 @@ export class IpmiService {
           powerState: system?.PowerState === 'On' ? 'on' : system?.PowerState === 'Off' ? 'off' : 'unknown',
           temperature: inlet?.ReadingCelsius,
           fanSpeeds: (sensors.fans ?? []).map((f) => f.Reading).filter((v): v is number => typeof v === 'number'),
-          powerConsumption: sensors.powerControl?.[0]?.PowerConsumedWatts,
+          // 0 W is a BMC without a power meter, not a reading
+          powerConsumption: sensors.powerControl?.[0]?.PowerConsumedWatts || undefined,
           lastUpdated: now,
         };
       } catch (redfishErr) {
@@ -255,7 +256,7 @@ export class IpmiService {
     for (const t of s.temperatures ?? []) if (typeof t.ReadingCelsius === 'number') out.push({ name: t.Name ?? 'Temp', value: `${t.ReadingCelsius}`, unit: 'degrees C', status: t.Status?.Health ?? 'ok' });
     for (const f of s.fans ?? []) if (typeof f.Reading === 'number') out.push({ name: f.Name ?? 'Fan', value: `${f.Reading}`, unit: f.ReadingUnits ?? 'RPM', status: f.Status?.Health ?? 'ok' });
     for (const v of s.voltages ?? []) if (typeof v.ReadingVolts === 'number') out.push({ name: v.Name ?? 'Voltage', value: `${v.ReadingVolts}`, unit: 'Volts', status: v.Status?.Health ?? 'ok' });
-    for (const p of s.powerControl ?? []) if (typeof p.PowerConsumedWatts === 'number') out.push({ name: p.Name ?? 'Power', value: `${p.PowerConsumedWatts}`, unit: 'Watts', status: 'ok' });
+    for (const p of s.powerControl ?? []) if (typeof p.PowerConsumedWatts === 'number' && p.PowerConsumedWatts > 0) out.push({ name: p.Name ?? 'Power', value: `${p.PowerConsumedWatts}`, unit: 'Watts', status: 'ok' });
     return out;
   }
 
