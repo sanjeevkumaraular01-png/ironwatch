@@ -89,6 +89,8 @@ describe('Automatic scans of managed IP blocks', () => {
     prisma.discoveryResult.findMany.mockResolvedValue([
       { id: 'r1', ipAddress: '10.12.14.21', detectedType: 'IDRAC', vendor: 'Dell', model: 'iDRAC9', rawData: { family: 'iDRAC', confidence: 'high', evidence: ['Redfish service root identifies itself as Dell iDRAC9'] } },
       { id: 'r2', ipAddress: '10.12.14.44', detectedType: 'BMC', vendor: null, model: null, rawData: { family: 'IPMI BMC', confidence: 'medium' } },
+      // Answers on HTTPS only: stays in the results as unknown, is not made a server
+      { id: 'r3', ipAddress: '10.12.14.200', detectedType: 'UNKNOWN', vendor: null, model: null, rawData: { family: null, confidence: 'low', evidence: ['answers on HTTPS'] } },
     ]);
     prisma.discoveryResult.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) => ({ id: where.id, jobId: 'j1', ipAddress: where.id === 'r1' ? '10.12.14.21' : '10.12.14.44', hostname: null, detectedType: where.id === 'r1' ? 'IDRAC' : 'BMC', vendor: where.id === 'r1' ? 'Dell' : null, model: where.id === 'r1' ? 'iDRAC9' : null, importedAssetId: null, rawData: where.id === 'r1' ? { family: 'iDRAC', confidence: 'high', evidence: ['Redfish service root identifies itself as Dell iDRAC9'] } : { family: 'IPMI BMC', confidence: 'medium' } }));
     // 10.12.14.44 is already a server in IronWatch
@@ -111,5 +113,7 @@ describe('Automatic scans of managed IP blocks', () => {
     const notice = notifications.notifyOrganization.mock.calls[0][1] as { title: string; message: string };
     expect(notice.title).toBe('1 new device found in 10.12.14.0/24');
     expect(notice.message).toContain('10.12.14.21 · iDRAC (Dell iDRAC9) · high confidence');
+    expect(notice.message).toContain('1 more host answered without identifying themselves');
+    expect(prisma.discoveryResult.findFirst).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'r3' }) }));
   });
 });

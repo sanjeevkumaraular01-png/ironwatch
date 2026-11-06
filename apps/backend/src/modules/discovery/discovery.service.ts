@@ -191,22 +191,30 @@ export class DiscoveryService {
       select: { id: true, ipAddress: true, detectedType: true, vendor: true, model: true, rawData: true },
     });
     const added: string[] = [];
+    let unknown = 0;
     for (const r of results) {
+      const raw = (r.rawData ?? {}) as { family?: string; confidence?: string };
+      // Only a device that identified itself (Redfish, IPMI, a telling name) is added by itself; a host that merely
+      // answers on 443 or 22 stays in the scan results as unknown, for a person to look at and import by hand
+      if (raw.confidence === 'low') {
+        unknown++;
+        continue;
+      }
       try {
         const out = (await this.importResult(r.id, job.organizationId)) as { alreadyExists?: boolean; alreadyImported?: boolean };
         if (out.alreadyExists || out.alreadyImported) continue;
-        const raw = (r.rawData ?? {}) as { family?: string; confidence?: string };
         added.push(`${r.ipAddress} · ${raw.family ?? r.detectedType ?? 'unknown'}${[r.vendor, r.model].filter(Boolean).length ? ` (${[r.vendor, r.model].filter(Boolean).join(' ')})` : ''}${raw.confidence ? ` · ${raw.confidence} confidence` : ''}`);
       } catch (err) {
         this.logger.warn(`Scan ${jobId}: ${r.ipAddress} not added: ${err instanceof Error ? err.message : err}`);
       }
     }
+    if (unknown) this.logger.log(`Scan ${jobId}: ${unknown} unknown host(s) in ${job.cidrRange} left in the scan results (nothing identified itself)`);
     if (!added.length) return;
     this.logger.log(`Scan ${jobId}: ${added.length} new device(s) in ${job.cidrRange} added to the inventory`);
     await this.notifications
       ?.notifyOrganization(job.organizationId, {
         title: `${added.length} new device${added.length === 1 ? '' : 's'} found in ${job.cidrRange}`,
-        message: `Added to Servers as discovered devices; open each one to add its login and details.\n${added.join('\n')}`,
+        message: `Added to Servers as discovered devices; open each one to add its login and details.\n${added.join('\n')}${unknown ? `\n${unknown} more host${unknown === 1 ? '' : 's'} answered without identifying themselves: see the scan results under Discovery.` : ''}`,
         severity: 'INFO',
         link: '/discovery',
         timestamp: new Date(),
