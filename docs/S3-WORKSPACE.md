@@ -34,7 +34,7 @@ What IronWatch talks to, all inside the docker network (nothing is published to 
 
 ## The lab node on the VPS
 
-`infrastructure/s3-lab/lab-up.sh` starts the lab: container `s3-lab` on the `nexusbmc_default` network, data in
+`infrastructure/s3-lab/lab-up.sh` starts the lab: container `s3-lab` on the backend's docker network (`nexusbmc_nexusbmc-network`, so the name resolves from IronWatch; the engine binds 0.0.0.0 inside the container), data in
 `~/s3-lab/data/a` (hdd) and `~/s3-lab/data/b` (ssd), keys generated once into `~/s3-lab/conf/s3.json` and
 `~/s3-lab/aws.env` (mode 600, never printed). Register it in IronWatch under S3 Workspace → Add node:
 
