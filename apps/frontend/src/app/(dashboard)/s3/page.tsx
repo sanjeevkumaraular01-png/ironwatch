@@ -8,6 +8,7 @@ import { ArrowRight, BarChart3, Database, DatabaseBackup, HardDrive, KeyRound, L
 import { apiDelete, apiGet, apiPost } from '@/lib/api';
 import { errText, Field, inputCls, Modal, UsageBar, useIsAdmin } from '@/components/locations/locations-shared';
 import { ago, fmtBytes, S3Bucket, S3Node, StateBadge } from '@/components/s3/s3-shared';
+import { InstallNode } from '@/components/s3/install-node';
 
 interface Overview {
   nodes: number;
@@ -24,8 +25,9 @@ export default function S3Page() {
   const admin = useIsAdmin();
   const [creating, setCreating] = useState(false);
   const [addingNode, setAddingNode] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const { data: ov } = useQuery({ queryKey: ['s3-overview'], queryFn: () => apiGet<Overview>('/s3/overview'), refetchInterval: 60_000, enabled: admin });
-  const { data: nodes, isLoading: nodesLoading, isError } = useQuery({ queryKey: ['s3-nodes'], queryFn: () => apiGet<S3Node[]>('/s3/nodes'), refetchInterval: 60_000, enabled: admin });
+  const { data: nodes, isLoading: nodesLoading, isError } = useQuery({ queryKey: ['s3-nodes'], queryFn: () => apiGet<S3Node[]>('/s3/nodes'), refetchInterval: (q) => ((q.state.data as S3Node[] | undefined)?.some((n) => n.installState === 'INSTALLING') ? 3_000 : 60_000), enabled: admin });
   const { data: buckets, isLoading: bucketsLoading } = useQuery({ queryKey: ['s3-buckets'], queryFn: () => apiGet<S3Bucket[]>('/s3/buckets'), refetchInterval: 60_000 });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['s3-overview'] });
@@ -85,8 +87,11 @@ export default function S3Page() {
               <Link href="/s3/keys" className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
                 <KeyRound className="h-4 w-4" /> Access keys
               </Link>
+              <button onClick={() => setInstalling(true)} className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
+                <Server className="h-4 w-4" /> Install on a VPS
+              </button>
               <button onClick={() => setAddingNode(true)} className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
-                <Server className="h-4 w-4" /> Add node
+                <Plus className="h-4 w-4" /> Add existing node
               </button>
               <button onClick={() => setCreating(true)} disabled={!nodes?.length} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50">
                 <Plus className="h-4 w-4" /> Create bucket
@@ -137,7 +142,22 @@ export default function S3Page() {
                     </span>
                   )}
                 </div>
-                {n.lastError && <p className="mt-1 text-xs text-red-400">{n.lastError}</p>}
+                {n.lastError && n.installState !== 'INSTALLING' && <p className="mt-1 text-xs text-red-400">{n.lastError}</p>}
+                {n.installState && (
+                  <div className={`mt-2 rounded-lg border px-3 py-2 text-xs ${n.installState === 'FAILED' ? 'border-red-500/40 bg-red-500/5' : n.installState === 'INSTALLING' ? 'border-sky-500/40 bg-sky-500/5' : 'border-border bg-muted/30'}`}>
+                    <p className="font-medium">
+                      {n.installState === 'INSTALLING' ? 'Installing through the DC agent…' : n.installState === 'READY' ? 'Installed through the DC agent' : 'Install failed'}
+                      {n.dataDirs?.length ? <span className="font-normal text-muted-foreground"> · data in {n.dataDirs.map((d) => `${d.path} (${d.diskType})`).join(', ')}</span> : null}
+                    </p>
+                    {(n.installState === 'INSTALLING' || n.installState === 'FAILED') && (
+                      <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-muted-foreground">
+                        {(n.installLog ?? []).slice(-8).map((l, i) => (
+                          <li key={i} className={l.level === 'error' ? 'text-red-400' : ''}>{new Date(l.at).toLocaleTimeString()} {l.step}: {l.message}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
                 <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                   {n.targets.length === 0 && <p className="text-xs text-muted-foreground">No disks read yet; the master address may be missing.</p>}
                   {n.targets.map((t) => {
@@ -224,6 +244,7 @@ export default function S3Page() {
 
       {creating && nodes && <CreateBucket nodes={nodes} onClose={() => setCreating(false)} onDone={refresh} />}
       {addingNode && <AddNode onClose={() => setAddingNode(false)} onDone={refresh} />}
+      {installing && <InstallNode onClose={() => setInstalling(false)} onStarted={refresh} />}
     </div>
   );
 }

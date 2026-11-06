@@ -33,6 +33,25 @@ What IronWatch talks to, all inside the docker network (nothing is published to 
 | `http://<node>:8888` | filer: `/etc/seaweedfs/filer.conf` (bucket → disk pins, written by HTTP PUT) |
 | `http://<node>:9333` | master `/dir/status`: volume servers; each volume server's `/status`: disks and bytes per bucket |
 
+## Installing a node through the DC agent
+
+S3 Workspace → **Install on a VPS**: pick an online DC agent that runs with `STORAGE_NODE=1` (agent 1.4+),
+**Check machine** (preflight: OS, CPUs, memory, mounted filesystems with free space and whether the disk spins,
+free engine ports, clock sync, systemd or not), choose the directories the engine stores data in (each gets a
+disk tag: a bucket is pinned to a tag), name the node, **Install engine**. The agent then downloads the pinned
+release (`ENGINE_RELEASE` in `s3-install.ts`: SeaweedFS 4.50, sha256 pinned), verifies it, writes the identity
+IronWatch generated (kept encrypted in IronWatch, shown nowhere), starts the engine on 127.0.0.1 (systemd unit
+`ironwatch-seaweed` when the agent is root on a systemd host, otherwise as a supervised child of the agent that
+comes back with it), and IronWatch connects through the agent's tunnel, runs a smoke test (bucket, 1 object
+written, read back and compared, deleted) and registers the node READY. Every step is on the node tile. A
+second install on the same agent keeps the data and rewrites the config with a new admin key.
+
+Blockers (install refused): not x86-64 Linux, under 1 GB RAM, engine ports already in use by something else, no
+writable filesystem with 2 GB free. Warnings: no systemd for the agent, clock not synchronised.
+
+Until the public endpoint exists, such a node is reachable only through IronWatch (file manager, backups, keys
+work; presigned URLs do not).
+
 ## The lab node on the VPS
 
 `infrastructure/s3-lab/lab-up.sh` starts the lab: container `s3-lab` on the backend's docker network (`nexusbmc_nexusbmc-network`, so the name resolves from IronWatch; the engine binds 0.0.0.0 inside the container), data in

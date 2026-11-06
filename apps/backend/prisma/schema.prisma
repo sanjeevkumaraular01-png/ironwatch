@@ -1797,6 +1797,11 @@ model S3Node {
   probedAt       DateTime?
   // What was last announced about this node, so a notice goes out once per change: { offline, probe, "disk:ssd" }
   announced      Json     @default("{}")
+  // Installed through the node's DC agent: NONE (registered by hand) | INSTALLING | READY | FAILED, with the steps
+  installState   String?
+  installLog     Json     @default("[]")
+  // The directories (mounted filesystems) the engine stores data in, each with its disk tag
+  dataDirs       Json     @default("[]")
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 

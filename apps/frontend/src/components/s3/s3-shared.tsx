@@ -21,6 +21,11 @@ export interface S3Node {
   lastError: string | null;
   probeState: string | null;
   probeError: string | null;
+  /** Installed through a DC agent: INSTALLING | READY | FAILED (null = registered by hand) */
+  installState: string | null;
+  installLog: Array<{ at: string; step: string; message: string; level?: string }>;
+  dataDirs: Array<{ path: string; diskType: string }>;
+  agentId: string | null;
   targets: S3Target[];
   buckets: number;
   keys: number;

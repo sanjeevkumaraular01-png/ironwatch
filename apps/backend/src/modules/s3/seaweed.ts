@@ -7,7 +7,9 @@ import { CreateBucketCommand, DeleteBucketCommand, DeleteObjectsCommand, GetObje
 import { CreateAccessKeyCommand, CreateUserCommand, DeleteAccessKeyCommand, DeleteUserCommand, DeleteUserPolicyCommand, IAMClient, ListAccessKeysCommand, PutUserPolicyCommand } from '@aws-sdk/client-iam';
 import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import axios from 'axios';
+import type * as http from 'http';
 import type { Readable } from 'stream';
 
 export const GRANT_ACTIONS = ['Read', 'Write', 'List', 'Tagging'] as const;
@@ -127,6 +129,11 @@ export async function listAllObjects(client: S3Client, bucket: string, prefix: s
   return out;
 }
 
+/** How to reach the node: through a DC agent's tunnel (plain HTTP sockets relayed to the agent's machine) */
+export interface EngineTransport {
+  httpAgent: http.Agent;
+}
+
 export interface ObjectListing {
   folders: string[];
   files: Array<{ key: string; size: number; lastModified: Date | null; etag: string | null }>;
@@ -137,12 +144,14 @@ export interface ObjectListing {
 export class SeaweedEngine {
   readonly s3: S3Client;
   private iam: IAMClient | null;
-  private readonly http = axios.create({ timeout: 15_000, validateStatus: () => true, proxy: false });
+  private readonly http;
 
-  constructor(readonly node: NodeAccess) {
+  constructor(readonly node: NodeAccess, transport?: EngineTransport) {
     const credentials = { accessKeyId: node.accessKey, secretAccessKey: node.secretKey };
-    this.s3 = new S3Client({ endpoint: node.s3Url, region: 'us-east-1', credentials, forcePathStyle: true });
-    this.iam = node.iamUrl ? new IAMClient({ endpoint: node.iamUrl, region: 'us-east-1', credentials }) : null;
+    const requestHandler = transport ? new NodeHttpHandler({ httpAgent: transport.httpAgent, connectionTimeout: 10_000, requestTimeout: 120_000 }) : undefined;
+    this.s3 = new S3Client({ endpoint: node.s3Url, region: 'us-east-1', credentials, forcePathStyle: true, ...(requestHandler && { requestHandler }) });
+    this.iam = node.iamUrl ? new IAMClient({ endpoint: node.iamUrl, region: 'us-east-1', credentials, ...(requestHandler && { requestHandler }) }) : null;
+    this.http = axios.create({ timeout: 15_000, validateStatus: () => true, proxy: false, ...(transport && { httpAgent: transport.httpAgent }) });
   }
 
   // ── Buckets and objects ────────────────────────────────────────────────────
@@ -245,6 +254,7 @@ export class SeaweedEngine {
    * the node's public endpoint (what S3 clients use), not the address IronWatch uses internally.
    */
   async presignGet(publicEndpoint: string, bucket: string, key: string, seconds: number, fileName?: string): Promise<string> {
+    // Signed for the public endpoint; nothing is sent, so no transport is needed
     const client = new S3Client({ endpoint: publicEndpoint, region: 'us-east-1', credentials: { accessKeyId: this.node.accessKey, secretAccessKey: this.node.secretKey }, forcePathStyle: true });
     return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key, ...(fileName && { ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}` }) }), { expiresIn: Math.min(Math.max(seconds, 60), 7 * 86_400) });
   }

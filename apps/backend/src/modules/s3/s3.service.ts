@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
 import { Tracked } from '../../common/ops/ops-registry';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { AuditService } from '../audit/audit.service';
 import { S3OpsService } from './s3-ops.service';
 import { allowed, bucketActions, canListFiles, canOpen, isS3Admin, S3Actor, UserGrant, visibleFolders } from './s3-access';
@@ -47,7 +48,7 @@ export class S3Service {
   private refreshing = false;
 
   /** How a node's engine client is made; tests replace it with a fake */
-  engineFactory: (n: ConstructorParameters<typeof SeaweedEngine>[0]) => SeaweedEngine = (n) => new SeaweedEngine(n);
+  engineFactory: (n: ConstructorParameters<typeof SeaweedEngine>[0], transport?: ConstructorParameters<typeof SeaweedEngine>[1]) => SeaweedEngine = (n, t) => new SeaweedEngine(n, t);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -55,6 +56,7 @@ export class S3Service {
     private readonly audit: AuditService,
     config: ConfigService,
     private readonly ops?: S3OpsService,
+    private readonly tunnel?: AgentTunnelService,
   ) {
     this.encKey = config.get<string>('ENCRYPTION_KEY') ?? '';
   }
@@ -80,8 +82,10 @@ export class S3Service {
     return n;
   }
 
-  private engine(n: { s3Url: string; iamUrl: string | null; filerUrl: string; masterUrl: string | null; adminAccessKey: string; adminSecretKey: string }) {
-    return this.engineFactory({ s3Url: n.s3Url, iamUrl: n.iamUrl, filerUrl: n.filerUrl, masterUrl: n.masterUrl, accessKey: n.adminAccessKey, secretKey: EncryptionUtil.decrypt(n.adminSecretKey, this.encKey) });
+  private engine(n: { s3Url: string; iamUrl: string | null; filerUrl: string; masterUrl: string | null; adminAccessKey: string; adminSecretKey: string; agentId?: string | null }) {
+    // A node installed through a DC agent listens on its own 127.0.0.1: every byte goes through that agent
+    const transport = n.agentId && this.tunnel ? { httpAgent: this.tunnel.httpAgentFor(n.agentId) } : undefined;
+    return this.engineFactory({ s3Url: n.s3Url, iamUrl: n.iamUrl, filerUrl: n.filerUrl, masterUrl: n.masterUrl, accessKey: n.adminAccessKey, secretKey: EncryptionUtil.decrypt(n.adminSecretKey, this.encKey) }, transport);
   }
 
   async nodes(orgId: string) {

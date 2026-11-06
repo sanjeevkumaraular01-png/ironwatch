@@ -10,6 +10,7 @@ import { createReadStream, promises as fs } from 'fs';
 import { S3Service } from './s3.service';
 import { S3OpsService } from './s3-ops.service';
 import { S3BackupService } from './s3-backup.service';
+import { S3InstallService } from './s3-install.service';
 import { GRANT_ACTIONS } from './seaweed';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -78,6 +79,19 @@ class BackupPatchDto {
 class RestoreDto {
   @IsOptional() @IsString() @MaxLength(512) prefix?: string;
 }
+class PreflightDto {
+  @IsString() @IsNotEmpty() @MaxLength(40) agentId: string;
+}
+class DataDirDto {
+  @IsString() @IsNotEmpty() @MaxLength(255) path: string;
+  @IsString() @IsNotEmpty() @MaxLength(16) diskType: string;
+}
+class InstallDto {
+  @IsString() @IsNotEmpty() @MaxLength(40) agentId: string;
+  @IsString() @MaxLength(60) name: string;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(8) @ValidateNested({ each: true }) @Type(() => DataDirDto) dataDirs: DataDirDto[];
+  @IsOptional() @IsString() @MaxLength(200) endpoint?: string | null;
+}
 class ShareDto {
   @IsString() @IsNotEmpty() @MaxLength(1024) key: string;
   @IsOptional() @IsInt() @Min(1) @Max(720) expiresInHours?: number;
@@ -96,6 +110,7 @@ export class S3Controller {
     private readonly s3: S3Service,
     private readonly ops: S3OpsService,
     private readonly backups: S3BackupService,
+    private readonly installer: S3InstallService,
   ) {}
 
   @Get('overview')
@@ -126,6 +141,27 @@ export class S3Controller {
     await this.s3.nodes(orgId); // access check
     await this.s3.refreshNode(id);
     return { refreshed: true };
+  }
+
+  @Post('install/preflight')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: "What the machine behind a DC agent looks like (disks, memory, ports) and whether the engine can go there" })
+  preflight(@OrganizationId() orgId: string, @Body() dto: PreflightDto, @CurrentUser() user: JwtPayload) {
+    return this.installer.preflight(orgId, dto.agentId, user);
+  }
+
+  @Post('install')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Install the engine on the machine behind a DC agent (STORAGE_NODE=1) and register it as a node' })
+  install(@OrganizationId() orgId: string, @Body() dto: InstallDto, @CurrentUser() user: JwtPayload) {
+    return this.installer.install(orgId, dto, user);
+  }
+
+  @Get('nodes/:id/engine')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: "The agent's view of an installed engine: version, supervisor, running" })
+  engineStatus(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.installer.status(orgId, id, user);
   }
 
   @Delete('nodes/:id')

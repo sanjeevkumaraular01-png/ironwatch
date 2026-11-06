@@ -7,7 +7,7 @@ import { Duplex } from 'stream';
  * Each channel is one TCP connection the agent opened inside its data center.
  */
 export type ControlMessage =
-  | { t: 'hello'; token: string; version?: string; hostname?: string; networks?: string[]; ports?: number[] }
+  | { t: 'hello'; token: string; version?: string; hostname?: string; networks?: string[]; ports?: number[]; storage?: boolean }
   | { t: 'welcome'; agentId: string; name: string; heartbeatSec?: number }
   // Application-level heartbeat from the agent (WebSocket ping/pong covers the other direction)
   | { t: 'ping'; ts?: number }
@@ -20,7 +20,11 @@ export type ControlMessage =
   | { t: 'probe-result'; id: number; ok: boolean; ms?: number; msg?: string }
   // Agent 1.3+: the ARP cache of the machine the agent runs on, limited to its ALLOW_NETWORKS
   | { t: 'arp'; id: number }
-  | { t: 'arp-result'; id: number; ok: boolean; entries?: Array<{ ip: string; mac: string; dev?: string }>; msg?: string };
+  | { t: 'arp-result'; id: number; ok: boolean; entries?: Array<{ ip: string; mac: string; dev?: string }>; msg?: string }
+  // Agent 1.4+ with STORAGE_NODE=1: fixed storage operations (preflight, install, status), progress while they run
+  | { t: 'storage'; id: number; op: string; args?: Record<string, unknown> }
+  | { t: 'storage-progress'; id: number; step: string; message: string }
+  | { t: 'storage-result'; id: number; ok: boolean; data?: unknown; msg?: string };
 
 export function dataFrame(ch: number, payload: Buffer): Buffer {
   const head = Buffer.allocUnsafe(4);

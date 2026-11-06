@@ -4,6 +4,7 @@ import { Interval } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { Tracked } from '../../common/ops/ops-registry';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -25,13 +26,14 @@ export class S3OpsService {
   private running = false;
 
   /** How a node's engine client is made; tests replace it with a fake */
-  engineFactory: (n: ConstructorParameters<typeof SeaweedEngine>[0]) => SeaweedEngine = (n) => new SeaweedEngine(n);
+  engineFactory: (n: ConstructorParameters<typeof SeaweedEngine>[0], transport?: ConstructorParameters<typeof SeaweedEngine>[1]) => SeaweedEngine = (n, t) => new SeaweedEngine(n, t);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: AccessService,
     private readonly notifications: NotificationsService,
     config: ConfigService,
+    private readonly tunnel?: AgentTunnelService,
   ) {
     this.encKey = config.get<string>('ENCRYPTION_KEY') ?? '';
   }
@@ -51,12 +53,14 @@ export class S3OpsService {
     }
   }
 
-  async checkNode(n: { id: string; organizationId: string; name: string; state: string; lastError: string | null; announced: Prisma.JsonValue; s3Url: string; iamUrl: string | null; filerUrl: string; masterUrl: string | null; adminAccessKey: string; adminSecretKey: string; targets: Array<{ name: string; diskType: string; capacityBytes: bigint | null; usedBytes: bigint | null }> }) {
+  async checkNode(n: { id: string; organizationId: string; name: string; state: string; lastError: string | null; announced: Prisma.JsonValue; s3Url: string; iamUrl: string | null; filerUrl: string; masterUrl: string | null; adminAccessKey: string; adminSecretKey: string; agentId?: string | null; installState?: string | null; targets: Array<{ name: string; diskType: string; capacityBytes: bigint | null; usedBytes: bigint | null }> }) {
     let probeState = 'OK';
     let probeError: string | null = null;
+    if (n.installState === 'INSTALLING') return { probeState: 'SKIPPED', notices: 0 }; // not there yet
     if (n.state !== 'OFFLINE') {
       try {
-        await this.engineFactory({ s3Url: n.s3Url, iamUrl: n.iamUrl, filerUrl: n.filerUrl, masterUrl: n.masterUrl, accessKey: n.adminAccessKey, secretKey: EncryptionUtil.decrypt(n.adminSecretKey, this.encKey) }).listBuckets();
+        const transport = n.agentId && this.tunnel ? { httpAgent: this.tunnel.httpAgentFor(n.agentId) } : undefined;
+        await this.engineFactory({ s3Url: n.s3Url, iamUrl: n.iamUrl, filerUrl: n.filerUrl, masterUrl: n.masterUrl, accessKey: n.adminAccessKey, secretKey: EncryptionUtil.decrypt(n.adminSecretKey, this.encKey) }, transport).listBuckets();
       } catch (err) {
         probeState = 'FAIL';
         probeError = err instanceof Error ? err.message : String(err);

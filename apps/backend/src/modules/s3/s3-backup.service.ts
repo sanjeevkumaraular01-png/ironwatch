@@ -6,6 +6,7 @@ import { ListBucketsCommand, S3Client } from '@aws-sdk/client-s3';
 import type { Queue } from 'bullmq';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Tracked } from '../../common/ops/ops-registry';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -45,7 +46,7 @@ export class S3BackupService {
   private readonly encKey: string;
 
   /** How clients are made; tests replace them with fakes */
-  engineFactory: (n: ConstructorParameters<typeof SeaweedEngine>[0]) => SeaweedEngine = (n) => new SeaweedEngine(n);
+  engineFactory: (n: ConstructorParameters<typeof SeaweedEngine>[0], transport?: ConstructorParameters<typeof SeaweedEngine>[1]) => SeaweedEngine = (n, t) => new SeaweedEngine(n, t);
   destFactory: (d: { endpoint: string; region: string; accessKey: string; secretKey: string; pathStyle: boolean }) => S3Client = (d) =>
     new S3Client({ endpoint: d.endpoint, region: d.region, credentials: { accessKeyId: d.accessKey, secretAccessKey: d.secretKey }, forcePathStyle: d.pathStyle });
   /** How objects are listed on either side; tests replace it */
@@ -57,6 +58,7 @@ export class S3BackupService {
     private readonly notifications: NotificationsService,
     @InjectQueue('s3-backup') private readonly queue: Queue,
     config: ConfigService,
+    private readonly tunnel?: AgentTunnelService,
   ) {
     this.encKey = config.get<string>('ENCRYPTION_KEY') ?? '';
   }
@@ -180,7 +182,7 @@ export class S3BackupService {
     const run = await this.prisma.s3BackupRun.findUnique({ where: { id: data.runId } });
     if (!run || run.status !== 'RUNNING') return;
     const n = b.bucket.node;
-    const engine = this.engineFactory({ s3Url: n.s3Url, iamUrl: n.iamUrl, filerUrl: n.filerUrl, masterUrl: n.masterUrl, accessKey: n.adminAccessKey, secretKey: EncryptionUtil.decrypt(n.adminSecretKey, this.encKey) });
+    const engine = this.engineFactory({ s3Url: n.s3Url, iamUrl: n.iamUrl, filerUrl: n.filerUrl, masterUrl: n.masterUrl, accessKey: n.adminAccessKey, secretKey: EncryptionUtil.decrypt(n.adminSecretKey, this.encKey) }, n.agentId && this.tunnel ? { httpAgent: this.tunnel.httpAgentFor(n.agentId) } : undefined);
     const dest = this.destFactory({ endpoint: b.destEndpoint, region: b.destRegion, accessKey: b.destAccessKey, secretKey: EncryptionUtil.decrypt(b.destSecretKey, this.encKey), pathStyle: b.destPathStyle });
     const prefix = (data.prefix ?? '').replace(/^\/+/, '');
     let scanned = 0;

@@ -9,11 +9,11 @@ import { dataFrame, parseDataFrame } from './agent-channel';
 const TOKEN = 'iwa_test-token';
 
 /** Minimal agent: same protocol as agent/ironwatch-agent.mjs, relaying to real TCP sockets. */
-function runFakeAgent(url: string, token = TOKEN, ports?: number[], arp?: Array<{ ip: string; mac: string; dev: string }>) {
+function runFakeAgent(url: string, token = TOKEN, ports?: number[], arp?: Array<{ ip: string; mac: string; dev: string }>, storage = false) {
   const ws = new WebSocket(url);
   const socks = new Map<number, net.Socket>();
   const welcomed = new Promise<void>((resolve, reject) => {
-    ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', token, version: 'test', hostname: 'dc1', networks: ['127.0.0.0/8'], ...(ports && { ports }) })));
+    ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', token, version: 'test', hostname: 'dc1', networks: ['127.0.0.0/8'], ...(ports && { ports }), storage })));
     ws.on('close', (code) => reject(new Error(`closed ${code}`)));
     ws.on('message', (data: Buffer, isBinary: boolean) => {
       if (isBinary) {
@@ -51,6 +51,14 @@ function runFakeAgent(url: string, token = TOKEN, ports?: number[], arp?: Array<
         s.once('error', () => ws.send(JSON.stringify({ t: 'probe-result', id: msg.id, ok: false })));
       }
       if (msg.t === 'arp' && arp) ws.send(JSON.stringify({ t: 'arp-result', id: msg.id, ok: true, entries: arp }));
+      if (msg.t === 'storage' && storage) {
+        if (msg.op === 'preflight') ws.send(JSON.stringify({ t: 'storage-result', id: msg.id, ok: true, data: { cpus: 4, mounts: [{ path: '/' }] } }));
+        else if (msg.op === 'install') {
+          ws.send(JSON.stringify({ t: 'storage-progress', id: msg.id, step: 'download', message: `SeaweedFS ${msg.args.version}` }));
+          ws.send(JSON.stringify({ t: 'storage-progress', id: msg.id, step: 'service', message: 'started' }));
+          ws.send(JSON.stringify({ t: 'storage-result', id: msg.id, ok: true, data: { version: msg.args.version, supervisor: 'agent' } }));
+        } else ws.send(JSON.stringify({ t: 'storage-result', id: msg.id, ok: false, msg: `unknown storage operation "${msg.op}"` }));
+      }
     });
   });
   return { ws, welcomed, stop: () => (socks.forEach((s) => s.destroy()), ws.close()) };
@@ -134,6 +142,26 @@ describe('AgentTunnelService', () => {
     old.stop();
     await new Promise((r) => setTimeout(r, 100));
     await expect(tunnel.readArp('agent1')).resolves.toBeNull(); // offline
+  });
+
+  it('runs the fixed storage operations of a storage-node agent, with progress, and refuses other agents', async () => {
+    const plain = runFakeAgent(wsUrl);
+    await plain.welcomed;
+    expect(tunnel.agentStorage('agent1')).toBe(false);
+    await expect(tunnel.storageRequest('agent1', 'preflight', {}, 1000)).rejects.toThrow('not a storage node');
+    plain.stop();
+    await new Promise((r) => setTimeout(r, 100));
+
+    const node = runFakeAgent(wsUrl, TOKEN, undefined, undefined, true);
+    await node.welcomed;
+    expect(tunnel.agentStorage('agent1')).toBe(true);
+    await expect(tunnel.storageRequest('agent1', 'preflight', {}, 2000)).resolves.toEqual({ cpus: 4, mounts: [{ path: '/' }] });
+    const progress: string[] = [];
+    await expect(tunnel.storageRequest('agent1', 'install', { version: '4.50' }, 2000, (step, message) => progress.push(`${step}: ${message}`))).resolves.toEqual({ version: '4.50', supervisor: 'agent' });
+    expect(progress).toEqual(['download: SeaweedFS 4.50', 'service: started']);
+    await expect(tunnel.storageRequest('agent1', 'format-disk', {}, 2000)).rejects.toThrow('unknown storage operation');
+    node.stop();
+    await new Promise((r) => setTimeout(r, 100));
   });
 
   it('audits rejected, connected and disconnected agents', async () => {

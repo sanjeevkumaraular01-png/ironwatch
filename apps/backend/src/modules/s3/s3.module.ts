@@ -7,6 +7,7 @@ import { AuditModule } from '../audit/audit.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { S3BackupProcessor } from './s3-backup.processor';
 import { S3BackupService } from './s3-backup.service';
+import { S3InstallService } from './s3-install.service';
 import { S3OpsService } from './s3-ops.service';
 import { S3Controller } from './s3.controller';
 import { S3ShareController } from './s3-share.controller';
@@ -25,7 +26,7 @@ import { S3Service } from './s3.service';
     }),
   ],
   controllers: [S3Controller, S3ShareController],
-  providers: [S3Service, S3OpsService, S3BackupService, S3BackupProcessor],
+  providers: [S3Service, S3OpsService, S3BackupService, S3BackupProcessor, S3InstallService],
   exports: [S3Service],
 })
 export class S3Module {}
