@@ -90,6 +90,10 @@ What IronWatch talks to, all inside the docker network (nothing is published to 
 - Two disks: a bucket pinned to `ssd` writes only `/data/b`, one pinned to `hdd` only `/data/a`.
 - IAM API: create-user, create-access-key, put-user-policy (prefix-scoped), reads inside the prefix, refused
   outside it, refused to write, refused another bucket, delete-access-key refused within seconds: 10 / 10.
+- Backup drill (2026-11-06, M4 live): bucket `on-hdd` (3 objects, 3.2 MB) backed up by the scheduler to a second
+  engine (`s3-lab-dest`, container on the same VPS standing in for an off-site target) in one run; one object
+  deleted from the bucket; a restore through the real `S3BackupService.execute()` copied exactly that object back
+  (1 copied, 2 unchanged) with the same size.
 - Writing identities through the filer file `/etc/iam/identity.json` does **not** work on 4.x (the engine moved
   to `/etc/iam/identities/`); the IAM API is the supported way and the one IronWatch uses.
 
