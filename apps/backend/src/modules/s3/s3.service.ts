@@ -153,13 +153,15 @@ export class S3Service {
           usage.set(b, { bytes: cur.bytes + u.bytes, files: cur.files + u.files });
         }
       }
-      const known = await this.prisma.s3Bucket.findMany({ where: { nodeId: id }, select: { id: true, name: true, state: true } });
-      const knownNames = new Set(known.map((b) => b.name));
+      const before = await this.prisma.s3Bucket.findMany({ where: { nodeId: id }, select: { name: true } });
+      const knownNames = new Set(before.map((b) => b.name));
       for (const name of names) {
         if (knownNames.has(name)) continue;
         await this.prisma.s3Bucket.create({ data: { organizationId: n.organizationId, nodeId: id, name, state: 'ACTIVE' } });
         this.logger.log(`Node ${n.name}: adopted bucket "${name}" that exists on the engine`);
       }
+      // Sizes for every bucket, the adopted ones included
+      const known = await this.prisma.s3Bucket.findMany({ where: { nodeId: id }, select: { id: true, name: true, state: true } });
       for (const b of known) {
         const u = usage.get(b.name);
         const gone = !names.includes(b.name) && b.state !== 'CREATING' && b.state !== 'DELETING';
