@@ -16,6 +16,9 @@ interface Listing {
   folders: string[];
   files: Array<{ key: string; size: number; lastModified: string | null; etag: string | null }>;
   nextToken: string | null;
+  /** What the signed-in person may do right here */
+  can: { read: boolean; write: boolean };
+  actions: string[];
 }
 
 const base = (key: string) => key.replace(/\/$/, '').split('/').pop() ?? key;
@@ -111,18 +114,23 @@ export default function BucketPage() {
           ))}
         </nav>
         <div className="flex flex-wrap gap-2">
-          {selected.size > 0 && (
+          {!data.can.write && <span className="self-center text-xs text-muted-foreground">{data.can.read ? 'Read only here' : 'Open a folder you were given'}</span>}
+          {data.can.write && selected.size > 0 && (
             <button onClick={() => confirm(`Delete ${selected.size} item${selected.size === 1 ? '' : 's'}? Folders are deleted with everything in them.`) && remove.mutate([...selected])} className="inline-flex items-center gap-2 rounded-lg border border-red-500/40 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10">
               <Trash2 className="h-4 w-4" /> Delete {selected.size}
             </button>
           )}
-          <button onClick={() => setNewFolder(true)} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">
-            <FolderPlus className="h-4 w-4" /> New folder
-          </button>
-          <input ref={fileInput} type="file" multiple className="hidden" onChange={(e) => upload(e.target.files)} />
-          <button onClick={() => fileInput.current?.click()} disabled={!!uploading} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} {uploading ? `Uploading ${uploading}…` : 'Upload'}
-          </button>
+          {data.can.write && (
+            <>
+              <button onClick={() => setNewFolder(true)} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">
+                <FolderPlus className="h-4 w-4" /> New folder
+              </button>
+              <input ref={fileInput} type="file" multiple className="hidden" onChange={(e) => upload(e.target.files)} />
+              <button onClick={() => fileInput.current?.click()} disabled={!!uploading} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+                {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} {uploading ? `Uploading ${uploading}…` : 'Upload'}
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -143,7 +151,7 @@ export default function BucketPage() {
             )}
             {data.folders.map((f) => (
               <tr key={f} className="border-b border-border/60 last:border-0 hover:bg-muted/30">
-                <td className="px-3 py-2"><input type="checkbox" checked={selected.has(f)} onChange={() => toggle(f)} className="accent-primary" aria-label={`Select ${base(f)}`} /></td>
+                <td className="px-3 py-2">{data.can.write && <input type="checkbox" checked={selected.has(f)} onChange={() => toggle(f)} className="accent-primary" aria-label={`Select ${base(f)}`} />}</td>
                 <td className="px-3 py-2">
                   <button onClick={() => setPrefix(f)} className="inline-flex items-center gap-2 font-medium hover:text-primary"><Folder className="h-4 w-4 text-amber-400" /> {base(f)}</button>
                 </td>
@@ -154,12 +162,12 @@ export default function BucketPage() {
             ))}
             {data.files.map((o) => (
               <tr key={o.key} className="border-b border-border/60 last:border-0 hover:bg-muted/30">
-                <td className="px-3 py-2"><input type="checkbox" checked={selected.has(o.key)} onChange={() => toggle(o.key)} className="accent-primary" aria-label={`Select ${base(o.key)}`} /></td>
+                <td className="px-3 py-2">{data.can.write && <input type="checkbox" checked={selected.has(o.key)} onChange={() => toggle(o.key)} className="accent-primary" aria-label={`Select ${base(o.key)}`} />}</td>
                 <td className="px-3 py-2"><span className="inline-flex items-center gap-2"><File className="h-4 w-4 text-muted-foreground" /> {base(o.key)}</span></td>
                 <td className="px-3 py-2 text-right tabular-nums">{fmtBytes(o.size)}</td>
                 <td className="px-3 py-2 text-muted-foreground">{o.lastModified ? new Date(o.lastModified).toLocaleString() : '—'}</td>
                 <td className="px-2 py-2">
-                  <button onClick={() => download(o.key)} className="rounded p-1 text-muted-foreground hover:text-primary" aria-label={`Download ${base(o.key)}`}><Download className="h-4 w-4" /></button>
+                  {data.can.read && <button onClick={() => download(o.key)} className="rounded p-1 text-muted-foreground hover:text-primary" aria-label={`Download ${base(o.key)}`}><Download className="h-4 w-4" /></button>}
                 </td>
               </tr>
             ))}

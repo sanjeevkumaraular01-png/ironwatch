@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
 import type { Readable } from 'stream';
@@ -7,9 +7,8 @@ import { AccessService } from '../../common/access/access.service';
 import { Tracked } from '../../common/ops/ops-registry';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { AuditService } from '../audit/audit.service';
+import { allowed, bucketActions, canListFiles, canOpen, isS3Admin, S3Actor, UserGrant, visibleFolders } from './s3-access';
 import { GRANT_ACTIONS, isValidBucketName, SeaweedEngine } from './seaweed';
-
-type Actor = { sub: string };
 
 export interface NodeInput {
   name: string;
@@ -25,14 +24,16 @@ export interface GrantInput {
   bucketId: string;
   prefix?: string;
   actions: string[];
+  expiresAt?: string | null;
 }
 
 const POLICY_NAME = 'ironwatch';
 const url = (v: string) => v.trim().replace(/\/+$/, '');
+const STAFF_ROLES = ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER'] as const;
 
 /**
  * S3 Workspace: SeaweedFS nodes IronWatch manages, their disks as storage targets, buckets pinned to a target,
- * scoped access keys whose rights live in the engine's IAM, and a file manager through IronWatch.
+ * scoped access keys whose rights live in the engine's IAM, grants for portal users, and a file manager.
  */
 @Injectable()
 export class S3Service {
@@ -50,6 +51,19 @@ export class S3Service {
     config: ConfigService,
   ) {
     this.encKey = config.get<string>('ENCRYPTION_KEY') ?? '';
+  }
+
+  // ── Who may do what ────────────────────────────────────────────────────────
+
+  /** Managing nodes, buckets, keys and grants: owners and admins. */
+  private assertAdmin(actor: S3Actor) {
+    if (!isS3Admin(actor)) throw new ForbiddenException('Only an owner or administrator can do this in S3 Workspace');
+  }
+
+  /** The grants of a portal user (null for admins: they need none). */
+  private async userGrants(orgId: string, actor: S3Actor): Promise<UserGrant[] | null> {
+    if (isS3Admin(actor)) return null;
+    return this.prisma.s3Grant.findMany({ where: { organizationId: orgId, userId: actor.sub }, select: { bucketId: true, prefix: true, actions: true, expiresAt: true } });
   }
 
   // ── Nodes ──────────────────────────────────────────────────────────────────
@@ -80,8 +94,8 @@ export class S3Service {
   }
 
   /** Registers a node that already runs an engine: the addresses are tried before anything is stored. */
-  async addNode(orgId: string, dto: NodeInput, actor: Actor) {
-    await this.access.assertUnrestricted();
+  async addNode(orgId: string, dto: NodeInput, actor: S3Actor) {
+    this.assertAdmin(actor);
     for (const [k, v] of [['s3Url', dto.s3Url], ['filerUrl', dto.filerUrl], ['endpoint', dto.endpoint]] as const) {
       if (!/^https?:\/\/\S+$/.test(v.trim())) throw new BadRequestException(`${k} must be a URL, e.g. http://s3-lab:8333`);
     }
@@ -112,8 +126,8 @@ export class S3Service {
     return { id: node.id, name: node.name, bucketsFound: buckets.length };
   }
 
-  async removeNode(id: string, orgId: string, actor: Actor) {
-    await this.access.assertUnrestricted();
+  async removeNode(id: string, orgId: string, actor: S3Actor) {
+    this.assertAdmin(actor);
     const n = await this.ownNode(id, orgId);
     const buckets = await this.prisma.s3Bucket.count({ where: { nodeId: id } });
     if (buckets) throw new ConflictException(`This node still has ${buckets} bucket${buckets === 1 ? '' : 's'} in IronWatch; delete them first (the data on the engine is not touched by removing the node)`);
@@ -200,18 +214,21 @@ export class S3Service {
     return b;
   }
 
-  async buckets(orgId: string) {
-    await this.access.assertUnrestricted();
+  /** Admins: every bucket. Members and viewers: the buckets they were granted, with what they may do there. */
+  async buckets(orgId: string, actor: S3Actor) {
+    const grants = await this.userGrants(orgId, actor);
     const rows = await this.prisma.s3Bucket.findMany({
-      where: { organizationId: orgId },
+      where: { organizationId: orgId, ...(grants && { id: { in: [...new Set(grants.map((g) => g.bucketId))] } }) },
       include: { node: { select: { id: true, name: true, endpoint: true, state: true } }, target: { select: { id: true, name: true, diskType: true } }, _count: { select: { grants: true } } },
       orderBy: { createdAt: 'desc' },
     });
-    return rows.map((b) => ({ ...b, sizeBytes: Number(b.sizeBytes), grants: b._count.grants }));
+    return rows
+      .map((b) => ({ ...b, sizeBytes: Number(b.sizeBytes), grants: b._count.grants, myActions: grants ? bucketActions(grants, b.id) : ['Read', 'Write', 'List', 'Tagging'] }))
+      .filter((b) => b.myActions.length > 0);
   }
 
-  async createBucket(orgId: string, dto: { nodeId: string; name: string; targetId?: string | null }, actor: Actor) {
-    await this.access.assertUnrestricted();
+  async createBucket(orgId: string, dto: { nodeId: string; name: string; targetId?: string | null }, actor: S3Actor) {
+    this.assertAdmin(actor);
     const name = dto.name.trim().toLowerCase();
     if (!isValidBucketName(name)) throw new BadRequestException('A bucket name is 3–63 lowercase letters, digits and hyphens, starting and ending with a letter or digit');
     const node = await this.ownNode(dto.nodeId, orgId);
@@ -235,8 +252,8 @@ export class S3Service {
     return { id: bucket.id, name };
   }
 
-  async deleteBucket(id: string, orgId: string, force: boolean, actor: Actor) {
-    await this.access.assertUnrestricted();
+  async deleteBucket(id: string, orgId: string, force: boolean, actor: S3Actor) {
+    this.assertAdmin(actor);
     const b = await this.ownBucket(id, orgId);
     const engine = this.engine(b.node);
     if (!force) {
@@ -274,46 +291,63 @@ export class S3Service {
     return s;
   }
 
-  async listObjects(bucketId: string, orgId: string, prefix?: string, token?: string) {
-    await this.access.assertUnrestricted();
-    const b = await this.ownBucket(bucketId, orgId);
-    const p = this.cleanPrefix(prefix);
-    const listing = await this.engine(b.node).listObjects(b.name, p, token);
-    return { bucket: { id: b.id, name: b.name, node: b.node.name }, prefix: p, ...listing };
+  /** Throws 403 when a member's grants do not cover `key` with `action`; admins pass. */
+  private async assertMay(orgId: string, actor: S3Actor, bucketId: string, key: string, action: 'Read' | 'Write' | 'List') {
+    const grants = await this.userGrants(orgId, actor);
+    if (grants && !allowed(grants, bucketId, key, action)) throw new ForbiddenException(`You may not ${action === 'Read' ? 'download' : action === 'Write' ? 'change' : 'list'} ${key || 'this bucket'}; ask an administrator for access`);
   }
 
-  async uploadObject(bucketId: string, orgId: string, key: string, body: Readable, contentType: string | undefined, contentLength: number | undefined, actor: Actor) {
-    await this.access.assertUnrestricted();
+  async listObjects(bucketId: string, orgId: string, actor: S3Actor, prefix?: string, token?: string) {
+    const b = await this.ownBucket(bucketId, orgId);
+    const p = this.cleanPrefix(prefix);
+    const grants = await this.userGrants(orgId, actor);
+    if (grants && !canOpen(grants, b.id, p)) throw new ForbiddenException(`You may not open ${p || 'this bucket'}; ask an administrator for access`);
+    const listing = await this.engine(b.node).listObjects(b.name, p, token);
+    const actions = grants ? bucketActions(grants, b.id) : ['Read', 'Write', 'List', 'Tagging'];
+    return {
+      bucket: { id: b.id, name: b.name, node: b.node.name },
+      prefix: p,
+      folders: grants ? visibleFolders(grants, b.id, listing.folders) : listing.folders,
+      files: grants && !canListFiles(grants, b.id, p) ? [] : listing.files,
+      nextToken: listing.nextToken,
+      /** What the person may do right here */
+      can: { read: !grants || allowed(grants, b.id, p, 'Read'), write: !grants || allowed(grants, b.id, p, 'Write') },
+      actions,
+    };
+  }
+
+  async uploadObject(bucketId: string, orgId: string, key: string, body: Readable, contentType: string | undefined, contentLength: number | undefined, actor: S3Actor) {
     const b = await this.ownBucket(bucketId, orgId);
     const k = this.cleanKey(key);
+    await this.assertMay(orgId, actor, b.id, k, 'Write');
     await this.engine(b.node).putObject(b.name, k, body, contentType, contentLength);
     await this.audit.log({ orgId, userId: actor.sub, action: 'S3_OBJECT_UPLOAD', resource: 's3-bucket', resourceId: b.id, newValue: { key: k, bytes: contentLength ?? null } });
     return { key: k };
   }
 
-  async createFolder(bucketId: string, orgId: string, prefix: string) {
-    await this.access.assertUnrestricted();
+  async createFolder(bucketId: string, orgId: string, prefix: string, actor: S3Actor) {
     const b = await this.ownBucket(bucketId, orgId);
     const p = this.cleanPrefix(prefix).replace(/\/+$/, '') + '/';
     if (p === '/') throw new BadRequestException('Name the folder');
+    await this.assertMay(orgId, actor, b.id, p, 'Write');
     await this.engine(b.node).putObject(b.name, p, '');
     return { prefix: p };
   }
 
-  async downloadObject(bucketId: string, orgId: string, key: string) {
-    await this.access.assertUnrestricted();
+  async downloadObject(bucketId: string, orgId: string, key: string, actor: S3Actor) {
     const b = await this.ownBucket(bucketId, orgId);
     const k = this.cleanKey(key);
+    await this.assertMay(orgId, actor, b.id, k, 'Read');
     return { ...(await this.engine(b.node).getObject(b.name, k)), fileName: k.split('/').pop() || 'file' };
   }
 
-  async deleteObjects(bucketId: string, orgId: string, keys: string[], actor: Actor) {
-    await this.access.assertUnrestricted();
+  async deleteObjects(bucketId: string, orgId: string, keys: string[], actor: S3Actor) {
     const b = await this.ownBucket(bucketId, orgId);
     const engine = this.engine(b.node);
     const all: string[] = [];
     for (const raw of keys) {
       const k = this.cleanKey(raw);
+      await this.assertMay(orgId, actor, b.id, k, 'Write');
       if (k.endsWith('/')) all.push(...(await engine.keysUnder(b.name, k)), k);
       else all.push(k);
     }
@@ -323,7 +357,7 @@ export class S3Service {
     return { deleted: unique.length };
   }
 
-  // ── Access keys and grants ─────────────────────────────────────────────────
+  // ── Access keys and their grants ───────────────────────────────────────────
 
   async keys(orgId: string) {
     await this.access.assertUnrestricted();
@@ -336,17 +370,29 @@ export class S3Service {
   }
 
   private checkGrants(grants: GrantInput[]) {
-    if (!grants.length) throw new BadRequestException('Give the key at least one bucket');
+    if (!grants.length) throw new BadRequestException('Give at least one bucket');
     for (const g of grants) {
       const actions = g.actions.filter((a) => (GRANT_ACTIONS as readonly string[]).includes(a));
       if (!actions.length) throw new BadRequestException('Each grant needs at least one of Read, Write, List, Tagging');
       if (g.prefix && (g.prefix.includes('..') || g.prefix.length > 512)) throw new BadRequestException('Bad prefix');
+      if (g.expiresAt && Number.isNaN(new Date(g.expiresAt).getTime())) throw new BadRequestException('Bad expiry date');
     }
   }
 
+  private grantRows(orgId: string, grants: GrantInput[], owner: { keyId?: string; userId?: string }) {
+    return grants.map((g) => ({
+      organizationId: orgId,
+      ...owner,
+      bucketId: g.bucketId,
+      prefix: this.cleanPrefix(g.prefix),
+      actions: g.actions.filter((a) => (GRANT_ACTIONS as readonly string[]).includes(a)),
+      expiresAt: g.expiresAt ? new Date(g.expiresAt) : null,
+    }));
+  }
+
   /** A scoped key: an IAM user with one policy built from its grants; the secret is returned once and kept encrypted. */
-  async createKey(orgId: string, dto: { nodeId: string; name: string; grants: GrantInput[]; expiresAt?: string | null }, actor: Actor) {
-    await this.access.assertUnrestricted();
+  async createKey(orgId: string, dto: { nodeId: string; name: string; grants: GrantInput[]; expiresAt?: string | null }, actor: S3Actor) {
+    this.assertAdmin(actor);
     const node = await this.ownNode(dto.nodeId, orgId);
     if (!node.iamUrl) throw new BadRequestException(`Node ${node.name} has no IAM address: start its engine with -iam and set the IAM URL on the node`);
     this.checkGrants(dto.grants);
@@ -368,7 +414,7 @@ export class S3Service {
         engineUser: userName,
         createdById: actor.sub,
         expiresAt,
-        grants: { create: dto.grants.map((g) => ({ organizationId: orgId, bucketId: g.bucketId, prefix: this.cleanPrefix(g.prefix), actions: g.actions.filter((a) => (GRANT_ACTIONS as readonly string[]).includes(a)) })) },
+        grants: { create: this.grantRows(orgId, dto.grants, {}) },
       },
     });
     await this.syncPolicy(key.id);
@@ -383,25 +429,22 @@ export class S3Service {
     await this.engine(k.node).putUserPolicy(k.engineUser, POLICY_NAME, k.grants.filter((g) => !g.expiresAt || g.expiresAt > new Date()).map((g) => ({ bucket: g.bucket.name, prefix: g.prefix, actions: g.actions })));
   }
 
-  async setGrants(keyId: string, orgId: string, grants: GrantInput[], actor: Actor) {
-    await this.access.assertUnrestricted();
+  async setGrants(keyId: string, orgId: string, grants: GrantInput[], actor: S3Actor) {
+    this.assertAdmin(actor);
     const k = await this.prisma.s3AccessKey.findFirst({ where: { id: keyId, organizationId: orgId }, include: { node: true } });
     if (!k) throw new NotFoundException('Key not found');
     if (k.revokedAt) throw new ConflictException('This key is revoked');
     this.checkGrants(grants);
     const buckets = await this.prisma.s3Bucket.findMany({ where: { id: { in: grants.map((g) => g.bucketId) }, nodeId: k.nodeId } });
-    if (buckets.length !== new Set(grants.map((g) => g.bucketId)).size) throw new BadRequestException('Every bucket of a grant must be on the key\'s node');
-    await this.prisma.$transaction([
-      this.prisma.s3Grant.deleteMany({ where: { keyId } }),
-      this.prisma.s3Grant.createMany({ data: grants.map((g) => ({ organizationId: orgId, keyId, bucketId: g.bucketId, prefix: this.cleanPrefix(g.prefix), actions: g.actions.filter((a) => (GRANT_ACTIONS as readonly string[]).includes(a)) })) }),
-    ]);
+    if (buckets.length !== new Set(grants.map((g) => g.bucketId)).size) throw new BadRequestException("Every bucket of a grant must be on the key's node");
+    await this.prisma.$transaction([this.prisma.s3Grant.deleteMany({ where: { keyId } }), this.prisma.s3Grant.createMany({ data: this.grantRows(orgId, grants, { keyId }) })]);
     await this.syncPolicy(keyId);
     await this.audit.log({ orgId, userId: actor.sub, action: 'S3_GRANT_SET', resource: 's3-key', resourceId: keyId, newValue: { grants: grants.length } });
     return { updated: true };
   }
 
-  async revokeKey(keyId: string, orgId: string, actor: Actor) {
-    await this.access.assertUnrestricted();
+  async revokeKey(keyId: string, orgId: string, actor: S3Actor) {
+    this.assertAdmin(actor);
     const k = await this.prisma.s3AccessKey.findFirst({ where: { id: keyId, organizationId: orgId }, include: { node: true } });
     if (!k) throw new NotFoundException('Key not found');
     if (k.revokedAt) return { revoked: true };
@@ -409,6 +452,49 @@ export class S3Service {
     await this.prisma.s3AccessKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
     await this.audit.log({ orgId, userId: actor.sub, action: 'S3_KEY_REVOKE', resource: 's3-key', resourceId: keyId, oldValue: { name: k.name, accessKey: k.accessKey } });
     return { revoked: true };
+  }
+
+  // ── Team: grants for portal users ──────────────────────────────────────────
+
+  /** Every staff member of the organization with their S3 grants (owners and admins need none). */
+  async team(orgId: string, actor: S3Actor) {
+    this.assertAdmin(actor);
+    const [members, grants] = await Promise.all([
+      this.prisma.organizationMember.findMany({
+        where: { organizationId: orgId, isActive: true, role: { in: [...STAFF_ROLES] } },
+        select: { userId: true, role: true, user: { select: { email: true, username: true, firstName: true, lastName: true, isActive: true } } },
+        orderBy: { joinedAt: 'asc' },
+      }),
+      this.prisma.s3Grant.findMany({ where: { organizationId: orgId, userId: { not: null } }, include: { bucket: { select: { id: true, name: true } } }, orderBy: { createdAt: 'asc' } }),
+    ]);
+    return members.map((m) => ({
+      userId: m.userId,
+      role: m.role,
+      email: m.user.email,
+      name: [m.user.firstName, m.user.lastName].filter(Boolean).join(' ') || m.user.username,
+      active: m.user.isActive,
+      everything: m.role === 'OWNER' || m.role === 'ADMIN',
+      grants: grants.filter((g) => g.userId === m.userId).map((g) => ({ id: g.id, bucket: g.bucket, prefix: g.prefix, actions: g.actions, expiresAt: g.expiresAt })),
+    }));
+  }
+
+  /** Replaces a member's grants (an empty list takes everything away). */
+  async setMemberGrants(orgId: string, userId: string, grants: GrantInput[], actor: S3Actor) {
+    this.assertAdmin(actor);
+    const m = await this.prisma.organizationMember.findFirst({ where: { organizationId: orgId, userId, isActive: true, role: { in: [...STAFF_ROLES] } }, select: { role: true } });
+    if (!m) throw new NotFoundException('That person is not a member of this organization');
+    if (m.role === 'OWNER' || m.role === 'ADMIN') throw new BadRequestException('Owners and administrators already have every bucket');
+    if (grants.length) {
+      this.checkGrants(grants);
+      const buckets = await this.prisma.s3Bucket.findMany({ where: { id: { in: grants.map((g) => g.bucketId) }, organizationId: orgId }, select: { id: true } });
+      if (buckets.length !== new Set(grants.map((g) => g.bucketId)).size) throw new BadRequestException('Every bucket of a grant must be in this organization');
+    }
+    await this.prisma.$transaction([
+      this.prisma.s3Grant.deleteMany({ where: { organizationId: orgId, userId } }),
+      ...(grants.length ? [this.prisma.s3Grant.createMany({ data: this.grantRows(orgId, grants, { userId }) })] : []),
+    ]);
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_MEMBER_GRANT_SET', resource: 'user', resourceId: userId, newValue: { grants: grants.map((g) => ({ bucketId: g.bucketId, prefix: g.prefix ?? '', actions: g.actions })) } });
+    return { updated: true, grants: grants.length };
   }
 
   /** Overview numbers for the S3 page. */
@@ -426,4 +512,3 @@ export class S3Service {
     return { nodes, buckets, keys, objectBytes: Number(usage._sum.sizeBytes ?? 0), objects: usage._sum.objectCount ?? 0, capacityBytes: capacity, usedBytes: used };
   }
 }
-

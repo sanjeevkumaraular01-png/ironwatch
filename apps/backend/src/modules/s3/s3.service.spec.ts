@@ -33,13 +33,15 @@ describe('S3 Workspace service', () => {
   const makePrisma = () => {
     const buckets = new Map<string, Record<string, unknown>>();
     const keys = new Map<string, Record<string, unknown>>();
+    const grants: Array<{ bucketId: string; prefix: string; actions: string[]; expiresAt: Date | null; userId?: string }> = [];
     let n = 0;
     return {
+      grants,
       s3Node: { findFirst: jest.fn(async () => node), findUnique: jest.fn(async () => node), findMany: jest.fn(async () => [node]), update: jest.fn(async () => node), create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'n2', ...data })) },
       s3StorageTarget: { findFirst: jest.fn(async ({ where }: { where: { id: string } }) => (where.id === 't1' ? target : null)), upsert: jest.fn(async () => target), findMany: jest.fn(async () => []) },
       s3Bucket: {
         findFirst: jest.fn(async ({ where }: { where: { id?: string; name?: string } }) => (where.id ? { ...buckets.get(where.id), node, target: null } : [...buckets.values()].find((b) => b.name === where.name) ?? null)),
-        findMany: jest.fn(async ({ where }: { where: { id?: { in: string[] } } }) => (where.id ? [...buckets.values()].filter((b) => where.id!.in.includes(b.id as string)) : [...buckets.values()])),
+        findMany: jest.fn(async ({ where }: { where: { id?: { in: string[] } } }) => (where.id ? [...buckets.values()].filter((b) => where.id!.in.includes(b.id as string)) : [...buckets.values()]).map((b) => ({ node, target: null, _count: { grants: 0 }, ...b }))),
         create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
           const b = { id: `b${++n}`, ...data };
           buckets.set(b.id, b);
@@ -69,14 +71,16 @@ describe('S3 Workspace service', () => {
         }),
         count: jest.fn(async () => keys.size),
       },
-      s3Grant: { deleteMany: jest.fn(async () => ({})), createMany: jest.fn(async () => ({})) },
+      s3Grant: { deleteMany: jest.fn(async () => ({})), createMany: jest.fn(async () => ({})), findMany: jest.fn(async () => grants) },
+      organizationMember: { findFirst: jest.fn(async () => ({ role: 'MEMBER' })), findMany: jest.fn(async () => []) },
       $transaction: jest.fn(async (ops: unknown[]) => ops),
     };
   };
   const access = { assertUnrestricted: jest.fn(async () => undefined) };
   const audit = { log: jest.fn(async () => undefined) };
   const config = { get: () => KEY };
-  const actor = { sub: 'u1' };
+  const actor = { sub: 'u1', orgRole: 'ADMIN' };
+  const member = { sub: 'm1', orgRole: 'MEMBER' };
 
   it('creates a bucket pinned to a disk before the engine makes it, and refuses bad names and doubles', async () => {
     const prisma = makePrisma();
@@ -125,6 +129,41 @@ describe('S3 Workspace service', () => {
     await service.revokeKey(key.id, 'o1', actor);
     expect(engine.calls).toContain(`iam delete ${key.userName}`);
     expect(prisma.s3AccessKey.update).toHaveBeenCalledWith({ where: { id: key.id }, data: { revokedAt: expect.any(Date) } });
+  });
+
+  it('shows a member only granted buckets and lets them do only what the grant says', async () => {
+    const prisma = makePrisma();
+    const engine = fakeEngine();
+    const service = withEngine(new S3Service(prisma as never, access as never, audit as never, config as never), engine);
+    const docs = await service.createBucket('o1', { nodeId: 'n1', name: 'docs' }, actor);
+    await service.createBucket('o1', { nodeId: 'n1', name: 'private' }, actor);
+    // an owner sees both, a member nothing yet
+    expect((await service.buckets('o1', actor)).map((b) => b.name).sort()).toEqual(['docs', 'private']);
+    expect(await service.buckets('o1', member)).toEqual([]);
+    await expect(service.listObjects(docs.id, 'o1', member, '')).rejects.toThrow('may not open');
+    // the administrator grants reports/ read + list
+    await service.setMemberGrants('o1', 'm1', [{ bucketId: docs.id, prefix: 'reports/', actions: ['Read', 'List'] }], actor);
+    const rows = prisma.s3Grant.createMany.mock.calls[0][0].data as Array<{ userId: string; bucketId: string; prefix: string; actions: string[] }>;
+    expect(rows).toEqual([{ organizationId: 'o1', userId: 'm1', bucketId: docs.id, prefix: 'reports/', actions: ['Read', 'List'], expiresAt: null }]);
+    prisma.grants.push({ ...rows[0], expiresAt: null });
+    const mine = await service.buckets('o1', member);
+    expect(mine.map((b) => b.name)).toEqual(['docs']);
+    expect(mine[0].myActions.sort()).toEqual(['List', 'Read']);
+    engine.listObjects.mockResolvedValue({ folders: ['reports/', 'secret/'], files: [{ key: 'readme.txt', size: 1, lastModified: null, etag: null }], nextToken: null });
+    const root = await service.listObjects(docs.id, 'o1', member, '');
+    expect(root.folders).toEqual(['reports/']); // the way down to the granted folder, nothing else
+    expect(root.files).toEqual([]); // files at the root are not theirs
+    expect(root.can).toEqual({ read: false, write: false });
+    engine.listObjects.mockResolvedValue({ folders: [], files: [{ key: 'reports/q1.pdf', size: 1, lastModified: null, etag: null }], nextToken: null });
+    const inside = await service.listObjects(docs.id, 'o1', member, 'reports/');
+    expect(inside.files.map((f) => f.key)).toEqual(['reports/q1.pdf']);
+    expect(inside.can).toEqual({ read: true, write: false });
+    await expect(service.uploadObject(docs.id, 'o1', 'reports/new.pdf', null as never, undefined, undefined, member)).rejects.toThrow('may not change');
+    await expect(service.deleteObjects(docs.id, 'o1', ['reports/q1.pdf'], member)).rejects.toThrow('may not change');
+    await expect(service.createBucket('o1', { nodeId: 'n1', name: 'nope' }, member)).rejects.toThrow('Only an owner or administrator');
+    // an empty list takes the access away
+    await service.setMemberGrants('o1', 'm1', [], actor);
+    expect(prisma.s3Grant.deleteMany).toHaveBeenLastCalledWith({ where: { organizationId: 'o1', userId: 'm1' } });
   });
 
   it('reads a node: version, disks as targets, bytes per bucket, and adopts buckets the engine has', async () => {

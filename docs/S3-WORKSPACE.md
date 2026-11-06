@@ -2,8 +2,8 @@
 
 Object storage managed through IronWatch: a SeaweedFS engine per storage node, buckets pinned to one disk,
 a file manager, and scoped access keys that any S3 client (AWS CLI, boto3, rclone, Veeam, …) accepts.
-Plan and decisions: `docs/S3-WORKSPACE-PLAN.md`. Status: milestone M0 (engine proof) and M1 (nodes, disks,
-buckets, keys, files) done against the lab node; M2+ (team grants, share links, backups, metering) follow.
+Plan and decisions: `docs/S3-WORKSPACE-PLAN.md`. Status: M0 (engine proof), M1 (nodes, disks, buckets, keys, files) and M2 (team grants) done against the
+lab node; M3+ (share links and presigned URLs, backups, metering) follow.
 
 ## Engine: SeaweedFS 4.50 or newer
 
@@ -58,6 +58,11 @@ What IronWatch talks to, all inside the docker network (nothing is published to 
   `Read` → GetObject, `Write` → PutObject / DeleteObject / multipart, `List` → ListBucket, `Tagging`; resources
   `arn:aws:s3:::bucket/prefix*`. Revoking deletes the user's keys, policy and user; the engine refuses the key
   within seconds. The secret is stored encrypted (`EncryptionUtil`) and returned once.
+- **Team** (M2) = grants for portal users. Owners and administrators have every bucket; a member or viewer
+  sees only the buckets granted to them under S3 Workspace → Team, down to a folder: `Read` to download,
+  `Write` to upload, make folders and delete, `List` to see the folder (and the path down to it). Every object
+  request is checked in `S3Service` against the person's grants (`s3-access.ts`); the engine's IAM is not involved
+  for people, only for access keys. Grants can expire. Removing all grants takes the access away at once.
 - **Files** go through IronWatch (upload: temp file → multipart to the engine; download: streamed), so the lab
   needs no public endpoint. Presigned URLs and share links (M3) will hand clients to the endpoint directly.
 
@@ -72,5 +77,4 @@ What IronWatch talks to, all inside the docker network (nothing is published to 
 
 ## Not yet
 
-Agent-driven install on a customer VPS (preflight, disks by UUID, systemd), team grants for portal users,
-share links, off-node backup, metering / billing, quotas, versioning, TLS endpoint through nginx.
+Agent-driven install on a customer VPS (preflight, disks by UUID, systemd), share links, off-node backup, metering / billing, quotas, versioning, TLS endpoint through nginx.

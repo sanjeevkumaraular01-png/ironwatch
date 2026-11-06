@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowRight, Database, HardDrive, KeyRound, Loader2, Plus, RefreshCw, Server, Trash2 } from 'lucide-react';
+import { ArrowRight, Database, HardDrive, KeyRound, Loader2, Plus, RefreshCw, Server, Trash2, Users } from 'lucide-react';
 import { apiDelete, apiGet, apiPost } from '@/lib/api';
 import { errText, Field, inputCls, Modal, UsageBar, useIsAdmin } from '@/components/locations/locations-shared';
 import { ago, fmtBytes, S3Bucket, S3Node, StateBadge } from '@/components/s3/s3-shared';
@@ -24,8 +24,8 @@ export default function S3Page() {
   const admin = useIsAdmin();
   const [creating, setCreating] = useState(false);
   const [addingNode, setAddingNode] = useState(false);
-  const { data: ov } = useQuery({ queryKey: ['s3-overview'], queryFn: () => apiGet<Overview>('/s3/overview'), refetchInterval: 60_000 });
-  const { data: nodes, isLoading: nodesLoading, isError } = useQuery({ queryKey: ['s3-nodes'], queryFn: () => apiGet<S3Node[]>('/s3/nodes'), refetchInterval: 60_000 });
+  const { data: ov } = useQuery({ queryKey: ['s3-overview'], queryFn: () => apiGet<Overview>('/s3/overview'), refetchInterval: 60_000, enabled: admin });
+  const { data: nodes, isLoading: nodesLoading, isError } = useQuery({ queryKey: ['s3-nodes'], queryFn: () => apiGet<S3Node[]>('/s3/nodes'), refetchInterval: 60_000, enabled: admin });
   const { data: buckets, isLoading: bucketsLoading } = useQuery({ queryKey: ['s3-buckets'], queryFn: () => apiGet<S3Bucket[]>('/s3/buckets'), refetchInterval: 60_000 });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['s3-overview'] });
@@ -65,14 +65,17 @@ export default function S3Page() {
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
             <HardDrive className="h-6 w-6 text-primary" /> S3 Workspace
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">Object storage on your own nodes: buckets pinned to a disk, files, and scoped access keys that work with every S3 client.</p>
+          <p className="mt-1 text-sm text-muted-foreground">{admin ? 'Object storage on your own nodes: buckets pinned to a disk, files, and scoped access keys that work with every S3 client.' : 'The buckets and folders you were given. Open one to see its files.'}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/s3/keys" className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
-            <KeyRound className="h-4 w-4" /> Access keys
-          </Link>
           {admin && (
             <>
+              <Link href="/s3/team" className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
+                <Users className="h-4 w-4" /> Team
+              </Link>
+              <Link href="/s3/keys" className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
+                <KeyRound className="h-4 w-4" /> Access keys
+              </Link>
               <button onClick={() => setAddingNode(true)} className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
                 <Server className="h-4 w-4" /> Add node
               </button>
@@ -84,13 +87,16 @@ export default function S3Page() {
         </div>
       </div>
 
+      {admin && (
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Tile label="Storage used" value={ov ? fmtBytes(ov.usedBytes) : '—'} sub={ov && ov.capacityBytes ? `of ${fmtBytes(ov.capacityBytes)} · ${pct}%` : 'no disks read yet'} bar={pct} />
         <Tile label="Buckets" value={ov ? String(ov.buckets) : '—'} sub={ov ? `${ov.objects.toLocaleString()} objects · ${fmtBytes(ov.objectBytes)}` : ''} />
         <Tile label="Access keys" value={ov ? String(ov.keys) : '—'} sub="active, scoped per bucket and prefix" />
         <Tile label="Storage nodes" value={ov ? String(ov.nodes) : '—'} sub={nodes ? `${nodes.filter((n) => n.state === 'ONLINE').length} online` : ''} />
       </div>
+      )}
 
+      {admin && (
       <section className="rounded-2xl border border-border bg-card">
         <h2 className="flex items-center gap-2 border-b border-border px-5 py-3 text-sm font-semibold">
           <Server className="h-4 w-4 text-primary" /> Storage nodes and disks
@@ -144,6 +150,7 @@ export default function S3Page() {
           </ul>
         )}
       </section>
+      )}
 
       <section className="overflow-hidden rounded-2xl border border-border bg-card">
         <h2 className="border-b border-border px-5 py-3 text-sm font-semibold">Buckets</h2>
@@ -164,7 +171,7 @@ export default function S3Page() {
               {bucketsLoading ? (
                 <tr><td colSpan={7} className="px-5 py-6 text-muted-foreground"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" /> Loading…</td></tr>
               ) : !buckets?.length ? (
-                <tr><td colSpan={7} className="px-5 py-8 text-center text-muted-foreground">No buckets yet.</td></tr>
+                <tr><td colSpan={7} className="px-5 py-8 text-center text-muted-foreground">{admin ? 'No buckets yet.' : 'You have not been given any bucket yet; ask an administrator.'}</td></tr>
               ) : (
                 buckets.map((b) => (
                   <tr key={b.id} className="group border-b border-border/60 last:border-0 hover:bg-muted/30">
@@ -172,7 +179,7 @@ export default function S3Page() {
                       <Link href={`/s3/buckets/${b.id}`} className="font-mono font-medium text-foreground hover:text-primary">{b.name}</Link>
                       {b.lastError && <span className="block text-xs text-red-400">{b.lastError}</span>}
                     </td>
-                    <td className="px-3 py-3 text-muted-foreground">{b.node.name}{b.target ? ` · ${b.target.name}` : ''}</td>
+                    <td className="px-3 py-3 text-muted-foreground">{admin ? `${b.node.name}${b.target ? ` · ${b.target.name}` : ''}` : b.myActions.join(', ')}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{fmtBytes(b.sizeBytes)}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{b.objectCount.toLocaleString()}</td>
                     <td className="px-3 py-3 text-muted-foreground">{new Date(b.createdAt).toLocaleDateString()}</td>

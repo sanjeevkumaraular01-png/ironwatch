@@ -1876,14 +1876,16 @@ model S3AccessKey {
   @@map("s3_access_keys")
 }
 
-/// What one key may do in one bucket, optionally under one prefix. Enforced in the engine's identities too.
+/// What one key or one portal user may do in one bucket, optionally under one prefix. Key grants are enforced in the engine's IAM too; user grants in IronWatch's file manager.
 model S3Grant {
   id             String      @id @default(cuid())
   organizationId String
   bucketId       String
   bucket         S3Bucket    @relation(fields: [bucketId], references: [id], onDelete: Cascade)
-  keyId          String
-  key            S3AccessKey @relation(fields: [keyId], references: [id], onDelete: Cascade)
+  // Exactly one of: an access key (applications) or a portal user (people)
+  keyId          String?
+  key            S3AccessKey? @relation(fields: [keyId], references: [id], onDelete: Cascade)
+  userId         String?
   // "" = the whole bucket, else "reports/2026/"
   prefix         String      @default("")
   // Read | Write | List | Tagging
@@ -1893,6 +1895,7 @@ model S3Grant {
 
   @@index([bucketId])
   @@index([keyId])
+  @@index([userId])
   @@map("s3_grants")
 }
 

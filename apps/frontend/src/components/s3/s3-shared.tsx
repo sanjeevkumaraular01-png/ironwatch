@@ -34,6 +34,8 @@ export interface S3Bucket {
   node: { id: string; name: string; endpoint: string; state: string };
   target: { id: string; name: string; diskType: string } | null;
   grants: number;
+  /** What the signed-in person may do in it (everything for owners and admins) */
+  myActions: string[];
 }
 export interface S3Key {
   id: string;
