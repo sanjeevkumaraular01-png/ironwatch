@@ -2,8 +2,8 @@
 
 Object storage managed through IronWatch: a SeaweedFS engine per storage node, buckets pinned to one disk,
 a file manager, and scoped access keys that any S3 client (AWS CLI, boto3, rclone, Veeam, …) accepts.
-Plan and decisions: `docs/S3-WORKSPACE-PLAN.md`. Status: M0 (engine proof), M1 (nodes, disks, buckets, keys, files), M2 (team grants) and M3 (share links,
-presigned URLs) done against the lab node; M4+ (operations, backups, metering) follow.
+Plan and decisions: `docs/S3-WORKSPACE-PLAN.md`. Status: M0 (engine proof), M1 (nodes, disks, buckets, keys, files), M2 (team grants), M3 (share links,
+presigned URLs) and M4 (operations, backups, usage) done against the lab node; M5 (hardening) follows.
 
 ## Engine: SeaweedFS 4.50 or newer
 
@@ -71,6 +71,16 @@ What IronWatch talks to, all inside the docker network (nothing is published to 
 - **Presigned URLs** (M3) = `GET /s3/buckets/:id/presign?key=&minutes=` signs a download URL to the node's public
   endpoint for S3-aware tools; it works once that endpoint is reachable from where the URL is used (the lab's
   `http://s3-lab:8333` is not, a public `https://s3.<domain>` through nginx will be).
+- **Operations** (M4) = every 5 minutes an S3 check per node (list buckets with the admin key) and notices
+  through the organization's alert channels, once when a problem appears and once when it clears: node not
+  answering, S3 check failing while the node answers, a disk 85 % (warning) or 95 % (critical) full. Usage: one
+  row per bucket and day (bytes, objects, egress and downloads through IronWatch) under S3 Workspace → Usage, with
+  CSV; downloads straight from the S3 endpoint are not counted (the engine does not report them).
+- **Backups** (M4) = a bucket copied to any S3-compatible destination outside the node (another IronWatch node,
+  Backblaze B2, Wasabi, AWS S3), on a schedule (1 hour to a week): objects compared by key, size and modification
+  time, new and changed ones streamed over, nothing deleted at the destination; a failed run sends a notice and
+  the next run continues. Restore copies back what the bucket lacks (optionally one prefix). One run at a time per
+  IronWatch (queue `s3-backup`); runs and their counts are kept under History.
 - **Files** go through IronWatch (upload: temp file → multipart to the engine; download: streamed), so the lab
   needs no public endpoint. Presigned URLs and share links (M3) will hand clients to the endpoint directly.
 

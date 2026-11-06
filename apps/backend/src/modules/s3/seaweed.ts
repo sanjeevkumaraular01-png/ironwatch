@@ -115,6 +115,18 @@ export interface NodeAccess {
   secretKey: string;
 }
 
+/** Every object under a prefix of any S3-compatible bucket, with size and modification time (pages of 1000). */
+export async function listAllObjects(client: S3Client, bucket: string, prefix: string): Promise<Array<{ key: string; size: number; lastModified: Date | null }>> {
+  const out: Array<{ key: string; size: number; lastModified: Date | null }> = [];
+  let token: string | undefined;
+  do {
+    const page = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token, MaxKeys: 1000 }));
+    for (const o of page.Contents ?? []) if (o.Key && !o.Key.endsWith('/')) out.push({ key: o.Key, size: o.Size ?? 0, lastModified: o.LastModified ?? null });
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return out;
+}
+
 export interface ObjectListing {
   folders: string[];
   files: Array<{ key: string; size: number; lastModified: Date | null; etag: string | null }>;
@@ -196,6 +208,18 @@ export class SeaweedEngine {
   async getObject(bucket: string, key: string): Promise<{ body: Readable; contentType: string | null; contentLength: number | null; lastModified: Date | null }> {
     const r = await this.s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
     return { body: r.Body as Readable, contentType: r.ContentType ?? null, contentLength: r.ContentLength ?? null, lastModified: r.LastModified ?? null };
+  }
+
+  /** Streams an object into another S3 (a backup destination). */
+  async putObjectTo(client: S3Client, bucket: string, key: string, body: Readable, contentType?: string, contentLength?: number) {
+    const upload = new Upload({ client, params: { Bucket: bucket, Key: key, Body: body, ContentType: contentType, ContentLength: contentLength }, partSize: 16 * 1024 * 1024, queueSize: 2 });
+    await upload.done();
+  }
+
+  /** An object from another S3 (a backup destination), as a stream. */
+  async getObjectFrom(client: S3Client, bucket: string, key: string): Promise<{ body: Readable; contentType: string | null; contentLength: number | null }> {
+    const r = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    return { body: r.Body as Readable, contentType: r.ContentType ?? null, contentLength: r.ContentLength ?? null };
   }
 
   async deleteObjects(bucket: string, keys: string[]) {

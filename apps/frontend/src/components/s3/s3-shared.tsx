@@ -19,6 +19,8 @@ export interface S3Node {
   state: string;
   lastSeenAt: string | null;
   lastError: string | null;
+  probeState: string | null;
+  probeError: string | null;
   targets: S3Target[];
   buckets: number;
   keys: number;

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowRight, Database, HardDrive, KeyRound, Link2, Loader2, Plus, RefreshCw, Server, Trash2, Users } from 'lucide-react';
+import { ArrowRight, BarChart3, Database, DatabaseBackup, HardDrive, KeyRound, Link2, Loader2, Plus, RefreshCw, Server, Trash2, Users } from 'lucide-react';
 import { apiDelete, apiGet, apiPost } from '@/lib/api';
 import { errText, Field, inputCls, Modal, UsageBar, useIsAdmin } from '@/components/locations/locations-shared';
 import { ago, fmtBytes, S3Bucket, S3Node, StateBadge } from '@/components/s3/s3-shared';
@@ -73,6 +73,12 @@ export default function S3Page() {
           </Link>
           {admin && (
             <>
+              <Link href="/s3/backups" className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
+                <DatabaseBackup className="h-4 w-4" /> Backups
+              </Link>
+              <Link href="/s3/usage" className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
+                <BarChart3 className="h-4 w-4" /> Usage
+              </Link>
               <Link href="/s3/team" className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
                 <Users className="h-4 w-4" /> Team
               </Link>
@@ -119,6 +125,7 @@ export default function S3Page() {
                   <StateBadge state={n.state} />
                   <span className="font-mono text-xs text-muted-foreground">{n.endpoint}</span>
                   <span className="text-xs text-muted-foreground">{n.engine} {n.engineVersion ?? ''} · {n.buckets} bucket{n.buckets === 1 ? '' : 's'} · {n.keys} key{n.keys === 1 ? '' : 's'} · read {ago(n.lastSeenAt)}</span>
+                  {n.probeState && <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium ${n.probeState === 'OK' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-red-500/15 text-red-400'}`} title={n.probeError ?? 'S3 check with the admin key'}>S3 check {n.probeState === 'OK' ? 'passes' : 'fails'}</span>}
                   {admin && (
                     <span className="ml-auto flex gap-1">
                       <button onClick={() => refreshNode.mutate(n.id)} className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={`Read ${n.name} now`} title="Read now">

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
@@ -7,6 +7,8 @@ import { Type } from 'class-transformer';
 import type { Request, Response } from 'express';
 import { createReadStream, promises as fs } from 'fs';
 import { S3Service } from './s3.service';
+import { S3OpsService } from './s3-ops.service';
+import { S3BackupService } from './s3-backup.service';
 import { GRANT_ACTIONS } from './seaweed';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -55,6 +57,26 @@ class FolderDto {
 class DeleteBucketDto {
   @IsOptional() @IsBoolean() force?: boolean;
 }
+class BackupDto {
+  @IsString() @IsNotEmpty() @MaxLength(40) bucketId: string;
+  @IsString() @IsNotEmpty() @MaxLength(60) name: string;
+  @IsString() @IsNotEmpty() @MaxLength(200) destEndpoint: string;
+  @IsOptional() @IsString() @MaxLength(40) destRegion?: string | null;
+  @IsString() @IsNotEmpty() @MaxLength(63) destBucket: string;
+  @IsOptional() @IsString() @MaxLength(512) destPrefix?: string | null;
+  @IsString() @IsNotEmpty() @MaxLength(128) destAccessKey: string;
+  @IsString() @IsNotEmpty() @MaxLength(256) destSecretKey: string;
+  @IsOptional() @IsBoolean() destPathStyle?: boolean;
+  @IsOptional() @IsInt() @Min(1) @Max(168) everyHours?: number;
+}
+class BackupPatchDto {
+  @IsOptional() @IsBoolean() enabled?: boolean;
+  @IsOptional() @IsInt() @Min(1) @Max(168) everyHours?: number;
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(60) name?: string;
+}
+class RestoreDto {
+  @IsOptional() @IsString() @MaxLength(512) prefix?: string;
+}
 class ShareDto {
   @IsString() @IsNotEmpty() @MaxLength(1024) key: string;
   @IsOptional() @IsInt() @Min(1) @Max(720) expiresInHours?: number;
@@ -69,7 +91,11 @@ class ShareDto {
 @ApiBearerAuth('JWT-auth')
 @Controller('s3')
 export class S3Controller {
-  constructor(private readonly s3: S3Service) {}
+  constructor(
+    private readonly s3: S3Service,
+    private readonly ops: S3OpsService,
+    private readonly backups: S3BackupService,
+  ) {}
 
   @Get('overview')
   @Roles(OrgRole.ADMIN)
@@ -234,6 +260,71 @@ export class S3Controller {
   @ApiOperation({ summary: 'Revoke a key: it stops working on the engine within seconds' })
   revokeKey(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
     return this.s3.revokeKey(id, orgId, user);
+  }
+
+  // ── Usage ──────────────────────────────────────────────────────────────────
+
+  @Get('usage')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Stored bytes, objects and egress per bucket over the last days' })
+  usage(@OrganizationId() orgId: string, @Query('days') days?: string) {
+    return this.ops.usage(orgId, Number(days) || 30);
+  }
+
+  @Get('usage.csv')
+  @Roles(OrgRole.ADMIN)
+  async usageCsv(@OrganizationId() orgId: string, @Query('days') days: string | undefined, @Res() res: Response) {
+    const csv = await this.ops.usageCsv(orgId, Number(days) || 30);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="s3-usage.csv"');
+    res.send(csv);
+  }
+
+  // ── Backups ────────────────────────────────────────────────────────────────
+
+  @Get('backups')
+  @Roles(OrgRole.ADMIN)
+  listBackups(@OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.backups.list(orgId, user);
+  }
+
+  @Post('backups')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Back a bucket up to an S3-compatible destination outside the node, on a schedule' })
+  createBackup(@OrganizationId() orgId: string, @Body() dto: BackupDto, @CurrentUser() user: JwtPayload) {
+    return this.backups.create(orgId, dto, user);
+  }
+
+  @Patch('backups/:id')
+  @Roles(OrgRole.ADMIN)
+  updateBackup(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: BackupPatchDto, @CurrentUser() user: JwtPayload) {
+    return this.backups.update(id, orgId, dto, user);
+  }
+
+  @Delete('backups/:id')
+  @Roles(OrgRole.ADMIN)
+  removeBackup(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.backups.remove(id, orgId, user);
+  }
+
+  @Get('backups/:id/runs')
+  @Roles(OrgRole.ADMIN)
+  backupRuns(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.backups.runs(id, orgId, user);
+  }
+
+  @Post('backups/:id/run')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Run the backup now' })
+  runBackup(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.backups.start(id, orgId, 'BACKUP', user);
+  }
+
+  @Post('backups/:id/restore')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Copy back what the bucket lacks from the destination (optionally one prefix)' })
+  restoreBackup(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: RestoreDto, @CurrentUser() user: JwtPayload) {
+    return this.backups.start(id, orgId, 'RESTORE', user, dto.prefix ?? '');
   }
 
   // ── Team ───────────────────────────────────────────────────────────────────

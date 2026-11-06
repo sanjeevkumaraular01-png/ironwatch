@@ -8,6 +8,7 @@ const QUEUE_LABEL: Record<string, string> = {
   monitoring: 'Health checks (one job per server)',
   discovery: 'Discovery scans',
   firmware: 'Firmware updates',
+  's3-backup': 'S3 Workspace backups and restores',
 };
 
 /** Scheduled jobs (runs, duration, last error) and the work queues (waiting, running, failed). */
@@ -20,8 +21,9 @@ export class JobsService {
     @InjectQueue('monitoring') monitoring: Queue,
     @InjectQueue('discovery') discovery: Queue,
     @InjectQueue('firmware') firmware: Queue,
+    @InjectQueue('s3-backup') s3Backup: Queue,
   ) {
-    this.queues = { monitoring, discovery, firmware };
+    this.queues = { monitoring, discovery, firmware, 's3-backup': s3Backup };
   }
 
   async overview() {

@@ -1791,6 +1791,12 @@ model S3Node {
   state          String   @default("UNKNOWN")
   lastSeenAt     DateTime?
   lastError      String?
+  // Last S3 probe (list buckets with the admin key): OK | FAIL, with the reason and when
+  probeState     String?
+  probeError     String?
+  probedAt       DateTime?
+  // What was last announced about this node, so a notice goes out once per change: { offline, probe, "disk:ssd" }
+  announced      Json     @default("{}")
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -1844,12 +1850,87 @@ model S3Bucket {
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
-  grants S3Grant[]
-  shares S3ShareLink[]
+  grants  S3Grant[]
+  shares  S3ShareLink[]
+  backups S3Backup[]
+  usage   S3UsageDaily[]
 
   @@unique([nodeId, name])
   @@index([organizationId])
   @@map("s3_buckets")
+}
+
+/// A copy of one bucket to an S3-compatible destination outside the node (another node, Backblaze B2, Wasabi,
+/// AWS S3), on a schedule. Objects are compared by size and modification time; new and changed ones are copied,
+/// nothing is ever deleted at the destination. Restore copies back what the bucket lacks.
+model S3Backup {
+  id             String   @id @default(cuid())
+  organizationId String
+  bucketId       String
+  bucket         S3Bucket @relation(fields: [bucketId], references: [id], onDelete: Cascade)
+  name           String
+  destEndpoint   String
+  destRegion     String   @default("us-east-1")
+  destBucket     String
+  destPrefix     String   @default("")
+  destAccessKey  String
+  // Encrypted (EncryptionUtil)
+  destSecretKey  String
+  destPathStyle  Boolean  @default(true)
+  everyHours     Int      @default(24)
+  enabled        Boolean  @default(true)
+  lastRunAt      DateTime?
+  // OK | FAILED | RUNNING
+  lastStatus     String?
+  lastError      String?
+  lastObjects    Int?
+  lastBytes      BigInt?
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  runs S3BackupRun[]
+
+  @@index([bucketId])
+  @@index([organizationId])
+  @@map("s3_backups")
+}
+
+model S3BackupRun {
+  id         String    @id @default(cuid())
+  backupId   String
+  backup     S3Backup  @relation(fields: [backupId], references: [id], onDelete: Cascade)
+  // BACKUP | RESTORE
+  kind       String
+  // RUNNING | OK | FAILED
+  status     String    @default("RUNNING")
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  scanned    Int       @default(0)
+  copied     Int       @default(0)
+  skipped    Int       @default(0)
+  bytes      BigInt    @default(0)
+  error      String?
+
+  @@index([backupId, startedAt])
+  @@map("s3_backup_runs")
+}
+
+/// One row per bucket and day: what it held and what left through IronWatch (file manager, share links).
+model S3UsageDaily {
+  id             String   @id @default(cuid())
+  organizationId String
+  bucketId       String
+  bucket         S3Bucket @relation(fields: [bucketId], references: [id], onDelete: Cascade)
+  date           DateTime @db.Date
+  bytes          BigInt   @default(0)
+  objects        Int      @default(0)
+  egressBytes    BigInt   @default(0)
+  downloads      Int      @default(0)
+
+  @@unique([bucketId, date])
+  @@index([organizationId, date])
+  @@map("s3_usage_daily")
 }
 
 /// A scoped S3 credential for an application or a person; its rights are its grants. The secret is shown once.

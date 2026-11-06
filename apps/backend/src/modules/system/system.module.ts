@@ -10,7 +10,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 
 /** Tools: background jobs, error log, security checklist and IronWatch's own health. */
 @Module({
-  imports: [BullModule.registerQueue({ name: 'monitoring' }, { name: 'discovery' }, { name: 'firmware' }), AgentsModule, NotificationsModule],
+  imports: [BullModule.registerQueue({ name: 'monitoring' }, { name: 'discovery' }, { name: 'firmware' }, { name: 's3-backup' }), AgentsModule, NotificationsModule],
   controllers: [SystemController],
   providers: [JobsService, SystemLogService, ChecklistService, HealthWatchService],
   exports: [ChecklistService],

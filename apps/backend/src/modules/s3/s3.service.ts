@@ -8,6 +8,7 @@ import { AccessService } from '../../common/access/access.service';
 import { Tracked } from '../../common/ops/ops-registry';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { AuditService } from '../audit/audit.service';
+import { S3OpsService } from './s3-ops.service';
 import { allowed, bucketActions, canListFiles, canOpen, isS3Admin, S3Actor, UserGrant, visibleFolders } from './s3-access';
 import { GRANT_ACTIONS, isValidBucketName, SeaweedEngine } from './seaweed';
 
@@ -52,6 +53,7 @@ export class S3Service {
     private readonly access: AccessService,
     private readonly audit: AuditService,
     config: ConfigService,
+    private readonly ops?: S3OpsService,
   ) {
     this.encKey = config.get<string>('ENCRYPTION_KEY') ?? '';
   }
@@ -341,7 +343,9 @@ export class S3Service {
     const b = await this.ownBucket(bucketId, orgId);
     const k = this.cleanKey(key);
     await this.assertMay(orgId, actor, b.id, k, 'Read');
-    return { ...(await this.engine(b.node).getObject(b.name, k)), fileName: k.split('/').pop() || 'file' };
+    const obj = await this.engine(b.node).getObject(b.name, k);
+    void this.ops?.recordEgress(orgId, b.id, obj.contentLength ?? 0);
+    return { ...obj, fileName: k.split('/').pop() || 'file' };
   }
 
   async deleteObjects(bucketId: string, orgId: string, keys: string[], actor: S3Actor) {
@@ -573,6 +577,7 @@ export class S3Service {
     }
     const obj = await this.engine(s.bucket.node).getObject(s.bucket.name, s.objectKey);
     await this.prisma.s3ShareLink.update({ where: { id: s.id }, data: { downloads: { increment: 1 } } }).catch(() => undefined);
+    void this.ops?.recordEgress(s.organizationId, s.bucketId, obj.contentLength ?? 0);
     return { ...obj, fileName: s.objectKey.split('/').pop() || 'file' };
   }
 
