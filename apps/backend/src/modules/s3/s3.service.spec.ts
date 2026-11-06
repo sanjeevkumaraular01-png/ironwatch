@@ -22,6 +22,11 @@ function fakeEngine() {
   };
 }
 
+const withEngine = (s: S3Service, engine: unknown) => {
+  s.engineFactory = () => engine as never;
+  return s;
+};
+
 describe('S3 Workspace service', () => {
   const node = { id: 'n1', organizationId: 'o1', name: 'lab', endpoint: 'https://s3.example.com', s3Url: 'http://s3-lab:8333', filerUrl: 'http://s3-lab:8888', masterUrl: 'http://s3-lab:9333', iamUrl: 'http://s3-lab:8111', adminAccessKey: 'admin', adminSecretKey: EncryptionUtil.encrypt('secret', KEY), state: 'ONLINE' };
   const target = { id: 't1', nodeId: 'n1', name: 'SSD', diskType: 'ssd' };
@@ -76,7 +81,7 @@ describe('S3 Workspace service', () => {
   it('creates a bucket pinned to a disk before the engine makes it, and refuses bad names and doubles', async () => {
     const prisma = makePrisma();
     const engine = fakeEngine();
-    const service = new S3Service(prisma as never, access as never, audit as never, config as never, () => engine as never);
+    const service = withEngine(new S3Service(prisma as never, access as never, audit as never, config as never), engine);
     await expect(service.createBucket('o1', { nodeId: 'n1', name: 'Company Docs' }, actor)).rejects.toThrow('lowercase');
     await expect(service.createBucket('o1', { nodeId: 'n1', name: 'old-one' }, actor)).rejects.toThrow('already has a bucket');
     const made = await service.createBucket('o1', { nodeId: 'n1', name: 'fast-data', targetId: 't1' }, actor);
@@ -91,7 +96,7 @@ describe('S3 Workspace service', () => {
   it('refuses to delete a bucket with objects unless forced, then unpins it and rebuilds key policies', async () => {
     const prisma = makePrisma();
     const engine = fakeEngine();
-    const service = new S3Service(prisma as never, access as never, audit as never, config as never, () => engine as never);
+    const service = withEngine(new S3Service(prisma as never, access as never, audit as never, config as never), engine);
     const b = await service.createBucket('o1', { nodeId: 'n1', name: 'docs' }, actor);
     engine.bucketExists.mockResolvedValue(true);
     await expect(service.deleteBucket(b.id, 'o1', false, actor)).rejects.toThrow('still has objects');
@@ -104,7 +109,7 @@ describe('S3 Workspace service', () => {
   it('makes a scoped key as an engine user with a policy from its grants, returns the secret once, and revokes it', async () => {
     const prisma = makePrisma();
     const engine = fakeEngine();
-    const service = new S3Service(prisma as never, access as never, audit as never, config as never, () => engine as never);
+    const service = withEngine(new S3Service(prisma as never, access as never, audit as never, config as never), engine);
     const b = await service.createBucket('o1', { nodeId: 'n1', name: 'reports' }, actor);
     await expect(service.createKey('o1', { nodeId: 'n1', name: 'app', grants: [] }, actor)).rejects.toThrow('at least one bucket');
     const key = await service.createKey('o1', { nodeId: 'n1', name: 'Reporting App', grants: [{ bucketId: b.id, prefix: '2026/', actions: ['Read', 'List'] }] }, actor);
@@ -125,7 +130,7 @@ describe('S3 Workspace service', () => {
   it('reads a node: version, disks as targets, bytes per bucket, and adopts buckets the engine has', async () => {
     const prisma = makePrisma();
     const engine = fakeEngine();
-    const service = new S3Service(prisma as never, access as never, audit as never, config as never, () => engine as never);
+    const service = withEngine(new S3Service(prisma as never, access as never, audit as never, config as never), engine);
     await service.refreshNode('n1');
     expect(prisma.s3StorageTarget.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { nodeId_diskType: { nodeId: 'n1', diskType: 'hdd' } } }));
     expect(prisma.s3Bucket.create).toHaveBeenCalledWith({ data: { organizationId: 'o1', nodeId: 'n1', name: 'old-one', state: 'ACTIVE' } });

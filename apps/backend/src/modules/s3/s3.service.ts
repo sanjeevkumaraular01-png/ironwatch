@@ -40,13 +40,14 @@ export class S3Service {
   private readonly encKey: string;
   private refreshing = false;
 
+  /** How a node's engine client is made; tests replace it with a fake */
+  engineFactory: (n: ConstructorParameters<typeof SeaweedEngine>[0]) => SeaweedEngine = (n) => new SeaweedEngine(n);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: AccessService,
     private readonly audit: AuditService,
     config: ConfigService,
-    /** Replaced in tests */
-    private readonly engineFactory: (n: ConstructorParameters<typeof SeaweedEngine>[0]) => SeaweedEngine = (n) => new SeaweedEngine(n),
   ) {
     this.encKey = config.get<string>('ENCRYPTION_KEY') ?? '';
   }
