@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, ArrowLeft, Download, Loader2, Plus, Radio, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Download, Loader2, Plus, Radar, Radio, Trash2, X } from 'lucide-react';
 import { apiDelete, apiGet, apiPost } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { errText, Field, inputCls, Modal, useIsAdmin } from '@/components/locations/locations-shared';
@@ -27,6 +27,10 @@ interface Detail {
   conflicts: Array<{ address: string; reason: string }>;
   grid: Array<{ address: string; state: string; label: string | null }> | null;
   nextFree: string | null;
+  scanEnabled: boolean;
+  scanEveryHours: number;
+  autoImport: boolean;
+  lastScanAt: string | null;
   /** Who answers on the network (ARP tables of switches and DC agents) */
   neighbors: Array<{
     address: string;
@@ -88,6 +92,14 @@ export default function SubnetPage() {
     },
     onError: (e) => toast.error(errText(e)),
   });
+  const scan = useMutation({
+    mutationFn: () => apiPost<{ started: number }>(`/discovery/subnets/${id}/scan`),
+    onSuccess: (r) => {
+      toast.success(`${r.started} scan${r.started === 1 ? '' : 's'} started; results appear under Discovery`);
+      refresh();
+    },
+    onError: (e) => toast.error(errText(e)),
+  });
   const remove = useMutation({
     mutationFn: () => apiDelete(`/ipam/subnets/${id}`),
     onSuccess: () => {
@@ -117,12 +129,20 @@ export default function SubnetPage() {
           <p className="mt-1 text-xs text-muted-foreground">
             Usable {s.firstUsable} – {s.lastUsable} ({s.usable}) · {s.allocations.length} recorded{s.nextFree ? ` · next free ${s.nextFree}` : ' · full'}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground">Addresses set on servers are recorded by themselves every 10 minutes.</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Addresses set on servers are recorded by themselves every 10 minutes.
+            {s.scanEnabled
+              ? ` Scanned every ${s.scanEveryHours} h${s.lastScanAt ? `, last ${ago(s.lastScanAt)}` : ', not yet'}; ${s.autoImport ? 'what answers is added to Servers as discovered' : 'results stay under Discovery'}.`
+              : ' Not scanned automatically.'}
+          </p>
         </div>
         {admin && (
           <div className="flex flex-wrap gap-2">
             <button onClick={() => setGiving(s.nextFree ?? '')} disabled={!s.nextFree} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
               <Plus className="h-4 w-4" /> Give an address
+            </button>
+            <button onClick={() => scan.mutate()} disabled={scan.isPending} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">
+              {scan.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />} Scan now
             </button>
             {s.seenOnly.length > 0 && (
               <button onClick={() => record.mutate()} disabled={record.isPending} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">

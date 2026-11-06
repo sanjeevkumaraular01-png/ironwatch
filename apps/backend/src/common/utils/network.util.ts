@@ -19,8 +19,8 @@ export function ping(ip: string, timeoutMs = 2000): Promise<number | null> {
   });
 }
 
-/** RMCP/ASF Presence Ping on UDP 623; true when an IPMI-capable BMC answers. */
-export function rmcpPing(ip: string, timeoutMs = 2000): Promise<boolean> {
+/** RMCP/ASF Presence Ping on UDP 623 (or a local relay port); true when an IPMI-capable BMC answers. */
+export function rmcpPing(ip: string, timeoutMs = 2000, port = 623): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = dgram.createSocket('udp4');
     let settled = false;
@@ -36,7 +36,7 @@ export function rmcpPing(ip: string, timeoutMs = 2000): Promise<boolean> {
     const packet = Buffer.from([0x06, 0x00, 0xff, 0x06, 0x00, 0x00, 0x11, 0xbe, 0x80, 0x00, 0x00, 0x00]);
     socket.once('message', (msg) => done(msg.length >= 8 && msg[3] === 0x06));
     socket.once('error', () => done(false));
-    socket.send(packet, 623, ip, (err) => { if (err) done(false); });
+    socket.send(packet, port, ip, (err) => { if (err) done(false); });
   });
 }
 

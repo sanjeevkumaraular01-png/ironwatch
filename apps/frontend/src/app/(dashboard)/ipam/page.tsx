@@ -24,7 +24,15 @@ interface SubnetRow {
   unknown: number;
   free: number;
   percent: number;
+  scanEnabled: boolean;
+  scanEveryHours: number;
+  lastScanAt: string | null;
 }
+
+const ago = (iso: string) => {
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
 
 const PURPOSE: Record<string, string> = { public: 'Public', private: 'Private', management: 'Management', ipmi: 'BMC / IPMI' };
 
@@ -86,6 +94,7 @@ export default function IpamPage() {
                       <Link href={`/ipam/${s.id}`} className="block">
                         <span className="font-mono font-medium text-foreground">{s.cidr}</span>
                         <span className="block text-xs text-muted-foreground">{[s.name, s.vlan ? `VLAN ${s.vlan}` : null, s.location].filter(Boolean).join(' · ') || '—'}</span>
+                        <span className="block text-[11px] text-muted-foreground">{s.scanEnabled ? `Scanned every ${s.scanEveryHours} h${s.lastScanAt ? ` · last ${ago(s.lastScanAt)}` : ' · not yet'}` : 'Not scanned'}</span>
                       </Link>
                     </td>
                     <td className="px-3 py-3 text-muted-foreground">{s.purpose ? PURPOSE[s.purpose] ?? s.purpose : '—'}</td>
@@ -127,11 +136,22 @@ export default function IpamPage() {
 
 function NewSubnet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
-  const blank = { cidr: '', name: '', vlan: '', gateway: '', purpose: 'public', location: '' };
+  const blank = { cidr: '', name: '', vlan: '', gateway: '', purpose: 'public', location: '', scanEnabled: true, scanEveryHours: '6', autoImport: true };
   const [f, setF] = useState(blank);
   const { data: locations } = useQuery({ queryKey: ['location-names'], queryFn: () => apiGet<Array<{ name: string }>>('/locations/names'), enabled: open });
   const create = useMutation({
-    mutationFn: () => apiPost<{ id: string }>('/ipam/subnets', { cidr: f.cidr.trim(), name: f.name, gateway: f.gateway, purpose: f.purpose || null, location: f.location, vlan: f.vlan ? Number(f.vlan) : null }),
+    mutationFn: () =>
+      apiPost<{ id: string }>('/ipam/subnets', {
+        cidr: f.cidr.trim(),
+        name: f.name,
+        gateway: f.gateway,
+        purpose: f.purpose || null,
+        location: f.location,
+        vlan: f.vlan ? Number(f.vlan) : null,
+        scanEnabled: f.scanEnabled,
+        scanEveryHours: Number(f.scanEveryHours),
+        autoImport: f.autoImport,
+      }),
     onSuccess: () => {
       toast.success('Subnet added');
       qc.invalidateQueries({ queryKey: ['subnets'] });
@@ -183,6 +203,34 @@ function NewSubnet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
             ))}
           </select>
         </Field>
+        <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={f.scanEnabled} onChange={(e) => setF({ ...f, scanEnabled: e.target.checked })} className="mt-0.5 accent-primary" />
+            <span>
+              Scan this block automatically
+              <span className="block text-xs text-muted-foreground">A private block is scanned through the DC agent whose networks include it; a public one from IronWatch. What answers is classified by its management service (Redfish, IPMI), not by open ports alone.</span>
+            </span>
+          </label>
+          {f.scanEnabled && (
+            <div className="grid grid-cols-2 gap-3 pl-6">
+              <Field id="sn-every" label="Every">
+                <select id="sn-every" value={f.scanEveryHours} onChange={(e) => setF({ ...f, scanEveryHours: e.target.value })} className={inputCls}>
+                  <option value="1">hour</option>
+                  <option value="6">6 hours</option>
+                  <option value="24">day</option>
+                  <option value="168">week</option>
+                </select>
+              </Field>
+              <label className="flex items-start gap-2 pt-6">
+                <input type="checkbox" checked={f.autoImport} onChange={(e) => setF({ ...f, autoImport: e.target.checked })} className="mt-0.5 accent-primary" />
+                <span>
+                  Add found devices to Servers
+                  <span className="block text-xs text-muted-foreground">as &quot;discovered&quot;, for a person to complete</span>
+                </span>
+              </label>
+            </div>
+          )}
+        </div>
         <button type="submit" disabled={!f.cidr.trim() || create.isPending} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
           {create.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Add subnet
         </button>

@@ -1,11 +1,19 @@
-import { BadRequestException, Injectable, NotFoundException, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Logger, Optional } from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
 import { AssetsService } from '../assets/assets.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { DiscoveryProtocol } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
-import { isPrivateAddress, privateBmcRequiresAgent } from '../../common/utils/network-policy';
+import { Tracked } from '../../common/ops/ops-registry';
+import { agentForAddress, isPrivateAddress, privateBmcRequiresAgent } from '../../common/utils/network-policy';
+import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { NotificationsService } from '../notifications/notifications.service';
+
+const BMC_TYPES = new Set(['BMC', 'IDRAC', 'ILO', 'OPENBMC']);
+/** A scan that has not finished in this long is forgotten, so the block is scanned again */
+const STUCK_MS = 2 * 3_600_000;
 
 export interface CreateDiscoveryJobDto {
   name: string;
@@ -33,13 +41,17 @@ export function cidrWithin(cidr: string, net: string) {
 export class DiscoveryService {
   private readonly logger = new Logger(DiscoveryService.name);
 
+  private scanning = false;
+
   constructor(
     private readonly prisma: PrismaService,
     @InjectQueue('discovery') private readonly discoveryQueue: Queue,
     @Optional() private readonly assets?: AssetsService,
+    @Optional() private readonly tunnel?: AgentTunnelService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
-  async createJob(orgId: string, dto: CreateDiscoveryJobDto, userId: string) {
+  async createJob(orgId: string, dto: CreateDiscoveryJobDto, userId: string, subnetId?: string) {
     const cidr = String(dto.cidrRange ?? '').trim();
     if (!/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(cidr)) throw new BadRequestException('Enter the network to scan, e.g. 10.12.14.0/24');
     const base = cidr.split('/')[0];
@@ -71,11 +83,135 @@ export class DiscoveryService {
         status: 'PENDING',
         organizationId: orgId,
         createdById: userId,
+        ...(subnetId && { subnetId }),
         options: { timeout: dto.timeout ?? 5000, ports: dto.ports ?? [623, 443, 22, 80], ...(agentId && { agentId }) },
       },
     });
 
     return job;
+  }
+
+  // ── Managed IP blocks: automatic scans ─────────────────────────────────────
+
+  /** Every managed block that is due is scanned: through the DC agent of its network, or from IronWatch when public. */
+  @Interval(10 * 60_000)
+  @Tracked('Network discovery: scan managed IP blocks', 'every 10 min')
+  async scanDueSubnets() {
+    if (this.scanning) return;
+    this.scanning = true;
+    try {
+      const subnets = await this.prisma.subnet.findMany({ where: { scanEnabled: true } });
+      let started = 0;
+      for (const s of subnets) {
+        if (s.lastScanAt && Date.now() - s.lastScanAt.getTime() < s.scanEveryHours * 3_600_000) continue;
+        try {
+          started += (await this.scanSubnet(s)).length;
+        } catch (err) {
+          this.logger.warn(`Block ${s.cidr}: not scanned: ${err instanceof Error ? err.message : err}`);
+        }
+      }
+      if (started) this.logger.log(`Network discovery: ${started} scan(s) of managed blocks started`);
+      return { started };
+    } finally {
+      this.scanning = false;
+    }
+  }
+
+  /** "Scan now" on a managed block. */
+  async scanSubnetNow(subnetId: string, orgId: string) {
+    const s = await this.prisma.subnet.findFirst({ where: { id: subnetId, organizationId: orgId } });
+    if (!s) throw new NotFoundException('Subnet not found');
+    const jobs = await this.scanSubnet(s, true);
+    return { started: jobs.length, jobs: jobs.map((j) => ({ id: j.id, cidrRange: j.cidrRange })) };
+  }
+
+  /**
+   * Starts the scan(s) of one block. A private block goes through the DC agent whose ALLOW_NETWORKS hold it; a block
+   * larger than a /22 is scanned as the agent's networks inside it (an agent only sees those anyway). Returns the jobs
+   * started: none when a scan is still running or nothing can reach the block (explained when `explain`).
+   */
+  private async scanSubnet(s: { id: string; organizationId: string; cidr: string }, explain = false) {
+    const refuse = (why: string): never[] => {
+      if (explain) throw new BadRequestException(why);
+      this.logger.debug(`Block ${s.cidr}: ${why}`);
+      return [];
+    };
+    const running = await this.prisma.discoveryJob.findFirst({ where: { subnetId: s.id, status: { in: ['PENDING', 'RUNNING'] } }, select: { id: true, lastRunAt: true, createdAt: true } });
+    if (running) {
+      const since = (running.lastRunAt ?? running.createdAt).getTime();
+      if (Date.now() - since < STUCK_MS) {
+        if (explain) throw new ConflictException('A scan of this block is still running');
+        return [];
+      }
+      await this.prisma.discoveryJob.update({ where: { id: running.id }, data: { status: 'FAILED', errorMessage: 'Did not finish in 2 hours' } });
+    }
+    const [base, prefixText] = s.cidr.split('/');
+    const prefix = Number(prefixText);
+    let ranges: string[] = [s.cidr];
+    let agentId: string | undefined;
+    if (isPrivateAddress(base)) {
+      const agents = await this.prisma.agent.findMany({ where: { organizationId: s.organizationId }, select: { id: true, name: true, allowedNetworks: true } });
+      // The agent whose networks hold the block, or (block larger than the agent's networks) one with networks inside it
+      const agent = agentForAddress(agents, base) ?? agents.find((a) => a.allowedNetworks.some((n) => cidrWithin(n, s.cidr)));
+      if (!agent) return refuse(`No DC agent is set up for ${s.cidr}: add one whose ALLOW_NETWORKS include it`);
+      if (!this.tunnel?.isOnline(agent.id)) return refuse(`The DC agent "${agent.name}" for ${s.cidr} is offline`);
+      if (prefix < 22) {
+        ranges = agent.allowedNetworks.filter((n) => cidrWithin(n, s.cidr) && Number(n.split('/')[1]) >= 22);
+        if (!ranges.length) return refuse(`${s.cidr} is larger than a /22 and the DC agent "${agent.name}" lists no network inside it that is a /22 or smaller`);
+      }
+      agentId = agent.id;
+    } else if (prefix < 22) {
+      return refuse(`${s.cidr} is larger than a /22 (1024 addresses): split it into smaller blocks to scan it`);
+    }
+    const admin = await this.prisma.organizationMember.findFirst({ where: { organizationId: s.organizationId, isActive: true, role: { in: ['OWNER', 'ADMIN'] } }, orderBy: { joinedAt: 'asc' }, select: { userId: true } });
+    if (!admin) return refuse('No administrator in this organization to own the scan');
+    const jobs = [];
+    for (const range of ranges) {
+      const job = await this.createJob(
+        s.organizationId,
+        { name: range === s.cidr ? `Auto scan ${s.cidr}` : `Auto scan ${range} (of ${s.cidr})`, cidrRange: range, agentId, protocols: ['ICMP', 'IPMI', 'REDFISH', 'SSH'] },
+        admin.userId,
+        s.id,
+      );
+      await this.runJob(job.id, s.organizationId);
+      jobs.push(job);
+    }
+    await this.prisma.subnet.update({ where: { id: s.id }, data: { lastScanAt: new Date(), lastScanJobId: jobs[jobs.length - 1]?.id ?? null } });
+    return jobs;
+  }
+
+  /** After a scan of a managed block with autoImport: every new device becomes a discovered asset, and people are told. */
+  private async afterScan(jobId: string) {
+    const job = await this.prisma.discoveryJob.findUnique({ where: { id: jobId }, select: { id: true, organizationId: true, cidrRange: true, subnetId: true } });
+    if (!job?.subnetId) return;
+    const subnet = await this.prisma.subnet.findUnique({ where: { id: job.subnetId }, select: { autoImport: true, cidr: true } });
+    if (!subnet?.autoImport) return;
+    const results = await this.prisma.discoveryResult.findMany({
+      where: { jobId, isOnline: true, importedAssetId: null },
+      select: { id: true, ipAddress: true, detectedType: true, vendor: true, model: true, rawData: true },
+    });
+    const added: string[] = [];
+    for (const r of results) {
+      try {
+        const out = (await this.importResult(r.id, job.organizationId)) as { alreadyExists?: boolean; alreadyImported?: boolean };
+        if (out.alreadyExists || out.alreadyImported) continue;
+        const raw = (r.rawData ?? {}) as { family?: string; confidence?: string };
+        added.push(`${r.ipAddress} · ${raw.family ?? r.detectedType ?? 'unknown'}${[r.vendor, r.model].filter(Boolean).length ? ` (${[r.vendor, r.model].filter(Boolean).join(' ')})` : ''}${raw.confidence ? ` · ${raw.confidence} confidence` : ''}`);
+      } catch (err) {
+        this.logger.warn(`Scan ${jobId}: ${r.ipAddress} not added: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+    if (!added.length) return;
+    this.logger.log(`Scan ${jobId}: ${added.length} new device(s) in ${job.cidrRange} added to the inventory`);
+    await this.notifications
+      ?.notifyOrganization(job.organizationId, {
+        title: `${added.length} new device${added.length === 1 ? '' : 's'} found in ${job.cidrRange}`,
+        message: `Added to Servers as discovered devices; open each one to add its login and details.\n${added.join('\n')}`,
+        severity: 'INFO',
+        link: '/discovery',
+        timestamp: new Date(),
+      })
+      .catch((err) => this.logger.warn(`Scan ${jobId}: notice not sent: ${err instanceof Error ? err.message : err}`));
   }
 
   private jobOptions(job: { options: unknown }): { timeout?: number; ports?: number[]; queueJobId?: string; agentId?: string } {
@@ -213,6 +349,7 @@ export class DiscoveryService {
         totalHosts: stats.discovered + stats.failed + stats.skipped,
       },
     });
+    await this.afterScan(id);
   }
 
   async markJobFailed(id: string, error: string) {
@@ -242,20 +379,25 @@ export class DiscoveryService {
 
     const job = await this.prisma.discoveryJob.findUnique({ where: { id: result.jobId }, select: { options: true } });
     const agentId = this.jobOptions(job ?? { options: {} }).agentId;
-    const isBmc = result.detectedType === 'BMC';
+    const isBmc = BMC_TYPES.has(result.detectedType ?? '');
+    const raw = (result.rawData ?? {}) as { family?: string; confidence?: string; evidence?: string[] };
     const asset = await this.prisma.asset.create({
       data: {
-        hostname: result.hostname ?? (isBmc && result.model ? `${result.model} ${result.ipAddress}` : result.ipAddress) ?? 'unknown',
+        hostname: result.hostname ?? (isBmc ? `${raw.family ?? result.model ?? 'BMC'} ${result.ipAddress}` : result.ipAddress) ?? 'unknown',
         ipAddress: result.ipAddress ?? undefined,
         // A BMC found by the scan is the server's management address, reached the way the scan reached it
         ...(isBmc && { ipmiAddress: result.ipAddress ?? undefined }),
         ...(agentId && { agentId }),
-        assetType: result.detectedType ?? 'SERVER',
+        assetType: result.detectedType ?? 'UNKNOWN',
         vendor: result.vendor ?? undefined,
         model: result.model ?? undefined,
         // Not "Online" until IronWatch has read it with its BMC login
         status: 'UNKNOWN',
         organizationId: orgId,
+        // Found by a scan: a person still has to add the login and confirm what it is
+        tags: ['discovered'],
+        discoveredAt: new Date(),
+        ...(raw.evidence?.length && { notes: `Found by network scan (${raw.confidence ?? 'low'} confidence): ${raw.evidence.join('; ')}` }),
       },
     });
 

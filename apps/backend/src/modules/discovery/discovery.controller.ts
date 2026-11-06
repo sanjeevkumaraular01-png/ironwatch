@@ -43,6 +43,13 @@ export class DiscoveryController {
     return this.discoveryService.createJob(orgId, dto, user.sub);
   }
 
+  @Post('subnets/:id/scan')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Scan a managed IP block now, through the DC agent of its network' })
+  scanSubnet(@Param('id') id: string, @OrganizationId() orgId: string) {
+    return this.discoveryService.scanSubnetNow(id, orgId);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get discovery job details' })
   getJob(@Param('id') id: string, @OrganizationId() orgId: string) {

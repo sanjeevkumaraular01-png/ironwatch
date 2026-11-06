@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
-import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { IpamService } from './ipam.service';
 import { OrganizationId } from '../../common/decorators/organization.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -16,6 +16,10 @@ class SubnetDto {
   @IsOptional() @IsIn(['public', 'private', 'management', 'ipmi', null]) purpose?: string | null;
   @IsOptional() @IsString() @MaxLength(60) location?: string | null;
   @IsOptional() @IsString() @MaxLength(2000) notes?: string | null;
+  /** Scan the block automatically (through the DC agent of its network) and add what answers to the inventory */
+  @IsOptional() @IsBoolean() scanEnabled?: boolean;
+  @IsOptional() @IsInt() @Min(1) @Max(168) scanEveryHours?: number;
+  @IsOptional() @IsBoolean() autoImport?: boolean;
 }
 class NewSubnetDto extends SubnetDto {
   @IsString() @IsNotEmpty() @MaxLength(18) cidr: string;

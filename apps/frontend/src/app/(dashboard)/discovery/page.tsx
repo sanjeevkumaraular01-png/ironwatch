@@ -36,6 +36,8 @@ interface DiscoveryJob {
   createdAt: string;
   errorMessage?: string;
   viaAgent?: string;
+  /** Started for a managed IP block (automatic or "Scan now") */
+  auto?: boolean;
 }
 
 interface DiscoveredHost {
@@ -103,6 +105,7 @@ export default function DiscoveryPage() {
           createdAt: j.createdAt as string,
           errorMessage: (j.errorMessage ?? undefined) as string | undefined,
           viaAgent: (j.options as { agentId?: string } | undefined)?.agentId,
+          auto: !!j.subnetId,
         })) as DiscoveryJob[],
       };
     },
@@ -323,6 +326,7 @@ export default function DiscoveryPage() {
                       <div className="flex items-center gap-2">
                         {statusIcon(job.status)}
                         <span className="font-mono text-sm font-medium text-foreground">{job.cidr}</span>
+                        {job.auto && <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary" title="Started for a managed IP block">auto</span>}
                         <div className="flex gap-1">
                           {job.protocols.map((p) => (
                             <span key={p} className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium uppercase text-muted-foreground">

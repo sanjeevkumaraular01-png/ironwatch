@@ -4,11 +4,11 @@ import type { Job } from 'bullmq';
 import * as dns from 'dns/promises';
 import * as https from 'https';
 import axios from 'axios';
-import { AssetType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ping, probePort, rmcpPing } from '../../common/utils/network.util';
 import { DiscoveryService } from './discovery.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
+import { classify } from './classify';
 
 interface ScanJobData {
   jobId: string;
@@ -17,12 +17,12 @@ interface ScanJobData {
   protocols: string[];
   timeout?: number;
   ports?: number[];
-  /** Scan through this DC agent (private networks): TCP checks only, no ping / IPMI / DNS */
+  /** Scan through this DC agent (private networks): TCP checks on the agent's allowed ports, IPMI through its UDP relay; no ping / DNS */
   agentId?: string;
 }
 
-/** Through a DC agent: the BMC web / Redfish port and the VNC console port */
-const AGENT_PORTS = [443, 5900];
+/** Through a DC agent: the ports worth asking about, limited to what the agent's ALLOW_PORTS permit */
+const AGENT_PORTS = [443, 22, 80, 5900];
 
 const MAX_HOSTS = 4096;
 const CONCURRENCY = 32;
@@ -146,27 +146,44 @@ export class DiscoveryProcessor extends WorkerHost {
       await mapLimit(hosts, agentId ? 16 : CONCURRENCY, async (ip) => {
         try {
           if (agentId) {
-            // Private network through the DC agent: what answers on the BMC ports, and is it Redfish?
+            // Private network through the DC agent: what answers on the ports the agent may open, an RMCP ping
+            // through its UDP relay (agent 1.2+, 623 in ALLOW_PORTS), and is 443 a Redfish service?
             const t = Math.min(timeout, 2500);
-            const open = await Promise.all(AGENT_PORTS.map((p) => this.tunnel.probe(agentId, ip, p, t)));
-            const openPorts = AGENT_PORTS.filter((_, i) => open[i]);
-            if (!openPorts.length) {
+            const allowed = this.tunnel.agentPorts(agentId);
+            const tcpPorts = AGENT_PORTS.filter((p) => !allowed.length || allowed.includes(p));
+            const open = await Promise.all(tcpPorts.map((p) => this.tunnel.probe(agentId, ip, p, t)));
+            const openPorts = tcpPorts.filter((_, i) => open[i]);
+            let ipmi = false;
+            if (useIpmi && (!allowed.length || allowed.includes(623))) {
+              try {
+                const relay = await this.tunnel.openUdpRelay(agentId, ip, 623);
+                try {
+                  ipmi = await rmcpPing('127.0.0.1', t, relay.port);
+                } finally {
+                  relay.close();
+                }
+              } catch {
+                // an agent before 1.2 has no UDP relay
+              }
+            }
+            if (!openPorts.length && !ipmi) {
               skipped++;
               await reportProgress();
               return;
             }
             const redfish = openPorts.includes(443) ? await probeRedfish(ip, Math.max(t, 6000), viaAgent) : null;
+            const c = classify({ redfish, ipmi, openPorts });
             await this.prisma.discoveryResult.create({
               data: {
                 jobId,
                 ipAddress: ip,
                 isOnline: true,
-                detectedType: redfish ? 'BMC' : 'UNKNOWN',
-                vendor: redfish?.vendor,
-                model: redfish?.model,
-                openPorts,
-                protocols: { redfish: !!redfish, https: openPorts.includes(443), vnc: openPorts.includes(5900) },
-                rawData: { via: 'dc-agent', agentId, ...(redfish && { redfish }) },
+                detectedType: c.type,
+                vendor: c.vendor ?? undefined,
+                model: c.model ?? undefined,
+                openPorts: ipmi ? [...openPorts, 623] : openPorts,
+                protocols: { redfish: !!redfish, ipmi, https: openPorts.includes(443), ssh: openPorts.includes(22), http: openPorts.includes(80), vnc: openPorts.includes(5900) },
+                rawData: { via: 'dc-agent', agentId, family: c.family, confidence: c.confidence, evidence: c.evidence, ...(redfish && { redfish }) },
                 processedAt: new Date(),
               },
             });
@@ -191,10 +208,7 @@ export class DiscoveryProcessor extends WorkerHost {
           const redfish = openPorts.includes(443) ? await probeRedfish(ip, timeout) : null;
           const hostname = await dns.reverse(ip).then((n) => n[0]).catch(() => undefined);
 
-          let detectedType: AssetType = 'UNKNOWN';
-          if (redfish) detectedType = 'BMC';
-          else if (ipmi) detectedType = 'BMC';
-          else if (openPorts.includes(22) || openPorts.includes(623)) detectedType = 'SERVER';
+          const c = classify({ redfish, ipmi, openPorts, hostname });
 
           const protocolMap: Record<string, boolean> = { icmp: rtt !== null };
           for (const p of upperProtocols) {
@@ -211,12 +225,12 @@ export class DiscoveryProcessor extends WorkerHost {
               hostname,
               isOnline: true,
               responseTimeMs: rtt ?? undefined,
-              detectedType,
-              vendor: redfish?.vendor,
-              model: redfish?.model,
+              detectedType: c.type,
+              vendor: c.vendor ?? undefined,
+              model: c.model ?? undefined,
               openPorts,
               protocols: protocolMap,
-              rawData: redfish ? { redfish } : {},
+              rawData: { family: c.family, confidence: c.confidence, evidence: c.evidence, ...(redfish && { redfish }) },
               processedAt: new Date(),
             },
           });

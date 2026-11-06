@@ -26,6 +26,9 @@ export interface SubnetInput {
   purpose?: string | null;
   location?: string | null;
   notes?: string | null;
+  scanEnabled?: boolean;
+  scanEveryHours?: number;
+  autoImport?: boolean;
 }
 
 const blank = (v: string | null | undefined) => (v === undefined ? undefined : v?.trim() || null);
@@ -436,6 +439,9 @@ export class IpamService {
       location: blank(d.location),
       notes: blank(d.notes),
       ...(d.vlan !== undefined && { vlan: d.vlan }),
+      ...(d.scanEnabled !== undefined && { scanEnabled: d.scanEnabled }),
+      ...(d.scanEveryHours !== undefined && { scanEveryHours: d.scanEveryHours }),
+      ...(d.autoImport !== undefined && { autoImport: d.autoImport }),
     };
   }
 }

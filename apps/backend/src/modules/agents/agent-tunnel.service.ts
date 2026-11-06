@@ -100,6 +100,11 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
     return this.agents.get(agentId)?.connectedAt ?? null;
   }
 
+  /** TCP ports the agent says it may open (its ALLOW_PORTS); empty when offline or not reported. */
+  agentPorts(agentId: string): number[] {
+    return this.agents.get(agentId)?.ports ?? [];
+  }
+
   /** The agents connected right now. */
   online(): Array<{ agentId: string; orgId: string; name: string }> {
     return [...this.agents.values()].map((a) => ({ agentId: a.agentId, orgId: a.orgId, name: a.name }));

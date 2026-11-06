@@ -559,6 +559,8 @@ model DiscoveryJob {
   discoveredHosts Int?
   errorMessage    String?
   options         Json                @default("{}")
+  // Set when the scan was started for a managed IP block (automatic or "Scan now")
+  subnetId        String?
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
 
@@ -566,6 +568,7 @@ model DiscoveryJob {
 
   @@index([organizationId])
   @@index([status])
+  @@index([subnetId])
   @@map("discovery_jobs")
 }
 
@@ -1423,6 +1426,13 @@ model Subnet {
   // Location name (as on servers), optional
   location       String?
   notes          String?
+  // Scanned automatically through the DC agent of its network (private) or from IronWatch (public);
+  // what answers is classified and, with autoImport, added to the inventory as a discovered device
+  scanEnabled    Boolean        @default(true)
+  scanEveryHours Int            @default(6)
+  autoImport     Boolean        @default(true)
+  lastScanAt     DateTime?
+  lastScanJobId  String?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   allocations    IpAllocation[]
