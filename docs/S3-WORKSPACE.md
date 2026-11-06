@@ -3,7 +3,8 @@
 Object storage managed through IronWatch: a SeaweedFS engine per storage node, buckets pinned to one disk,
 a file manager, and scoped access keys that any S3 client (AWS CLI, boto3, rclone, Veeam, …) accepts.
 Plan and decisions: `docs/S3-WORKSPACE-PLAN.md`. Status: M0 (engine proof), M1 (nodes, disks, buckets, keys, files), M2 (team grants), M3 (share links,
-presigned URLs) and M4 (operations, backups, usage) done against the lab node; M5 (hardening) follows.
+presigned URLs), M4 (operations, backups, usage) and M5 (hardening: `S3-SECURITY.md`, `S3-RUNBOOKS.md`, SBOMs under
+`docs/security/`) done against the lab node.
 
 ## Engine: SeaweedFS 4.50 or newer
 

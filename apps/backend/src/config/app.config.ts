@@ -12,7 +12,8 @@ export default registerAs('app', () => ({
   encryptionKey: process.env.ENCRYPTION_KEY || '0'.repeat(64),
   bcryptRounds: parseInt(process.env.BCRYPT_ROUNDS || '12', 10),
   rateLimitTtl: parseInt(process.env.RATE_LIMIT_TTL || '60', 10),
-  rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX || '100', 10),
+  // Per client IP and minute; an office behind one NAT address shares it, so it is generous and sensitive routes set their own
+  rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX || '600', 10),
   uploadDir: process.env.UPLOAD_DIR || './uploads',
   maxUploadSizeMb: parseInt(process.env.MAX_UPLOAD_SIZE_MB || '500', 10),
   adminEmail: process.env.ADMIN_EMAIL || 'admin@nexusbmc.local',

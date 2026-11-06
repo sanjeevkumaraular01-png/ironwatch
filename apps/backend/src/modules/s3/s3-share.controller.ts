@@ -31,6 +31,7 @@ export class S3ShareController {
     if (obj.contentLength !== null) res.setHeader('Content-Length', String(obj.contentLength));
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(obj.fileName)}`);
     res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     req.on('close', () => obj.body.destroy());
     obj.body.on('error', () => res.destroy());
     obj.body.pipe(res);

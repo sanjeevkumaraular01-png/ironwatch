@@ -78,7 +78,7 @@ describe('S3 backups', () => {
   it('refuses a destination on the same node, a second run while one runs, and tells people when a run fails', async () => {
     const { service, prisma, notifications, runs } = makeService();
     await expect(service.create('o1', { bucketId: 'b1', name: 'x', destEndpoint: 'http://s3-lab:8333', destBucket: 'b', destAccessKey: 'k', destSecretKey: 's' }, admin)).rejects.toThrow('outside this node');
-    await expect(service.create('o1', { bucketId: 'b1', name: 'x', destEndpoint: 'not a url', destBucket: 'b', destAccessKey: 'k', destSecretKey: 's' }, admin)).rejects.toThrow('must be a URL');
+    await expect(service.create('o1', { bucketId: 'b1', name: 'x', destEndpoint: 'not a url', destBucket: 'b', destAccessKey: 'k', destSecretKey: 's' }, admin)).rejects.toThrow('is not a URL');
     const made = await service.create('o1', { bucketId: 'b1', name: 'docs to B2', destEndpoint: 'https://s3.eu.backblazeb2.com/', destBucket: 'webyne-backups', destPrefix: '/docs', destAccessKey: 'k', destSecretKey: 'secret' }, admin);
     expect(made.id).toBe('bk2');
     const stored = prisma.s3Backup.create.mock.calls[0][0].data as { destSecretKey: string; destPrefix: string; destEndpoint: string };

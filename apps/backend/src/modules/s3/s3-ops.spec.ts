@@ -1,4 +1,4 @@
-import { nodeNotices, planCopy, withoutPrefix, withPrefix } from './s3-ops';
+import { endpointProblem, keyProblem, nodeNotices, planCopy, withoutPrefix, withPrefix } from './s3-ops';
 
 describe('S3 backups: what to copy', () => {
   const d = (s: string) => new Date(s);
@@ -72,5 +72,34 @@ describe('S3 node notices', () => {
     expect(fail.notices).toEqual([expect.objectContaining({ code: 'probe', severity: 'CRITICAL' })]);
     const offline = nodeNotices(node({ state: 'OFFLINE', probeState: 'FAIL' }), fail.announced);
     expect(offline.notices.map((n) => n.code).sort()).toEqual(['offline', 'probe']); // offline appears, probe clears (no double alarm)
+  });
+});
+
+describe('S3 input guards', () => {
+  it('refuses object keys that could walk out of a bucket or carry control characters', () => {
+    expect(keyProblem('reports/2026/q1.pdf')).toBeNull();
+    expect(keyProblem('a b/ü.txt')).toBeNull();
+    expect(keyProblem('')).toBe('is empty');
+    expect(keyProblem('', { allowEmpty: true })).toBeNull();
+    expect(keyProblem('../etc/passwd')).toMatch(/path segment/);
+    expect(keyProblem('a/../b')).toMatch(/path segment/);
+    expect(keyProblem('a/./b')).toMatch(/path segment/);
+    expect(keyProblem('a..b/c')).toBeNull(); // dots inside a name are fine
+    expect(keyProblem('a\\b')).toMatch(/backslash/);
+    expect(keyProblem('a\u0000b')).toMatch(/control/);
+    expect(keyProblem('x'.repeat(1025))).toMatch(/1024/);
+  });
+
+  it('lets IronWatch connect only to http(s) endpoints that are not itself or a metadata address', () => {
+    expect(endpointProblem('http://s3-lab:8333')).toBeNull();
+    expect(endpointProblem('https://s3.eu-central-003.backblazeb2.com')).toBeNull();
+    expect(endpointProblem('http://10.12.12.250:8333')).toBeNull();
+    expect(endpointProblem('s3-lab:8333')).toMatch(/not a URL|http/);
+    expect(endpointProblem('ftp://x')).toMatch(/http/);
+    expect(endpointProblem('http://user:pw@host')).toMatch(/user name/);
+    expect(endpointProblem('http://127.0.0.1:8333')).toMatch(/loopback/);
+    expect(endpointProblem('http://localhost:8333')).toMatch(/loopback/);
+    expect(endpointProblem('http://169.254.169.254/latest/meta-data')).toMatch(/metadata/);
+    expect(endpointProblem('http://metadata.google.internal')).toMatch(/metadata/);
   });
 });

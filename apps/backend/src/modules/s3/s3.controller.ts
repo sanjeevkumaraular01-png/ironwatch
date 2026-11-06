@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { OrgRole } from '@prisma/client';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -167,6 +168,7 @@ export class S3Controller {
 
   @Post('buckets/:id/objects')
   @Roles(OrgRole.VIEWER)
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor('file'))
   @ApiOperation({ summary: 'Upload one file (multipart form, field "file") under a prefix; needs Write there' })
   async upload(@Param('id') id: string, @OrganizationId() orgId: string, @UploadedFile() file: Express.Multer.File, @Query('prefix') prefix: string | undefined, @CurrentUser() user: JwtPayload) {
@@ -194,6 +196,7 @@ export class S3Controller {
     if (obj.contentLength !== null) res.setHeader('Content-Length', String(obj.contentLength));
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(obj.fileName)}`);
     res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     req.on('close', () => obj.body.destroy());
     obj.body.on('error', () => res.destroy());
     obj.body.pipe(res);
@@ -210,6 +213,7 @@ export class S3Controller {
 
   @Post('buckets/:id/shares')
   @Roles(OrgRole.VIEWER)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @ApiOperation({ summary: 'A link to one file for people without an account: expires, optional password, revocable' })
   createShare(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: ShareDto, @CurrentUser() user: JwtPayload) {
     return this.s3.createShare(id, orgId, dto, user);

@@ -10,6 +10,7 @@ import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { AuditService } from '../audit/audit.service';
 import { S3OpsService } from './s3-ops.service';
 import { allowed, bucketActions, canListFiles, canOpen, isS3Admin, S3Actor, UserGrant, visibleFolders } from './s3-access';
+import { endpointProblem, keyProblem } from './s3-ops';
 import { GRANT_ACTIONS, isValidBucketName, SeaweedEngine } from './seaweed';
 
 export interface NodeInput {
@@ -101,8 +102,10 @@ export class S3Service {
   /** Registers a node that already runs an engine: the addresses are tried before anything is stored. */
   async addNode(orgId: string, dto: NodeInput, actor: S3Actor) {
     this.assertAdmin(actor);
-    for (const [k, v] of [['s3Url', dto.s3Url], ['filerUrl', dto.filerUrl], ['endpoint', dto.endpoint]] as const) {
-      if (!/^https?:\/\/\S+$/.test(v.trim())) throw new BadRequestException(`${k} must be a URL, e.g. http://s3-lab:8333`);
+    for (const [k, v] of [['s3Url', dto.s3Url], ['filerUrl', dto.filerUrl], ['endpoint', dto.endpoint], ['masterUrl', dto.masterUrl], ['iamUrl', dto.iamUrl]] as const) {
+      if (!v) continue;
+      const why = endpointProblem(v);
+      if (why) throw new BadRequestException(`${k} ${why}, e.g. http://s3-lab:8333`);
     }
     const probe = this.engineFactory({ s3Url: url(dto.s3Url), iamUrl: dto.iamUrl ? url(dto.iamUrl) : null, filerUrl: url(dto.filerUrl), masterUrl: dto.masterUrl ? url(dto.masterUrl) : null, accessKey: dto.adminAccessKey.trim(), secretKey: dto.adminSecretKey });
     let buckets: string[];
@@ -286,13 +289,15 @@ export class S3Service {
 
   private cleanPrefix(p: string | undefined) {
     const s = (p ?? '').replace(/^\/+/, '');
-    if (s.includes('..')) throw new BadRequestException('Bad path');
+    const why = keyProblem(s, { allowEmpty: true });
+    if (why) throw new BadRequestException(`That path ${why}`);
     return s;
   }
 
   private cleanKey(k: string) {
     const s = (k ?? '').replace(/^\/+/, '');
-    if (!s || s.includes('..') || s.length > 1024) throw new BadRequestException('Bad object key');
+    const why = keyProblem(s);
+    if (why) throw new BadRequestException(`That object key ${why}`);
     return s;
   }
 

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { HttpThrottlerGuard } from './common/guards/http-throttler.guard';
 import { ScheduleModule } from '@nestjs/schedule';
 import { BullModule } from '@nestjs/bullmq';
 
@@ -15,7 +16,7 @@ import monitoringConfig from './config/monitoring.config';
 import { PrismaModule } from './prisma/prisma.module';
 import { AppController } from './app.controller';
 import { HealthService } from './health.service';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { BmcAuditInterceptor } from './common/interceptors/bmc-audit.interceptor';
 import { AppService } from './app.service';
 
@@ -176,6 +177,8 @@ import { BmcConsoleModule } from './modules/bmc-console/bmc-console.module';
     HealthService,
     // Audit trail for BMC operations (power, SEL, inventory, KVM, DC agents)
     { provide: APP_INTERCEPTOR, useClass: BmcAuditInterceptor },
+    // Rate limits on every HTTP route (RATE_LIMIT_MAX per RATE_LIMIT_TTL per client IP; routes may set their own)
+    { provide: APP_GUARD, useClass: HttpThrottlerGuard },
   ],
 })
 export class AppModule {}

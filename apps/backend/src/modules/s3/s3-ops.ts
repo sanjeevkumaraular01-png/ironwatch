@@ -102,3 +102,37 @@ export function nodeNotices(node: NodeFacts, announced: Record<string, string>):
 
 /** A run that has not finished in this long is stuck. */
 export const BACKUP_STUCK_MS = 6 * 3_600_000;
+
+/**
+ * An object key or folder prefix as IronWatch accepts it: no control characters, no "." / ".." path segments,
+ * no backslashes, at most 1024 bytes. Returns the reason it is refused, or null.
+ */
+export function keyProblem(key: string, { allowEmpty = false } = {}): string | null {
+  if (!key) return allowEmpty ? null : 'is empty';
+  if (Buffer.byteLength(key, 'utf8') > 1024) return 'is longer than 1024 bytes';
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(key)) return 'contains control characters';
+  if (key.includes('\\')) return 'contains a backslash';
+  if (key.split('/').some((seg) => seg === '.' || seg === '..')) return 'contains a "." or ".." path segment';
+  return null;
+}
+
+/**
+ * Where IronWatch may connect for an S3 engine or a backup destination: http(s) only, no link-local / metadata
+ * addresses (169.254.0.0/16 is the cloud metadata range, a classic SSRF target), no loopback: the engine is
+ * another container or another machine, never IronWatch's own process.
+ */
+export function endpointProblem(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return 'is not a URL';
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'must start with http:// or https://';
+  if (u.username || u.password) return 'must not carry a user name or password';
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host === '::1' || /^127\./.test(host) || host === '0.0.0.0') return 'must not point at IronWatch itself (loopback)';
+  if (/^169\.254\./.test(host) || host === 'metadata.google.internal' || host === 'fd00:ec2::254') return 'must not be a link-local / metadata address';
+  return null;
+}

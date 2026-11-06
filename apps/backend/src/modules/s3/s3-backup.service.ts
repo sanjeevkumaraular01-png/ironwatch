@@ -10,7 +10,7 @@ import { EncryptionUtil } from '../../common/utils/encryption.util';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { isS3Admin, S3Actor } from './s3-access';
-import { BACKUP_STUCK_MS, ObjectEntry, planCopy, withoutPrefix, withPrefix } from './s3-ops';
+import { BACKUP_STUCK_MS, endpointProblem, ObjectEntry, planCopy, withoutPrefix, withPrefix } from './s3-ops';
 import { listAllObjects, SeaweedEngine } from './seaweed';
 
 export interface BackupInput {
@@ -86,7 +86,8 @@ export class S3BackupService {
     this.assertAdmin(actor);
     const bucket = await this.prisma.s3Bucket.findFirst({ where: { id: dto.bucketId, organizationId: orgId }, include: { node: true } });
     if (!bucket) throw new NotFoundException('Bucket not found');
-    if (!/^https?:\/\/\S+$/.test(dto.destEndpoint.trim())) throw new BadRequestException('The destination endpoint must be a URL, e.g. https://s3.eu-central-003.backblazeb2.com');
+    const why = endpointProblem(dto.destEndpoint);
+    if (why) throw new BadRequestException(`The destination endpoint ${why}, e.g. https://s3.eu-central-003.backblazeb2.com`);
     if (!dto.destBucket.trim()) throw new BadRequestException('Name the destination bucket');
     if (bucket.node.s3Url === url(dto.destEndpoint) || bucket.node.endpoint === url(dto.destEndpoint)) throw new BadRequestException('The destination must be outside this node: a backup on the same machine is lost with it');
     const dest = { endpoint: url(dto.destEndpoint), region: dto.destRegion?.trim() || 'us-east-1', accessKey: dto.destAccessKey.trim(), secretKey: dto.destSecretKey, pathStyle: dto.destPathStyle !== false };
