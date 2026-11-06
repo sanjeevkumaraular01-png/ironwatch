@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowRight, Database, HardDrive, KeyRound, Loader2, Plus, RefreshCw, Server, Trash2, Users } from 'lucide-react';
+import { ArrowRight, Database, HardDrive, KeyRound, Link2, Loader2, Plus, RefreshCw, Server, Trash2, Users } from 'lucide-react';
 import { apiDelete, apiGet, apiPost } from '@/lib/api';
 import { errText, Field, inputCls, Modal, UsageBar, useIsAdmin } from '@/components/locations/locations-shared';
 import { ago, fmtBytes, S3Bucket, S3Node, StateBadge } from '@/components/s3/s3-shared';
@@ -68,6 +68,9 @@ export default function S3Page() {
           <p className="mt-1 text-sm text-muted-foreground">{admin ? 'Object storage on your own nodes: buckets pinned to a disk, files, and scoped access keys that work with every S3 client.' : 'The buckets and folders you were given. Open one to see its files.'}</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link href="/s3/shares" className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">
+            <Link2 className="h-4 w-4" /> Share links
+          </Link>
           {admin && (
             <>
               <Link href="/s3/team" className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted">

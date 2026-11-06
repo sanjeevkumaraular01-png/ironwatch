@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, Download, File, Folder, FolderPlus, Loader2, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, Copy, Download, File, Folder, FolderPlus, Link2, Loader2, Trash2, Upload } from 'lucide-react';
 import { api, apiGet, apiPost } from '@/lib/api';
 import { errText, Field, inputCls, Modal } from '@/components/locations/locations-shared';
 import { fmtBytes } from '@/components/s3/s3-shared';
@@ -30,6 +30,7 @@ export default function BucketPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [newFolder, setNewFolder] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const { data, isLoading, isError } = useQuery({ queryKey: ['s3-objects', id, prefix], queryFn: () => apiGet<Listing>(`/s3/buckets/${id}/objects`, { prefix: prefix || undefined }) });
   const refresh = () => {
@@ -167,7 +168,12 @@ export default function BucketPage() {
                 <td className="px-3 py-2 text-right tabular-nums">{fmtBytes(o.size)}</td>
                 <td className="px-3 py-2 text-muted-foreground">{o.lastModified ? new Date(o.lastModified).toLocaleString() : '—'}</td>
                 <td className="px-2 py-2">
-                  {data.can.read && <button onClick={() => download(o.key)} className="rounded p-1 text-muted-foreground hover:text-primary" aria-label={`Download ${base(o.key)}`}><Download className="h-4 w-4" /></button>}
+                  {data.can.read && (
+                    <span className="inline-flex gap-0.5">
+                      <button onClick={() => setSharing(o.key)} className="rounded p-1 text-muted-foreground hover:text-primary" aria-label={`Share ${base(o.key)}`} title="Share link"><Link2 className="h-4 w-4" /></button>
+                      <button onClick={() => download(o.key)} className="rounded p-1 text-muted-foreground hover:text-primary" aria-label={`Download ${base(o.key)}`}><Download className="h-4 w-4" /></button>
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}
@@ -175,6 +181,8 @@ export default function BucketPage() {
         </table>
         {data.nextToken && <p className="px-5 py-3 text-xs text-muted-foreground">More than 200 entries here; open a folder or use an S3 client to see the rest.</p>}
       </section>
+
+      {sharing && <ShareFile bucketId={id} objectKey={sharing} onClose={() => setSharing(null)} />}
 
       {newFolder && (
         <Modal open onOpenChange={(o) => !o && setNewFolder(false)} title="New folder">
@@ -195,5 +203,60 @@ export default function BucketPage() {
         </Modal>
       )}
     </div>
+  );
+}
+
+function ShareFile({ bucketId, objectKey, onClose }: { bucketId: string; objectKey: string; onClose: () => void }) {
+  const [hours, setHours] = useState('168');
+  const [password, setPassword] = useState('');
+  const [made, setMade] = useState<{ path: string; expiresAt: string; password: boolean } | null>(null);
+  const create = useMutation({
+    mutationFn: () => apiPost<{ path: string; expiresAt: string; password: boolean }>(`/s3/buckets/${bucketId}/shares`, { key: objectKey, expiresInHours: Number(hours), password: password || null }),
+    onSuccess: (r) => setMade(r),
+    onError: (e) => toast.error(errText(e)),
+  });
+  const link = made ? `${window.location.origin}${made.path}` : '';
+  return (
+    <Modal open onOpenChange={(o) => !o && onClose()} title={`Share ${base(objectKey)}`}>
+      {!made ? (
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            create.mutate();
+          }}
+        >
+          <p className="text-xs text-muted-foreground">Anyone with the link can download this one file until it expires. The link goes through IronWatch, so it can be revoked at any time under Share links.</p>
+          <div className="grid grid-cols-2 gap-3">
+            <Field id="sh-exp" label="Expires in">
+              <select id="sh-exp" value={hours} onChange={(e) => setHours(e.target.value)} className={inputCls}>
+                <option value="1">1 hour</option>
+                <option value="24">1 day</option>
+                <option value="168">7 days</option>
+                <option value="720">30 days</option>
+              </select>
+            </Field>
+            <Field id="sh-pw" label="Password (optional)"><input id="sh-pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} autoComplete="new-password" /></Field>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={onClose} className="rounded-lg border border-border px-4 py-2 text-sm">Cancel</button>
+            <button type="submit" disabled={create.isPending} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+              {create.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Make link
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">Valid until {new Date(made.expiresAt).toLocaleString()}{made.password ? ', with the password you set' : ''}.</p>
+          <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2">
+            <code className="flex-1 break-all font-mono text-xs">{link}</code>
+            <button onClick={() => navigator.clipboard.writeText(link).then(() => toast.success('Link copied'))} className="rounded p-1 text-muted-foreground hover:text-foreground" aria-label="Copy link"><Copy className="h-4 w-4" /></button>
+          </div>
+          <div className="flex justify-end">
+            <button onClick={onClose} className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Done</button>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }

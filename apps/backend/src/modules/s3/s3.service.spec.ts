@@ -14,6 +14,7 @@ function fakeEngine() {
     deleteBucket: jest.fn(async (name: string, force: boolean) => (calls.push(`delete ${name} force=${force}`), { deletedObjects: force ? 3 : 0 })),
     pinBucket: jest.fn(async (name: string, disk: string | null) => void calls.push(`pin ${name} ${disk}`)),
     listObjects: jest.fn(async () => ({ folders: [], files: [{ key: 'a.bin', size: 1, lastModified: null, etag: null }], nextToken: null })),
+    getObject: jest.fn(async (bucket: string, key: string) => (calls.push(`get ${bucket}/${key}`), { body: null, contentType: 'application/pdf', contentLength: 3, lastModified: null })),
     createUserWithKey: jest.fn(async (user: string) => (calls.push(`iam user ${user}`), { accessKey: 'AKIA1', secretKey: 'S3CR3T' })),
     putUserPolicy: jest.fn(async (user: string, policy: string, grants: unknown[]) => void calls.push(`policy ${user} ${policy} ${JSON.stringify(grants)}`)),
     deleteUser: jest.fn(async (user: string) => void calls.push(`iam delete ${user}`)),
@@ -34,6 +35,7 @@ describe('S3 Workspace service', () => {
     const buckets = new Map<string, Record<string, unknown>>();
     const keys = new Map<string, Record<string, unknown>>();
     const grants: Array<{ bucketId: string; prefix: string; actions: string[]; expiresAt: Date | null; userId?: string }> = [];
+    const shares = new Map<string, Record<string, unknown>>();
     let n = 0;
     return {
       grants,
@@ -72,6 +74,25 @@ describe('S3 Workspace service', () => {
         count: jest.fn(async () => keys.size),
       },
       s3Grant: { deleteMany: jest.fn(async () => ({})), createMany: jest.fn(async () => ({})), findMany: jest.fn(async () => grants) },
+      s3ShareLink: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const s = { id: `s${++n}`, downloads: 0, revokedAt: null, ...data };
+          shares.set(s.id, s);
+          return s;
+        }),
+        findUnique: jest.fn(async ({ where }: { where: { token: string } }) => {
+          const s = [...shares.values()].find((x) => x.token === where.token);
+          return s ? { ...s, bucket: { ...buckets.get(s.bucketId as string), name: buckets.get(s.bucketId as string)?.name, node } } : null;
+        }),
+        findFirst: jest.fn(async ({ where }: { where: { id: string } }) => shares.get(where.id) ?? null),
+        findMany: jest.fn(async () => [...shares.values()].map((s) => ({ ...s, bucket: { id: s.bucketId, name: buckets.get(s.bucketId as string)?.name } }))),
+        update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+          const s = shares.get(where.id)!;
+          const next = { ...s, ...(data.revokedAt !== undefined && { revokedAt: data.revokedAt }), ...(data.downloads && { downloads: (s.downloads as number) + 1 }) };
+          shares.set(where.id, next);
+          return next;
+        }),
+      },
       organizationMember: { findFirst: jest.fn(async () => ({ role: 'MEMBER' })), findMany: jest.fn(async () => []) },
       $transaction: jest.fn(async (ops: unknown[]) => ops),
     };
@@ -164,6 +185,37 @@ describe('S3 Workspace service', () => {
     // an empty list takes the access away
     await service.setMemberGrants('o1', 'm1', [], actor);
     expect(prisma.s3Grant.deleteMany).toHaveBeenLastCalledWith({ where: { organizationId: 'o1', userId: 'm1' } });
+  });
+
+  it('makes a share link that expires, needs its password, counts downloads and dies when revoked', async () => {
+    const prisma = makePrisma();
+    const engine = fakeEngine();
+    const service = withEngine(new S3Service(prisma as never, access as never, audit as never, config as never), engine);
+    const docs = await service.createBucket('o1', { nodeId: 'n1', name: 'docs' }, actor);
+    await expect(service.createShare(docs.id, 'o1', { key: 'reports/' }, actor)).rejects.toThrow('not a folder');
+    await expect(service.createShare(docs.id, 'o1', { key: 'q1.pdf', password: 'ab' }, actor)).rejects.toThrow('at least 4');
+    // a member without Read may not share it
+    await expect(service.createShare(docs.id, 'o1', { key: 'q1.pdf' }, member)).rejects.toThrow('may not download');
+    const made = await service.createShare(docs.id, 'o1', { key: 'q1.pdf', expiresInHours: 24, password: 'open sesame' }, actor);
+    expect(made.path).toBe(`/s/${made.token}`);
+    expect(made.password).toBe(true);
+    expect(made.expiresAt.getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+    const info = await service.shareInfo(made.token);
+    expect(info).toMatchObject({ fileName: 'q1.pdf', needsPassword: true, downloads: 0 });
+    await expect(service.shareDownload(made.token, 'wrong')).rejects.toThrow('Wrong password');
+    await expect(service.shareDownload(made.token, null)).rejects.toThrow('Wrong password');
+    const got = await service.shareDownload(made.token, 'open sesame');
+    expect(got).toMatchObject({ fileName: 'q1.pdf', contentType: 'application/pdf' });
+    expect(engine.calls).toContain('get docs/q1.pdf');
+    expect((await service.shareInfo(made.token)).downloads).toBe(1);
+    const listed = await service.shares('o1', actor);
+    expect(listed[0]).toMatchObject({ objectKey: 'q1.pdf', state: 'active', password: true, path: made.path });
+    expect(listed[0]).not.toHaveProperty('passwordHash');
+    // a member who did not make it cannot revoke it; the maker (or an admin) can, and then it is gone for visitors
+    await expect(service.revokeShare(made.id, 'o1', member)).rejects.toThrow('Only the person');
+    await service.revokeShare(made.id, 'o1', actor);
+    await expect(service.shareInfo(made.token)).rejects.toThrow('expired');
+    await expect(service.shareInfo('no-such-token')).rejects.toThrow('expired');
   });
 
   it('reads a node: version, disks as targets, bytes per bucket, and adopts buckets the engine has', async () => {

@@ -2,8 +2,8 @@
 
 Object storage managed through IronWatch: a SeaweedFS engine per storage node, buckets pinned to one disk,
 a file manager, and scoped access keys that any S3 client (AWS CLI, boto3, rclone, Veeam, …) accepts.
-Plan and decisions: `docs/S3-WORKSPACE-PLAN.md`. Status: M0 (engine proof), M1 (nodes, disks, buckets, keys, files) and M2 (team grants) done against the
-lab node; M3+ (share links and presigned URLs, backups, metering) follow.
+Plan and decisions: `docs/S3-WORKSPACE-PLAN.md`. Status: M0 (engine proof), M1 (nodes, disks, buckets, keys, files), M2 (team grants) and M3 (share links,
+presigned URLs) done against the lab node; M4+ (operations, backups, metering) follow.
 
 ## Engine: SeaweedFS 4.50 or newer
 
@@ -63,6 +63,14 @@ What IronWatch talks to, all inside the docker network (nothing is published to 
   `Write` to upload, make folders and delete, `List` to see the folder (and the path down to it). Every object
   request is checked in `S3Service` against the person's grants (`s3-access.ts`); the engine's IAM is not involved
   for people, only for access keys. Grants can expire. Removing all grants takes the access away at once.
+- **Share links** (M3) = a link to one file for people without an account, `https://<ironwatch>/s/<token>`: it
+  expires (1 hour to 30 days), may need a password (argon2 hash), counts downloads, and is served through IronWatch
+  (`POST /public/s3/share/:token/download`, rate limited), so revoking it under Share links stops it at once. The
+  maker needs Read on the file; a member revokes their own links, an admin any. Links are forgotten 30 days after
+  they expired.
+- **Presigned URLs** (M3) = `GET /s3/buckets/:id/presign?key=&minutes=` signs a download URL to the node's public
+  endpoint for S3-aware tools; it works once that endpoint is reachable from where the URL is used (the lab's
+  `http://s3-lab:8333` is not, a public `https://s3.<domain>` through nginx will be).
 - **Files** go through IronWatch (upload: temp file → multipart to the engine; download: streamed), so the lab
   needs no public endpoint. Presigned URLs and share links (M3) will hand clients to the endpoint directly.
 
@@ -77,4 +85,4 @@ What IronWatch talks to, all inside the docker network (nothing is published to 
 
 ## Not yet
 
-Agent-driven install on a customer VPS (preflight, disks by UUID, systemd), share links, off-node backup, metering / billing, quotas, versioning, TLS endpoint through nginx.
+Agent-driven install on a customer VPS (preflight, disks by UUID, systemd), off-node backup, metering / billing, quotas, versioning, TLS endpoint through nginx.

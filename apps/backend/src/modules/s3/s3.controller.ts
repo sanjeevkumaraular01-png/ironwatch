@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Post, Put, Query, Req, Res, Uploa
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import type { Request, Response } from 'express';
 import { createReadStream, promises as fs } from 'fs';
@@ -54,6 +54,11 @@ class FolderDto {
 }
 class DeleteBucketDto {
   @IsOptional() @IsBoolean() force?: boolean;
+}
+class ShareDto {
+  @IsString() @IsNotEmpty() @MaxLength(1024) key: string;
+  @IsOptional() @IsInt() @Min(1) @Max(720) expiresInHours?: number;
+  @IsOptional() @IsString() @MaxLength(128) password?: string | null;
 }
 
 /**
@@ -173,6 +178,34 @@ export class S3Controller {
   @ApiOperation({ summary: 'Delete objects (a key ending in / deletes the folder); needs Write on each' })
   deleteObjects(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: DeleteObjectsDto, @CurrentUser() user: JwtPayload) {
     return this.s3.deleteObjects(id, orgId, dto.keys, user);
+  }
+
+  // ── Share links and presigned URLs ─────────────────────────────────────────
+
+  @Post('buckets/:id/shares')
+  @Roles(OrgRole.VIEWER)
+  @ApiOperation({ summary: 'A link to one file for people without an account: expires, optional password, revocable' })
+  createShare(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: ShareDto, @CurrentUser() user: JwtPayload) {
+    return this.s3.createShare(id, orgId, dto, user);
+  }
+
+  @Get('shares')
+  @Roles(OrgRole.VIEWER)
+  shares(@OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.s3.shares(orgId, user);
+  }
+
+  @Delete('shares/:id')
+  @Roles(OrgRole.VIEWER)
+  revokeShare(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.s3.revokeShare(id, orgId, user);
+  }
+
+  @Get('buckets/:id/presign')
+  @Roles(OrgRole.VIEWER)
+  @ApiOperation({ summary: "A presigned download URL to the node's public endpoint (for S3-aware tools; needs Read)" })
+  presign(@Param('id') id: string, @OrganizationId() orgId: string, @Query('key') key: string, @Query('minutes') minutes: string | undefined, @CurrentUser() user: JwtPayload) {
+    return this.s3.presign(id, orgId, key ?? '', Number(minutes) || 60, user);
   }
 
   // ── Access keys ────────────────────────────────────────────────────────────

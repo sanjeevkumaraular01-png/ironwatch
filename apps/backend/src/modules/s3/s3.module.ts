@@ -4,6 +4,7 @@ import { diskStorage } from 'multer';
 import { tmpdir } from 'os';
 import { AuditModule } from '../audit/audit.module';
 import { S3Controller } from './s3.controller';
+import { S3ShareController } from './s3-share.controller';
 import { S3Service } from './s3.service';
 
 /** S3 Workspace: object storage (SeaweedFS) managed through IronWatch. */
@@ -16,7 +17,7 @@ import { S3Service } from './s3.service';
       limits: { fileSize: 5 * 1024 * 1024 * 1024 }, // 5 GB per file through the browser
     }),
   ],
-  controllers: [S3Controller],
+  controllers: [S3Controller, S3ShareController],
   providers: [S3Service],
   exports: [S3Service],
 })

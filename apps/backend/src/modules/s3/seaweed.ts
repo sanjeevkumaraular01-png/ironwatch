@@ -6,6 +6,7 @@
 import { CreateBucketCommand, DeleteBucketCommand, DeleteObjectsCommand, GetObjectCommand, HeadBucketCommand, ListBucketsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { CreateAccessKeyCommand, CreateUserCommand, DeleteAccessKeyCommand, DeleteUserCommand, DeleteUserPolicyCommand, IAMClient, ListAccessKeysCommand, PutUserPolicyCommand } from '@aws-sdk/client-iam';
 import { Upload } from '@aws-sdk/lib-storage';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import axios from 'axios';
 import type { Readable } from 'stream';
 
@@ -213,6 +214,15 @@ export class SeaweedEngine {
       token = page.IsTruncated ? page.NextContinuationToken : undefined;
     } while (token);
     return keys;
+  }
+
+  /**
+   * A URL any HTTP client can download the object from for `seconds`, signed with the admin key and addressed to
+   * the node's public endpoint (what S3 clients use), not the address IronWatch uses internally.
+   */
+  async presignGet(publicEndpoint: string, bucket: string, key: string, seconds: number, fileName?: string): Promise<string> {
+    const client = new S3Client({ endpoint: publicEndpoint, region: 'us-east-1', credentials: { accessKeyId: this.node.accessKey, secretAccessKey: this.node.secretKey }, forcePathStyle: true });
+    return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key, ...(fileName && { ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}` }) }), { expiresIn: Math.min(Math.max(seconds, 60), 7 * 86_400) });
   }
 
   // ── IAM: users, keys, policies ─────────────────────────────────────────────

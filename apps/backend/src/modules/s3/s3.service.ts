@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
+import * as argon2 from 'argon2';
 import type { Readable } from 'stream';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
@@ -30,6 +31,8 @@ export interface GrantInput {
 const POLICY_NAME = 'ironwatch';
 const url = (v: string) => v.trim().replace(/\/+$/, '');
 const STAFF_ROLES = ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER'] as const;
+/** A share link lives at most this long */
+const SHARE_MAX_HOURS = 24 * 30;
 
 /**
  * S3 Workspace: SeaweedFS nodes IronWatch manages, their disks as storage targets, buckets pinned to a target,
@@ -495,6 +498,101 @@ export class S3Service {
     ]);
     await this.audit.log({ orgId, userId: actor.sub, action: 'S3_MEMBER_GRANT_SET', resource: 'user', resourceId: userId, newValue: { grants: grants.map((g) => ({ bucketId: g.bucketId, prefix: g.prefix ?? '', actions: g.actions })) } });
     return { updated: true, grants: grants.length };
+  }
+
+  // ── Share links (served through IronWatch, so they can be revoked) ─────────
+
+  /**
+   * A link to one object for people without an account: it expires, may need a password, and can be revoked
+   * because every download goes through IronWatch, not straight to the engine.
+   */
+  async createShare(bucketId: string, orgId: string, dto: { key: string; expiresInHours?: number; password?: string | null }, actor: S3Actor) {
+    const b = await this.ownBucket(bucketId, orgId);
+    const k = this.cleanKey(dto.key);
+    if (k.endsWith('/')) throw new BadRequestException('Share a file, not a folder');
+    await this.assertMay(orgId, actor, b.id, k, 'Read');
+    const hours = Math.min(Math.max(Math.round(dto.expiresInHours ?? 24 * 7), 1), SHARE_MAX_HOURS);
+    const password = dto.password?.trim() || null;
+    if (password && password.length < 4) throw new BadRequestException('A link password has at least 4 characters');
+    const token = EncryptionUtil.generateToken(24);
+    const share = await this.prisma.s3ShareLink.create({
+      data: {
+        organizationId: orgId,
+        bucketId: b.id,
+        objectKey: k,
+        token,
+        passwordHash: password ? await argon2.hash(password) : null,
+        expiresAt: new Date(Date.now() + hours * 3_600_000),
+        createdById: actor.sub,
+      },
+    });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_SHARE_CREATE', resource: 's3-bucket', resourceId: b.id, newValue: { key: k, hours, password: !!password, shareId: share.id } });
+    return { id: share.id, token, path: `/s/${token}`, expiresAt: share.expiresAt, password: !!password };
+  }
+
+  /** Admins see every link of the organization; a member their own. */
+  async shares(orgId: string, actor: S3Actor) {
+    const rows = await this.prisma.s3ShareLink.findMany({
+      where: { organizationId: orgId, ...(isS3Admin(actor) ? {} : { createdById: actor.sub }) },
+      include: { bucket: { select: { id: true, name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+    const now = Date.now();
+    return rows.map(({ passwordHash, token, ...s }) => ({
+      ...s,
+      path: `/s/${token}`,
+      password: !!passwordHash,
+      state: s.revokedAt ? 'revoked' : s.expiresAt.getTime() < now ? 'expired' : 'active',
+    }));
+  }
+
+  async revokeShare(id: string, orgId: string, actor: S3Actor) {
+    const s = await this.prisma.s3ShareLink.findFirst({ where: { id, organizationId: orgId } });
+    if (!s) throw new NotFoundException('Link not found');
+    if (!isS3Admin(actor) && s.createdById !== actor.sub) throw new ForbiddenException('Only the person who made this link, or an administrator, can revoke it');
+    if (!s.revokedAt) await this.prisma.s3ShareLink.update({ where: { id }, data: { revokedAt: new Date() } });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_SHARE_REVOKE', resource: 's3-bucket', resourceId: s.bucketId, oldValue: { key: s.objectKey, shareId: id } });
+    return { revoked: true };
+  }
+
+  /** What a visitor sees before downloading: the file name and whether a password is needed. No token = 404. */
+  async shareInfo(token: string) {
+    const s = await this.prisma.s3ShareLink.findUnique({ where: { token }, include: { bucket: { select: { name: true, node: { select: { name: true } } } } } });
+    if (!s || s.revokedAt || s.expiresAt.getTime() < Date.now()) throw new NotFoundException('This link does not exist or has expired');
+    return { fileName: s.objectKey.split('/').pop() || 'file', expiresAt: s.expiresAt, needsPassword: !!s.passwordHash, downloads: s.downloads };
+  }
+
+  /** The object behind a link, after the password check; counts the download. */
+  async shareDownload(token: string, password?: string | null) {
+    const s = await this.prisma.s3ShareLink.findUnique({ where: { token }, include: { bucket: { include: { node: true } } } });
+    if (!s || s.revokedAt || s.expiresAt.getTime() < Date.now()) throw new NotFoundException('This link does not exist or has expired');
+    if (s.passwordHash) {
+      const ok = !!password && (await argon2.verify(s.passwordHash, password).catch(() => false));
+      if (!ok) throw new ForbiddenException('Wrong password');
+    }
+    const obj = await this.engine(s.bucket.node).getObject(s.bucket.name, s.objectKey);
+    await this.prisma.s3ShareLink.update({ where: { id: s.id }, data: { downloads: { increment: 1 } } }).catch(() => undefined);
+    return { ...obj, fileName: s.objectKey.split('/').pop() || 'file' };
+  }
+
+  /**
+   * A presigned URL to the node's public endpoint for S3-aware tools (curl, browsers, other systems) that must not
+   * go through IronWatch. It only works once the endpoint is reachable from where the URL is used.
+   */
+  async presign(bucketId: string, orgId: string, key: string, minutes: number, actor: S3Actor) {
+    const b = await this.ownBucket(bucketId, orgId);
+    const k = this.cleanKey(key);
+    await this.assertMay(orgId, actor, b.id, k, 'Read');
+    const seconds = Math.min(Math.max(Math.round(minutes) * 60, 60), 7 * 86_400);
+    const url = await this.engine(b.node).presignGet(b.node.endpoint, b.name, k, seconds, k.split('/').pop() || undefined);
+    return { url, expiresAt: new Date(Date.now() + seconds * 1000), endpoint: b.node.endpoint };
+  }
+
+  @Interval(60 * 60_000)
+  @Tracked('S3 Workspace: forget share links 30 days after they expired', 'hourly')
+  async pruneShares() {
+    await this.prisma.s3ShareLink.deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 30 * 86_400_000) } } });
   }
 
   /** Overview numbers for the S3 page. */
