@@ -95,6 +95,12 @@ const sections: SidebarSection[] = [
     ],
   },
   {
+    title: 'Storage',
+    items: [
+      { label: 'S3 Workspace', href: '/s3', icon: HardDrive, feature: 's3' },
+    ],
+  },
+  {
     title: 'Administration',
     items: [
       { label: 'Security', href: '/security', icon: ShieldAlert },

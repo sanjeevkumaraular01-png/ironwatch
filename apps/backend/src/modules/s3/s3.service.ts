@@ -1,0 +1,426 @@
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Interval } from '@nestjs/schedule';
+import type { Readable } from 'stream';
+import { PrismaService } from '../../prisma/prisma.service';
+import { AccessService } from '../../common/access/access.service';
+import { Tracked } from '../../common/ops/ops-registry';
+import { EncryptionUtil } from '../../common/utils/encryption.util';
+import { AuditService } from '../audit/audit.service';
+import { GRANT_ACTIONS, isValidBucketName, SeaweedEngine } from './seaweed';
+
+type Actor = { sub: string };
+
+export interface NodeInput {
+  name: string;
+  endpoint: string;
+  s3Url: string;
+  filerUrl: string;
+  masterUrl?: string | null;
+  iamUrl?: string | null;
+  adminAccessKey: string;
+  adminSecretKey: string;
+}
+export interface GrantInput {
+  bucketId: string;
+  prefix?: string;
+  actions: string[];
+}
+
+const POLICY_NAME = 'ironwatch';
+const url = (v: string) => v.trim().replace(/\/+$/, '');
+
+/**
+ * S3 Workspace: SeaweedFS nodes IronWatch manages, their disks as storage targets, buckets pinned to a target,
+ * scoped access keys whose rights live in the engine's IAM, and a file manager through IronWatch.
+ */
+@Injectable()
+export class S3Service {
+  private readonly logger = new Logger(S3Service.name);
+  private readonly encKey: string;
+  private refreshing = false;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly access: AccessService,
+    private readonly audit: AuditService,
+    config: ConfigService,
+    /** Replaced in tests */
+    private readonly engineFactory: (n: ConstructorParameters<typeof SeaweedEngine>[0]) => SeaweedEngine = (n) => new SeaweedEngine(n),
+  ) {
+    this.encKey = config.get<string>('ENCRYPTION_KEY') ?? '';
+  }
+
+  // ── Nodes ──────────────────────────────────────────────────────────────────
+
+  private async ownNode(id: string, orgId: string) {
+    const n = await this.prisma.s3Node.findFirst({ where: { id, organizationId: orgId } });
+    if (!n) throw new NotFoundException('Storage node not found');
+    return n;
+  }
+
+  private engine(n: { s3Url: string; iamUrl: string | null; filerUrl: string; masterUrl: string | null; adminAccessKey: string; adminSecretKey: string }) {
+    return this.engineFactory({ s3Url: n.s3Url, iamUrl: n.iamUrl, filerUrl: n.filerUrl, masterUrl: n.masterUrl, accessKey: n.adminAccessKey, secretKey: EncryptionUtil.decrypt(n.adminSecretKey, this.encKey) });
+  }
+
+  async nodes(orgId: string) {
+    await this.access.assertUnrestricted();
+    const rows = await this.prisma.s3Node.findMany({
+      where: { organizationId: orgId },
+      include: { targets: { orderBy: { diskType: 'asc' } }, _count: { select: { buckets: true, keys: { where: { revokedAt: null } } } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map(({ adminSecretKey: _secret, ...n }) => ({
+      ...n,
+      targets: n.targets.map((t) => ({ ...t, capacityBytes: t.capacityBytes === null ? null : Number(t.capacityBytes), usedBytes: t.usedBytes === null ? null : Number(t.usedBytes) })),
+      buckets: n._count.buckets,
+      keys: n._count.keys,
+    }));
+  }
+
+  /** Registers a node that already runs an engine: the addresses are tried before anything is stored. */
+  async addNode(orgId: string, dto: NodeInput, actor: Actor) {
+    await this.access.assertUnrestricted();
+    for (const [k, v] of [['s3Url', dto.s3Url], ['filerUrl', dto.filerUrl], ['endpoint', dto.endpoint]] as const) {
+      if (!/^https?:\/\/\S+$/.test(v.trim())) throw new BadRequestException(`${k} must be a URL, e.g. http://s3-lab:8333`);
+    }
+    const probe = this.engineFactory({ s3Url: url(dto.s3Url), iamUrl: dto.iamUrl ? url(dto.iamUrl) : null, filerUrl: url(dto.filerUrl), masterUrl: dto.masterUrl ? url(dto.masterUrl) : null, accessKey: dto.adminAccessKey.trim(), secretKey: dto.adminSecretKey });
+    let buckets: string[];
+    try {
+      buckets = await probe.listBuckets();
+    } catch (err) {
+      throw new BadRequestException(`The engine did not answer at ${url(dto.s3Url)} with that key: ${err instanceof Error ? err.message : err}`);
+    }
+    const node = await this.prisma.s3Node.create({
+      data: {
+        organizationId: orgId,
+        name: dto.name.trim(),
+        endpoint: url(dto.endpoint),
+        s3Url: url(dto.s3Url),
+        filerUrl: url(dto.filerUrl),
+        masterUrl: dto.masterUrl ? url(dto.masterUrl) : null,
+        iamUrl: dto.iamUrl ? url(dto.iamUrl) : null,
+        adminAccessKey: dto.adminAccessKey.trim(),
+        adminSecretKey: EncryptionUtil.encrypt(dto.adminSecretKey, this.encKey),
+        state: 'ONLINE',
+        lastSeenAt: new Date(),
+      },
+    });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_NODE_ADD', resource: 's3-node', resourceId: node.id, newValue: { name: node.name, endpoint: node.endpoint, buckets: buckets.length } });
+    await this.refreshNode(node.id).catch((err) => this.logger.warn(`Node ${node.name}: first refresh failed: ${err instanceof Error ? err.message : err}`));
+    return { id: node.id, name: node.name, bucketsFound: buckets.length };
+  }
+
+  async removeNode(id: string, orgId: string, actor: Actor) {
+    await this.access.assertUnrestricted();
+    const n = await this.ownNode(id, orgId);
+    const buckets = await this.prisma.s3Bucket.count({ where: { nodeId: id } });
+    if (buckets) throw new ConflictException(`This node still has ${buckets} bucket${buckets === 1 ? '' : 's'} in IronWatch; delete them first (the data on the engine is not touched by removing the node)`);
+    await this.prisma.s3Node.delete({ where: { id } });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_NODE_REMOVE', resource: 's3-node', resourceId: id, oldValue: { name: n.name } });
+    return { removed: true };
+  }
+
+  /**
+   * Reads a node: version, its disks as storage targets, bytes and objects per bucket; buckets that exist on the
+   * engine but not in IronWatch are adopted, buckets IronWatch knows that the engine lost are marked.
+   */
+  async refreshNode(id: string) {
+    const n = await this.prisma.s3Node.findUnique({ where: { id } });
+    if (!n) return;
+    const engine = this.engine(n);
+    try {
+      const [names, master] = await Promise.all([engine.listBuckets(), engine.masterStatus()]);
+      let version = master.version;
+      const usage = new Map<string, { bytes: number; files: number }>();
+      for (const dn of master.dataNodes) {
+        const vs = await engine.volumeStatus(dn).catch((err) => {
+          this.logger.warn(`Node ${n.name}: volume server ${dn}: ${err instanceof Error ? err.message : err}`);
+          return null;
+        });
+        if (!vs) continue;
+        version = version ?? vs.version;
+        for (const d of vs.disks) {
+          await this.prisma.s3StorageTarget.upsert({
+            where: { nodeId_diskType: { nodeId: id, diskType: d.diskType } },
+            create: { nodeId: id, name: d.diskType.toUpperCase(), diskType: d.diskType, path: d.dir, capacityBytes: d.allBytes === null ? null : BigInt(Math.round(d.allBytes)), usedBytes: d.usedBytes === null ? null : BigInt(Math.round(d.usedBytes)), state: 'HEALTHY' },
+            update: { path: d.dir, capacityBytes: d.allBytes === null ? null : BigInt(Math.round(d.allBytes)), usedBytes: d.usedBytes === null ? null : BigInt(Math.round(d.usedBytes)), state: 'HEALTHY' },
+          });
+        }
+        for (const [b, u] of vs.buckets) {
+          const cur = usage.get(b) ?? { bytes: 0, files: 0 };
+          usage.set(b, { bytes: cur.bytes + u.bytes, files: cur.files + u.files });
+        }
+      }
+      const known = await this.prisma.s3Bucket.findMany({ where: { nodeId: id }, select: { id: true, name: true, state: true } });
+      const knownNames = new Set(known.map((b) => b.name));
+      for (const name of names) {
+        if (knownNames.has(name)) continue;
+        await this.prisma.s3Bucket.create({ data: { organizationId: n.organizationId, nodeId: id, name, state: 'ACTIVE' } });
+        this.logger.log(`Node ${n.name}: adopted bucket "${name}" that exists on the engine`);
+      }
+      for (const b of known) {
+        const u = usage.get(b.name);
+        const gone = !names.includes(b.name) && b.state !== 'CREATING' && b.state !== 'DELETING';
+        await this.prisma.s3Bucket.update({
+          where: { id: b.id },
+          data: gone
+            ? { state: 'ERROR', lastError: 'The engine no longer has this bucket' }
+            : { sizeBytes: BigInt(Math.max(0, Math.round(u?.bytes ?? 0))), objectCount: Math.max(0, u?.files ?? 0), ...(b.state === 'ERROR' && { state: 'ACTIVE', lastError: null }) },
+        });
+      }
+      await this.prisma.s3Node.update({ where: { id }, data: { state: 'ONLINE', lastSeenAt: new Date(), lastError: null, engineVersion: version ?? undefined } });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await this.prisma.s3Node.update({ where: { id }, data: { state: 'OFFLINE', lastError: message } });
+      this.logger.warn(`Node ${n.name}: ${message}`);
+    }
+  }
+
+  @Interval(5 * 60_000)
+  @Tracked('S3 Workspace: read every storage node', 'every 5 min')
+  async refreshAll() {
+    if (this.refreshing) return;
+    this.refreshing = true;
+    try {
+      for (const n of await this.prisma.s3Node.findMany({ select: { id: true } })) await this.refreshNode(n.id);
+    } finally {
+      this.refreshing = false;
+    }
+  }
+
+  // ── Buckets ────────────────────────────────────────────────────────────────
+
+  private async ownBucket(id: string, orgId: string) {
+    const b = await this.prisma.s3Bucket.findFirst({ where: { id, organizationId: orgId }, include: { node: true, target: true } });
+    if (!b) throw new NotFoundException('Bucket not found');
+    return b;
+  }
+
+  async buckets(orgId: string) {
+    await this.access.assertUnrestricted();
+    const rows = await this.prisma.s3Bucket.findMany({
+      where: { organizationId: orgId },
+      include: { node: { select: { id: true, name: true, endpoint: true, state: true } }, target: { select: { id: true, name: true, diskType: true } }, _count: { select: { grants: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((b) => ({ ...b, sizeBytes: Number(b.sizeBytes), grants: b._count.grants }));
+  }
+
+  async createBucket(orgId: string, dto: { nodeId: string; name: string; targetId?: string | null }, actor: Actor) {
+    await this.access.assertUnrestricted();
+    const name = dto.name.trim().toLowerCase();
+    if (!isValidBucketName(name)) throw new BadRequestException('A bucket name is 3–63 lowercase letters, digits and hyphens, starting and ending with a letter or digit');
+    const node = await this.ownNode(dto.nodeId, orgId);
+    const target = dto.targetId ? await this.prisma.s3StorageTarget.findFirst({ where: { id: dto.targetId, nodeId: node.id } }) : null;
+    if (dto.targetId && !target) throw new BadRequestException('That storage target is not on this node');
+    if (await this.prisma.s3Bucket.findFirst({ where: { nodeId: node.id, name } })) throw new ConflictException(`Bucket "${name}" already exists on ${node.name}`);
+    const engine = this.engine(node);
+    if (await engine.bucketExists(name)) throw new ConflictException(`The engine already has a bucket "${name}"; refresh the node to adopt it`);
+    const bucket = await this.prisma.s3Bucket.create({ data: { organizationId: orgId, nodeId: node.id, targetId: target?.id ?? null, name, state: 'CREATING', createdById: actor.sub } });
+    try {
+      // The pin comes first so the very first write lands on the chosen disk
+      if (target) await engine.pinBucket(name, target.diskType);
+      await engine.createBucket(name);
+      await this.prisma.s3Bucket.update({ where: { id: bucket.id }, data: { state: 'ACTIVE' } });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await this.prisma.s3Bucket.update({ where: { id: bucket.id }, data: { state: 'ERROR', lastError: message } });
+      throw new BadRequestException(`The engine could not create the bucket: ${message}`);
+    }
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_BUCKET_CREATE', resource: 's3-bucket', resourceId: bucket.id, newValue: { name, node: node.name, target: target?.diskType ?? null } });
+    return { id: bucket.id, name };
+  }
+
+  async deleteBucket(id: string, orgId: string, force: boolean, actor: Actor) {
+    await this.access.assertUnrestricted();
+    const b = await this.ownBucket(id, orgId);
+    const engine = this.engine(b.node);
+    if (!force) {
+      const first = await engine.listObjects(b.name, '', undefined, 1).catch(() => null);
+      if (first && (first.files.length || first.folders.length)) throw new ConflictException(`Bucket "${b.name}" still has objects; delete them first, or delete the bucket with everything in it`);
+    }
+    await this.prisma.s3Bucket.update({ where: { id }, data: { state: 'DELETING' } });
+    let deleted = { deletedObjects: 0 };
+    try {
+      if (await engine.bucketExists(b.name)) deleted = await engine.deleteBucket(b.name, force);
+      await engine.pinBucket(b.name, null).catch(() => undefined);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await this.prisma.s3Bucket.update({ where: { id }, data: { state: 'ERROR', lastError: message } });
+      throw new BadRequestException(`The engine could not delete the bucket: ${message}`);
+    }
+    await this.prisma.s3Bucket.delete({ where: { id } });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_BUCKET_DELETE', resource: 's3-bucket', resourceId: id, oldValue: { name: b.name, node: b.node.name, deletedObjects: deleted.deletedObjects } });
+    // Keys that had grants on it lose them: their engine policies are rebuilt
+    for (const k of await this.prisma.s3AccessKey.findMany({ where: { nodeId: b.nodeId, revokedAt: null }, select: { id: true } })) await this.syncPolicy(k.id).catch(() => undefined);
+    return { deleted: true, deletedObjects: deleted.deletedObjects };
+  }
+
+  // ── Objects (the file manager) ─────────────────────────────────────────────
+
+  private cleanPrefix(p: string | undefined) {
+    const s = (p ?? '').replace(/^\/+/, '');
+    if (s.includes('..')) throw new BadRequestException('Bad path');
+    return s;
+  }
+
+  private cleanKey(k: string) {
+    const s = (k ?? '').replace(/^\/+/, '');
+    if (!s || s.includes('..') || s.length > 1024) throw new BadRequestException('Bad object key');
+    return s;
+  }
+
+  async listObjects(bucketId: string, orgId: string, prefix?: string, token?: string) {
+    await this.access.assertUnrestricted();
+    const b = await this.ownBucket(bucketId, orgId);
+    const p = this.cleanPrefix(prefix);
+    const listing = await this.engine(b.node).listObjects(b.name, p, token);
+    return { bucket: { id: b.id, name: b.name, node: b.node.name }, prefix: p, ...listing };
+  }
+
+  async uploadObject(bucketId: string, orgId: string, key: string, body: Readable, contentType: string | undefined, contentLength: number | undefined, actor: Actor) {
+    await this.access.assertUnrestricted();
+    const b = await this.ownBucket(bucketId, orgId);
+    const k = this.cleanKey(key);
+    await this.engine(b.node).putObject(b.name, k, body, contentType, contentLength);
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_OBJECT_UPLOAD', resource: 's3-bucket', resourceId: b.id, newValue: { key: k, bytes: contentLength ?? null } });
+    return { key: k };
+  }
+
+  async createFolder(bucketId: string, orgId: string, prefix: string) {
+    await this.access.assertUnrestricted();
+    const b = await this.ownBucket(bucketId, orgId);
+    const p = this.cleanPrefix(prefix).replace(/\/+$/, '') + '/';
+    if (p === '/') throw new BadRequestException('Name the folder');
+    await this.engine(b.node).putObject(b.name, p, '');
+    return { prefix: p };
+  }
+
+  async downloadObject(bucketId: string, orgId: string, key: string) {
+    await this.access.assertUnrestricted();
+    const b = await this.ownBucket(bucketId, orgId);
+    const k = this.cleanKey(key);
+    return { ...(await this.engine(b.node).getObject(b.name, k)), fileName: k.split('/').pop() || 'file' };
+  }
+
+  async deleteObjects(bucketId: string, orgId: string, keys: string[], actor: Actor) {
+    await this.access.assertUnrestricted();
+    const b = await this.ownBucket(bucketId, orgId);
+    const engine = this.engine(b.node);
+    const all: string[] = [];
+    for (const raw of keys) {
+      const k = this.cleanKey(raw);
+      if (k.endsWith('/')) all.push(...(await engine.keysUnder(b.name, k)), k);
+      else all.push(k);
+    }
+    const unique = [...new Set(all)];
+    if (unique.length) await engine.deleteObjects(b.name, unique);
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_OBJECT_DELETE', resource: 's3-bucket', resourceId: b.id, oldValue: { keys: unique.slice(0, 50), count: unique.length } });
+    return { deleted: unique.length };
+  }
+
+  // ── Access keys and grants ─────────────────────────────────────────────────
+
+  async keys(orgId: string) {
+    await this.access.assertUnrestricted();
+    const rows = await this.prisma.s3AccessKey.findMany({
+      where: { organizationId: orgId },
+      include: { node: { select: { id: true, name: true, endpoint: true } }, grants: { include: { bucket: { select: { id: true, name: true } } } } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map(({ secretKey: _secret, ...k }) => k);
+  }
+
+  private checkGrants(grants: GrantInput[]) {
+    if (!grants.length) throw new BadRequestException('Give the key at least one bucket');
+    for (const g of grants) {
+      const actions = g.actions.filter((a) => (GRANT_ACTIONS as readonly string[]).includes(a));
+      if (!actions.length) throw new BadRequestException('Each grant needs at least one of Read, Write, List, Tagging');
+      if (g.prefix && (g.prefix.includes('..') || g.prefix.length > 512)) throw new BadRequestException('Bad prefix');
+    }
+  }
+
+  /** A scoped key: an IAM user with one policy built from its grants; the secret is returned once and kept encrypted. */
+  async createKey(orgId: string, dto: { nodeId: string; name: string; grants: GrantInput[]; expiresAt?: string | null }, actor: Actor) {
+    await this.access.assertUnrestricted();
+    const node = await this.ownNode(dto.nodeId, orgId);
+    if (!node.iamUrl) throw new BadRequestException(`Node ${node.name} has no IAM address: start its engine with -iam and set the IAM URL on the node`);
+    this.checkGrants(dto.grants);
+    const buckets = await this.prisma.s3Bucket.findMany({ where: { id: { in: dto.grants.map((g) => g.bucketId) }, nodeId: node.id, organizationId: orgId } });
+    if (buckets.length !== new Set(dto.grants.map((g) => g.bucketId)).size) throw new BadRequestException('Every bucket of a grant must be on this node');
+    const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
+    if (expiresAt && Number.isNaN(expiresAt.getTime())) throw new BadRequestException('Bad expiry date');
+    const engine = this.engine(node);
+    // The engine user is named after the key, not the person: it stays unique when a key is made twice with one name
+    const userName = `iw-${dto.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32) || 'key'}-${EncryptionUtil.generateToken(4)}`;
+    const created = await engine.createUserWithKey(userName);
+    const key = await this.prisma.s3AccessKey.create({
+      data: {
+        organizationId: orgId,
+        nodeId: node.id,
+        name: dto.name.trim(),
+        accessKey: created.accessKey,
+        secretKey: EncryptionUtil.encrypt(created.secretKey, this.encKey),
+        engineUser: userName,
+        createdById: actor.sub,
+        expiresAt,
+        grants: { create: dto.grants.map((g) => ({ organizationId: orgId, bucketId: g.bucketId, prefix: this.cleanPrefix(g.prefix), actions: g.actions.filter((a) => (GRANT_ACTIONS as readonly string[]).includes(a)) })) },
+      },
+    });
+    await this.syncPolicy(key.id);
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_KEY_CREATE', resource: 's3-key', resourceId: key.id, newValue: { name: key.name, accessKey: key.accessKey, node: node.name, grants: dto.grants.length } });
+    return { id: key.id, name: key.name, accessKey: created.accessKey, secretKey: created.secretKey, endpoint: node.endpoint, userName };
+  }
+
+  /** Rewrites the engine policy of a key from its grants. */
+  private async syncPolicy(keyId: string) {
+    const k = await this.prisma.s3AccessKey.findUnique({ where: { id: keyId }, include: { node: true, grants: { include: { bucket: { select: { name: true } } } } } });
+    if (!k || k.revokedAt) return;
+    await this.engine(k.node).putUserPolicy(k.engineUser, POLICY_NAME, k.grants.filter((g) => !g.expiresAt || g.expiresAt > new Date()).map((g) => ({ bucket: g.bucket.name, prefix: g.prefix, actions: g.actions })));
+  }
+
+  async setGrants(keyId: string, orgId: string, grants: GrantInput[], actor: Actor) {
+    await this.access.assertUnrestricted();
+    const k = await this.prisma.s3AccessKey.findFirst({ where: { id: keyId, organizationId: orgId }, include: { node: true } });
+    if (!k) throw new NotFoundException('Key not found');
+    if (k.revokedAt) throw new ConflictException('This key is revoked');
+    this.checkGrants(grants);
+    const buckets = await this.prisma.s3Bucket.findMany({ where: { id: { in: grants.map((g) => g.bucketId) }, nodeId: k.nodeId } });
+    if (buckets.length !== new Set(grants.map((g) => g.bucketId)).size) throw new BadRequestException('Every bucket of a grant must be on the key\'s node');
+    await this.prisma.$transaction([
+      this.prisma.s3Grant.deleteMany({ where: { keyId } }),
+      this.prisma.s3Grant.createMany({ data: grants.map((g) => ({ organizationId: orgId, keyId, bucketId: g.bucketId, prefix: this.cleanPrefix(g.prefix), actions: g.actions.filter((a) => (GRANT_ACTIONS as readonly string[]).includes(a)) })) }),
+    ]);
+    await this.syncPolicy(keyId);
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_GRANT_SET', resource: 's3-key', resourceId: keyId, newValue: { grants: grants.length } });
+    return { updated: true };
+  }
+
+  async revokeKey(keyId: string, orgId: string, actor: Actor) {
+    await this.access.assertUnrestricted();
+    const k = await this.prisma.s3AccessKey.findFirst({ where: { id: keyId, organizationId: orgId }, include: { node: true } });
+    if (!k) throw new NotFoundException('Key not found');
+    if (k.revokedAt) return { revoked: true };
+    await this.engine(k.node).deleteUser(k.engineUser, POLICY_NAME);
+    await this.prisma.s3AccessKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
+    await this.audit.log({ orgId, userId: actor.sub, action: 'S3_KEY_REVOKE', resource: 's3-key', resourceId: keyId, oldValue: { name: k.name, accessKey: k.accessKey } });
+    return { revoked: true };
+  }
+
+  /** Overview numbers for the S3 page. */
+  async overview(orgId: string) {
+    await this.access.assertUnrestricted();
+    const [nodes, buckets, keys, usage] = await Promise.all([
+      this.prisma.s3Node.count({ where: { organizationId: orgId } }),
+      this.prisma.s3Bucket.count({ where: { organizationId: orgId } }),
+      this.prisma.s3AccessKey.count({ where: { organizationId: orgId, revokedAt: null } }),
+      this.prisma.s3Bucket.aggregate({ where: { organizationId: orgId }, _sum: { sizeBytes: true, objectCount: true } }),
+    ]);
+    const targets = await this.prisma.s3StorageTarget.findMany({ where: { node: { organizationId: orgId } }, select: { capacityBytes: true, usedBytes: true } });
+    const capacity = targets.reduce((n, t) => n + Number(t.capacityBytes ?? 0), 0);
+    const used = targets.reduce((n, t) => n + Number(t.usedBytes ?? 0), 0);
+    return { nodes, buckets, keys, objectBytes: Number(usage._sum.sizeBytes ?? 0), objects: usage._sum.objectCount ?? 0, capacityBytes: capacity, usedBytes: used };
+  }
+}
+

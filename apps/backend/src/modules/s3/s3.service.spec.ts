@@ -1,0 +1,137 @@
+import { S3Service } from './s3.service';
+import { EncryptionUtil } from '../../common/utils/encryption.util';
+
+const KEY = 'a'.repeat(64);
+
+/** The engine as the service sees it: what was called, nothing on the network. */
+function fakeEngine() {
+  const calls: string[] = [];
+  return {
+    calls,
+    listBuckets: jest.fn(async () => ['old-one']),
+    bucketExists: jest.fn(async (name: string) => name === 'old-one'),
+    createBucket: jest.fn(async (name: string) => void calls.push(`create ${name}`)),
+    deleteBucket: jest.fn(async (name: string, force: boolean) => (calls.push(`delete ${name} force=${force}`), { deletedObjects: force ? 3 : 0 })),
+    pinBucket: jest.fn(async (name: string, disk: string | null) => void calls.push(`pin ${name} ${disk}`)),
+    listObjects: jest.fn(async () => ({ folders: [], files: [{ key: 'a.bin', size: 1, lastModified: null, etag: null }], nextToken: null })),
+    createUserWithKey: jest.fn(async (user: string) => (calls.push(`iam user ${user}`), { accessKey: 'AKIA1', secretKey: 'S3CR3T' })),
+    putUserPolicy: jest.fn(async (user: string, policy: string, grants: unknown[]) => void calls.push(`policy ${user} ${policy} ${JSON.stringify(grants)}`)),
+    deleteUser: jest.fn(async (user: string) => void calls.push(`iam delete ${user}`)),
+    masterStatus: jest.fn(async () => ({ version: '30GB 4.50', dataNodes: ['s3-lab:18080'] })),
+    volumeStatus: jest.fn(async () => ({ version: '30GB 4.50', disks: [{ dir: '/data/a', diskType: 'hdd', allBytes: 1000, usedBytes: 100, freeBytes: 900 }], buckets: new Map([['old-one', { bytes: 42, files: 2 }]]) })),
+  };
+}
+
+describe('S3 Workspace service', () => {
+  const node = { id: 'n1', organizationId: 'o1', name: 'lab', endpoint: 'https://s3.example.com', s3Url: 'http://s3-lab:8333', filerUrl: 'http://s3-lab:8888', masterUrl: 'http://s3-lab:9333', iamUrl: 'http://s3-lab:8111', adminAccessKey: 'admin', adminSecretKey: EncryptionUtil.encrypt('secret', KEY), state: 'ONLINE' };
+  const target = { id: 't1', nodeId: 'n1', name: 'SSD', diskType: 'ssd' };
+  const makePrisma = () => {
+    const buckets = new Map<string, Record<string, unknown>>();
+    const keys = new Map<string, Record<string, unknown>>();
+    let n = 0;
+    return {
+      s3Node: { findFirst: jest.fn(async () => node), findUnique: jest.fn(async () => node), findMany: jest.fn(async () => [node]), update: jest.fn(async () => node), create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'n2', ...data })) },
+      s3StorageTarget: { findFirst: jest.fn(async ({ where }: { where: { id: string } }) => (where.id === 't1' ? target : null)), upsert: jest.fn(async () => target), findMany: jest.fn(async () => []) },
+      s3Bucket: {
+        findFirst: jest.fn(async ({ where }: { where: { id?: string; name?: string } }) => (where.id ? { ...buckets.get(where.id), node, target: null } : [...buckets.values()].find((b) => b.name === where.name) ?? null)),
+        findMany: jest.fn(async ({ where }: { where: { id?: { in: string[] } } }) => (where.id ? [...buckets.values()].filter((b) => where.id!.in.includes(b.id as string)) : [...buckets.values()])),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const b = { id: `b${++n}`, ...data };
+          buckets.set(b.id, b);
+          return b;
+        }),
+        update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+          buckets.set(where.id, { ...buckets.get(where.id), ...data });
+          return buckets.get(where.id);
+        }),
+        delete: jest.fn(async ({ where }: { where: { id: string } }) => buckets.delete(where.id)),
+        count: jest.fn(async () => buckets.size),
+        aggregate: jest.fn(async () => ({ _sum: { sizeBytes: BigInt(0), objectCount: 0 } })),
+      },
+      s3AccessKey: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const { grants, ...rest } = data as { grants?: { create: Array<Record<string, unknown>> } } & Record<string, unknown>;
+          const k = { id: `k${++n}`, revokedAt: null, ...rest, grants: (grants?.create ?? []).map((g, i) => ({ id: `g${i}`, expiresAt: null, ...g, bucket: { name: buckets.get(g.bucketId as string)?.name } })) };
+          keys.set(k.id, k);
+          return k;
+        }),
+        findUnique: jest.fn(async ({ where }: { where: { id: string } }) => ({ ...keys.get(where.id), node })),
+        findFirst: jest.fn(async ({ where }: { where: { id: string } }) => (keys.has(where.id) ? { ...keys.get(where.id), node } : null)),
+        findMany: jest.fn(async () => [...keys.values()].map((k) => ({ ...k, node }))),
+        update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+          keys.set(where.id, { ...keys.get(where.id), ...data });
+          return keys.get(where.id);
+        }),
+        count: jest.fn(async () => keys.size),
+      },
+      s3Grant: { deleteMany: jest.fn(async () => ({})), createMany: jest.fn(async () => ({})) },
+      $transaction: jest.fn(async (ops: unknown[]) => ops),
+    };
+  };
+  const access = { assertUnrestricted: jest.fn(async () => undefined) };
+  const audit = { log: jest.fn(async () => undefined) };
+  const config = { get: () => KEY };
+  const actor = { sub: 'u1' };
+
+  it('creates a bucket pinned to a disk before the engine makes it, and refuses bad names and doubles', async () => {
+    const prisma = makePrisma();
+    const engine = fakeEngine();
+    const service = new S3Service(prisma as never, access as never, audit as never, config as never, () => engine as never);
+    await expect(service.createBucket('o1', { nodeId: 'n1', name: 'Company Docs' }, actor)).rejects.toThrow('lowercase');
+    await expect(service.createBucket('o1', { nodeId: 'n1', name: 'old-one' }, actor)).rejects.toThrow('already has a bucket');
+    const made = await service.createBucket('o1', { nodeId: 'n1', name: 'fast-data', targetId: 't1' }, actor);
+    expect(made.name).toBe('fast-data');
+    expect(engine.calls).toEqual(['pin fast-data ssd', 'create fast-data']);
+    expect(prisma.s3Bucket.update).toHaveBeenCalledWith({ where: { id: made.id }, data: { state: 'ACTIVE' } });
+    await expect(service.createBucket('o1', { nodeId: 'n1', name: 'fast-data' }, actor)).rejects.toThrow('already exists on lab');
+    // the engine key is decrypted for the engine, never returned from the service
+    expect(engine.calls.join(' ')).not.toContain('secret');
+  });
+
+  it('refuses to delete a bucket with objects unless forced, then unpins it and rebuilds key policies', async () => {
+    const prisma = makePrisma();
+    const engine = fakeEngine();
+    const service = new S3Service(prisma as never, access as never, audit as never, config as never, () => engine as never);
+    const b = await service.createBucket('o1', { nodeId: 'n1', name: 'docs' }, actor);
+    engine.bucketExists.mockResolvedValue(true);
+    await expect(service.deleteBucket(b.id, 'o1', false, actor)).rejects.toThrow('still has objects');
+    const r = await service.deleteBucket(b.id, 'o1', true, actor);
+    expect(r).toEqual({ deleted: true, deletedObjects: 3 });
+    expect(engine.calls).toContain('delete docs force=true');
+    expect(engine.calls).toContain('pin docs null');
+  });
+
+  it('makes a scoped key as an engine user with a policy from its grants, returns the secret once, and revokes it', async () => {
+    const prisma = makePrisma();
+    const engine = fakeEngine();
+    const service = new S3Service(prisma as never, access as never, audit as never, config as never, () => engine as never);
+    const b = await service.createBucket('o1', { nodeId: 'n1', name: 'reports' }, actor);
+    await expect(service.createKey('o1', { nodeId: 'n1', name: 'app', grants: [] }, actor)).rejects.toThrow('at least one bucket');
+    const key = await service.createKey('o1', { nodeId: 'n1', name: 'Reporting App', grants: [{ bucketId: b.id, prefix: '2026/', actions: ['Read', 'List'] }] }, actor);
+    expect(key).toMatchObject({ accessKey: 'AKIA1', secretKey: 'S3CR3T', endpoint: 'https://s3.example.com' });
+    expect(key.userName).toMatch(/^iw-reporting-app-/);
+    expect(engine.calls.find((c) => c.startsWith('policy'))).toBe(`policy ${key.userName} ironwatch [{"bucket":"reports","prefix":"2026/","actions":["Read","List"]}]`);
+    const stored = prisma.s3AccessKey.create.mock.calls[0][0].data as { secretKey: string; engineUser: string };
+    expect(stored.secretKey).not.toBe('S3CR3T');
+    expect(EncryptionUtil.decrypt(stored.secretKey, KEY)).toBe('S3CR3T');
+    expect(stored.engineUser).toBe(key.userName);
+    const listed = await service.keys('o1');
+    expect(listed[0]).not.toHaveProperty('secretKey');
+    await service.revokeKey(key.id, 'o1', actor);
+    expect(engine.calls).toContain(`iam delete ${key.userName}`);
+    expect(prisma.s3AccessKey.update).toHaveBeenCalledWith({ where: { id: key.id }, data: { revokedAt: expect.any(Date) } });
+  });
+
+  it('reads a node: version, disks as targets, bytes per bucket, and adopts buckets the engine has', async () => {
+    const prisma = makePrisma();
+    const engine = fakeEngine();
+    const service = new S3Service(prisma as never, access as never, audit as never, config as never, () => engine as never);
+    await service.refreshNode('n1');
+    expect(prisma.s3StorageTarget.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { nodeId_diskType: { nodeId: 'n1', diskType: 'hdd' } } }));
+    expect(prisma.s3Bucket.create).toHaveBeenCalledWith({ data: { organizationId: 'o1', nodeId: 'n1', name: 'old-one', state: 'ACTIVE' } });
+    expect(prisma.s3Node.update).toHaveBeenCalledWith({ where: { id: 'n1' }, data: expect.objectContaining({ state: 'ONLINE', engineVersion: '30GB 4.50' }) });
+    engine.listBuckets.mockRejectedValue(new Error('connect ECONNREFUSED'));
+    await service.refreshNode('n1');
+    expect(prisma.s3Node.update).toHaveBeenLastCalledWith({ where: { id: 'n1' }, data: { state: 'OFFLINE', lastError: 'connect ECONNREFUSED' } });
+  });
+});

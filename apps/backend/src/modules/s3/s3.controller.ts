@@ -1,0 +1,191 @@
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { OrgRole } from '@prisma/client';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
+import type { Request, Response } from 'express';
+import { createReadStream, promises as fs } from 'fs';
+import { S3Service } from './s3.service';
+import { GRANT_ACTIONS } from './seaweed';
+import { OrganizationId } from '../../common/decorators/organization.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+
+class NodeDto {
+  @IsString() @IsNotEmpty() @MaxLength(60) name: string;
+  @IsString() @IsNotEmpty() @MaxLength(200) endpoint: string;
+  @IsString() @IsNotEmpty() @MaxLength(200) s3Url: string;
+  @IsString() @IsNotEmpty() @MaxLength(200) filerUrl: string;
+  @IsOptional() @IsString() @MaxLength(200) masterUrl?: string | null;
+  @IsOptional() @IsString() @MaxLength(200) iamUrl?: string | null;
+  @IsString() @IsNotEmpty() @MaxLength(128) adminAccessKey: string;
+  @IsString() @IsNotEmpty() @MaxLength(256) adminSecretKey: string;
+}
+class BucketDto {
+  @IsString() @IsNotEmpty() @MaxLength(40) nodeId: string;
+  @IsString() @IsNotEmpty() @MaxLength(63) name: string;
+  @IsOptional() @IsString() @MaxLength(40) targetId?: string | null;
+}
+class GrantDto {
+  @IsString() @IsNotEmpty() @MaxLength(40) bucketId: string;
+  @IsOptional() @IsString() @MaxLength(512) prefix?: string;
+  @IsArray() @ArrayMinSize(1) @IsIn(GRANT_ACTIONS, { each: true }) actions: string[];
+}
+class KeyDto {
+  @IsString() @IsNotEmpty() @MaxLength(40) nodeId: string;
+  @IsString() @IsNotEmpty() @MaxLength(60) name: string;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => GrantDto) grants: GrantDto[];
+  @IsOptional() @IsString() @MaxLength(40) expiresAt?: string | null;
+}
+class GrantsDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => GrantDto) grants: GrantDto[];
+}
+class DeleteObjectsDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @IsString({ each: true }) keys: string[];
+}
+class FolderDto {
+  @IsString() @IsNotEmpty() @MaxLength(512) prefix: string;
+}
+class DeleteBucketDto {
+  @IsOptional() @IsBoolean() force?: boolean;
+}
+
+/** S3 Workspace: storage nodes, buckets, files and scoped access keys. Viewing needs full server access; changes an admin. */
+@ApiTags('S3 Workspace')
+@ApiBearerAuth('JWT-auth')
+@Controller('s3')
+export class S3Controller {
+  constructor(private readonly s3: S3Service) {}
+
+  @Get('overview')
+  overview(@OrganizationId() orgId: string) {
+    return this.s3.overview(orgId);
+  }
+
+  // ── Nodes ──────────────────────────────────────────────────────────────────
+
+  @Get('nodes')
+  @ApiOperation({ summary: 'Storage nodes with their disks (storage targets)' })
+  nodes(@OrganizationId() orgId: string) {
+    return this.s3.nodes(orgId);
+  }
+
+  @Post('nodes')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Register an engine that already runs (addresses and admin key are tried first)' })
+  addNode(@OrganizationId() orgId: string, @Body() dto: NodeDto, @CurrentUser() user: JwtPayload) {
+    return this.s3.addNode(orgId, dto, user);
+  }
+
+  @Post('nodes/:id/refresh')
+  @Roles(OrgRole.ADMIN)
+  async refreshNode(@Param('id') id: string, @OrganizationId() orgId: string) {
+    await this.s3.nodes(orgId); // access check
+    await this.s3.refreshNode(id);
+    return { refreshed: true };
+  }
+
+  @Delete('nodes/:id')
+  @Roles(OrgRole.ADMIN)
+  removeNode(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.s3.removeNode(id, orgId, user);
+  }
+
+  // ── Buckets ────────────────────────────────────────────────────────────────
+
+  @Get('buckets')
+  buckets(@OrganizationId() orgId: string) {
+    return this.s3.buckets(orgId);
+  }
+
+  @Post('buckets')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Create a bucket on a node, pinned to a storage target' })
+  createBucket(@OrganizationId() orgId: string, @Body() dto: BucketDto, @CurrentUser() user: JwtPayload) {
+    return this.s3.createBucket(orgId, dto, user);
+  }
+
+  @Delete('buckets/:id')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Delete a bucket; with force=true everything in it first' })
+  deleteBucket(@Param('id') id: string, @OrganizationId() orgId: string, @Query() q: DeleteBucketDto, @CurrentUser() user: JwtPayload) {
+    return this.s3.deleteBucket(id, orgId, q.force === true || String(q.force) === 'true', user);
+  }
+
+  // ── Files ──────────────────────────────────────────────────────────────────
+
+  @Get('buckets/:id/objects')
+  @ApiOperation({ summary: 'One level of a bucket: folders and files under a prefix' })
+  listObjects(@Param('id') id: string, @OrganizationId() orgId: string, @Query('prefix') prefix?: string, @Query('token') token?: string) {
+    return this.s3.listObjects(id, orgId, prefix, token);
+  }
+
+  @Post('buckets/:id/objects')
+  @Roles(OrgRole.MEMBER)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiOperation({ summary: 'Upload one file (multipart form, field "file") under a prefix' })
+  async upload(@Param('id') id: string, @OrganizationId() orgId: string, @UploadedFile() file: Express.Multer.File, @Query('prefix') prefix: string | undefined, @CurrentUser() user: JwtPayload) {
+    if (!file) throw new Error('No file');
+    const key = `${(prefix ?? '').replace(/^\/+/, '')}${file.originalname}`;
+    try {
+      return await this.s3.uploadObject(id, orgId, key, createReadStream(file.path), file.mimetype, file.size, user);
+    } finally {
+      await fs.unlink(file.path).catch(() => undefined);
+    }
+  }
+
+  @Post('buckets/:id/folders')
+  @Roles(OrgRole.MEMBER)
+  createFolder(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: FolderDto) {
+    return this.s3.createFolder(id, orgId, dto.prefix);
+  }
+
+  @Get('buckets/:id/download')
+  @ApiOperation({ summary: 'Download one object through IronWatch' })
+  async download(@Param('id') id: string, @OrganizationId() orgId: string, @Query('key') key: string, @Req() req: Request, @Res() res: Response) {
+    const obj = await this.s3.downloadObject(id, orgId, key ?? '');
+    res.setHeader('Content-Type', obj.contentType ?? 'application/octet-stream');
+    if (obj.contentLength !== null) res.setHeader('Content-Length', String(obj.contentLength));
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(obj.fileName)}`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    req.on('close', () => obj.body.destroy());
+    obj.body.on('error', () => res.destroy());
+    obj.body.pipe(res);
+  }
+
+  @Post('buckets/:id/objects/delete')
+  @Roles(OrgRole.MEMBER)
+  @ApiOperation({ summary: 'Delete objects (a key ending in / deletes the folder)' })
+  deleteObjects(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: DeleteObjectsDto, @CurrentUser() user: JwtPayload) {
+    return this.s3.deleteObjects(id, orgId, dto.keys, user);
+  }
+
+  // ── Access keys ────────────────────────────────────────────────────────────
+
+  @Get('keys')
+  keys(@OrganizationId() orgId: string) {
+    return this.s3.keys(orgId);
+  }
+
+  @Post('keys')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Make a scoped access key; the secret is in this answer only' })
+  createKey(@OrganizationId() orgId: string, @Body() dto: KeyDto, @CurrentUser() user: JwtPayload) {
+    return this.s3.createKey(orgId, dto, user);
+  }
+
+  @Put('keys/:id/grants')
+  @Roles(OrgRole.ADMIN)
+  setGrants(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: GrantsDto, @CurrentUser() user: JwtPayload) {
+    return this.s3.setGrants(id, orgId, dto.grants, user);
+  }
+
+  @Delete('keys/:id')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Revoke a key: it stops working on the engine within seconds' })
+  revokeKey(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
+    return this.s3.revokeKey(id, orgId, user);
+  }
+}

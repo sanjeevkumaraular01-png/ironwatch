@@ -1762,3 +1762,156 @@ model AssetConnection {
   @@index([targetId])
   @@map("asset_connections")
 }
+
+// ============================================================
+// S3 WORKSPACE (object storage on a customer's VPS: SeaweedFS behind IronWatch)
+// ============================================================
+
+/// An S3 engine IronWatch manages. Registered by its addresses and admin key (the lab); later installed on a
+/// VPS by the DC agent. IronWatch reaches the S3 API and the filer inside the docker network or through an agent.
+model S3Node {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  // What S3 clients are given, e.g. https://s3.example.com
+  endpoint       String
+  // Where IronWatch itself talks to the engine
+  s3Url          String
+  filerUrl       String
+  masterUrl      String?
+  // The engine's IAM API (SeaweedFS -iam), for users, keys and policies
+  iamUrl         String?
+  engine         String   @default("seaweedfs")
+  engineVersion  String?
+  adminAccessKey String
+  // Encrypted (EncryptionUtil)
+  adminSecretKey String
+  agentId        String?
+  // ONLINE | OFFLINE | UNKNOWN
+  state          String   @default("UNKNOWN")
+  lastSeenAt     DateTime?
+  lastError      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  targets S3StorageTarget[]
+  buckets S3Bucket[]
+  keys    S3AccessKey[]
+
+  @@index([organizationId])
+  @@map("s3_nodes")
+}
+
+/// One independent disk / volume of a node, as the engine's disk tag; a bucket is pinned to exactly one target.
+model S3StorageTarget {
+  id            String   @id @default(cuid())
+  nodeId        String
+  node          S3Node   @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  name          String
+  // The engine's disk tag (hdd, ssd, nvme, nfs, ...)
+  diskType      String
+  // Mount path on the node
+  path          String?
+  capacityBytes BigInt?
+  usedBytes     BigInt?
+  // HEALTHY | WARNING | ERROR | UNKNOWN
+  state         String   @default("UNKNOWN")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  buckets S3Bucket[]
+
+  @@unique([nodeId, diskType])
+  @@map("s3_storage_targets")
+}
+
+model S3Bucket {
+  id             String           @id @default(cuid())
+  organizationId String
+  nodeId         String
+  node           S3Node           @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  targetId       String?
+  target         S3StorageTarget? @relation(fields: [targetId], references: [id], onDelete: SetNull)
+  // The S3 bucket name (lowercase letters, digits, hyphens)
+  name           String
+  // CREATING | ACTIVE | DELETING | ERROR
+  state          String           @default("CREATING")
+  sizeBytes      BigInt           @default(0)
+  objectCount    Int              @default(0)
+  versioning     Boolean          @default(false)
+  lastError      String?
+  createdById    String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  grants S3Grant[]
+  shares S3ShareLink[]
+
+  @@unique([nodeId, name])
+  @@index([organizationId])
+  @@map("s3_buckets")
+}
+
+/// A scoped S3 credential for an application or a person; its rights are its grants. The secret is shown once.
+model S3AccessKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  nodeId         String
+  node           S3Node    @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  name           String
+  accessKey      String    @unique
+  // Encrypted (EncryptionUtil)
+  secretKey      String
+  // The engine's IAM user that carries this key and its policy
+  engineUser     String
+  createdById    String?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  grants S3Grant[]
+
+  @@index([organizationId])
+  @@map("s3_access_keys")
+}
+
+/// What one key may do in one bucket, optionally under one prefix. Enforced in the engine's identities too.
+model S3Grant {
+  id             String      @id @default(cuid())
+  organizationId String
+  bucketId       String
+  bucket         S3Bucket    @relation(fields: [bucketId], references: [id], onDelete: Cascade)
+  keyId          String
+  key            S3AccessKey @relation(fields: [keyId], references: [id], onDelete: Cascade)
+  // "" = the whole bucket, else "reports/2026/"
+  prefix         String      @default("")
+  // Read | Write | List | Tagging
+  actions        String[]    @default([])
+  expiresAt      DateTime?
+  createdAt      DateTime    @default(now())
+
+  @@index([bucketId])
+  @@index([keyId])
+  @@map("s3_grants")
+}
+
+/// An expiring download link to one object, served through IronWatch (so it can be revoked).
+model S3ShareLink {
+  id             String    @id @default(cuid())
+  organizationId String
+  bucketId       String
+  bucket         S3Bucket  @relation(fields: [bucketId], references: [id], onDelete: Cascade)
+  objectKey      String
+  token          String    @unique
+  // bcrypt hash when the link needs a password
+  passwordHash   String?
+  expiresAt      DateTime
+  downloads      Int       @default(0)
+  revokedAt      DateTime?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+
+  @@index([organizationId])
+  @@map("s3_share_links")
+}
