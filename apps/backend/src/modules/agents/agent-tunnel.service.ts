@@ -28,6 +28,9 @@ type ConnectionCallback = (err: Error | null, stream: Duplex) => void;
 
 export const hashAgentToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
+export type ArpEntry = { ip: string; mac: string; dev?: string };
+type ArpAnswer = { ok: boolean; entries?: ArpEntry[]; msg?: string };
+
 interface Connected {
   agentId: string;
   orgId: string;
@@ -38,6 +41,7 @@ interface Connected {
   udp: Map<number, (payload: Buffer) => void>;
   pendingOpens: Map<number, { resolve: (c: AgentChannel) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>;
   pendingProbes: Map<number, { resolve: (ok: boolean, why?: string) => void; timer: NodeJS.Timeout }>;
+  pendingArp: Map<number, { resolve: (r: ArpAnswer | null) => void; timer: NodeJS.Timeout }>;
   nextId: number;
   connectedAt: Date;
   remoteIp?: string;
@@ -94,6 +98,33 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
 
   connectedSince(agentId: string) {
     return this.agents.get(agentId)?.connectedAt ?? null;
+  }
+
+  /** The agents connected right now. */
+  online(): Array<{ agentId: string; orgId: string; name: string }> {
+    return [...this.agents.values()].map((a) => ({ agentId: a.agentId, orgId: a.orgId, name: a.name }));
+  }
+
+  /**
+   * The ARP cache of the machine the agent runs on (agent 1.3+), limited to its ALLOW_NETWORKS: which IP answers
+   * from which MAC on the agent's network. null when the agent is offline or too old to answer; an error when
+   * the agent answered that it cannot read the cache.
+   */
+  async readArp(agentId: string, timeoutMs = 8000): Promise<ArpEntry[] | null> {
+    const conn = this.agents.get(agentId);
+    if (!conn) return null;
+    const id = conn.nextId++;
+    const answer = await new Promise<ArpAnswer | null>((resolve) => {
+      const timer = setTimeout(() => {
+        conn.pendingArp.delete(id);
+        resolve(null); // an agent before 1.3 ignores the request
+      }, timeoutMs);
+      conn.pendingArp.set(id, { resolve, timer });
+      this.send(conn, { t: 'arp', id });
+    });
+    if (!answer) return null;
+    if (!answer.ok) throw new Error(`DC agent "${conn.name}": ${answer.msg ?? 'could not read its ARP cache'}`);
+    return answer.entries ?? [];
   }
 
   /** Disconnects an agent (deleted or token rotated). */
@@ -218,6 +249,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       udp: new Map(),
       pendingOpens: new Map(),
       pendingProbes: new Map(),
+      pendingArp: new Map(),
       nextId: 1,
       connectedAt: new Date(),
       remoteIp,
@@ -276,6 +308,15 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
           clearTimeout(p.timer);
           conn.pendingProbes.delete(msg.id);
           p.resolve(!!msg.ok, msg.msg);
+        }
+        break;
+      }
+      case 'arp-result': {
+        const p = conn.pendingArp.get(msg.id);
+        if (p) {
+          clearTimeout(p.timer);
+          conn.pendingArp.delete(msg.id);
+          p.resolve({ ok: !!msg.ok, entries: Array.isArray(msg.entries) ? msg.entries.slice(0, 20_000) : [], msg: msg.msg });
         }
         break;
       }

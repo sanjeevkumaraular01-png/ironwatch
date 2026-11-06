@@ -20,6 +20,8 @@ interface SubnetRow {
   assigned: number;
   reserved: number;
   seenOnly: number;
+  /** Answers on the network (ARP) with no server in IronWatch */
+  unknown: number;
   free: number;
   percent: number;
 }
@@ -39,7 +41,7 @@ export default function IpamPage() {
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
             <Network className="h-6 w-6 text-primary" /> IP addresses
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">Your IPv4 blocks, which address belongs to which server or customer, and what is still free. Addresses already set on servers are counted, so nothing is handed out twice.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Your IPv4 blocks, which address belongs to which server or customer, and what is still free. Addresses set on servers are recorded by themselves, and switches and DC agents report what else answers on the network, so nothing is handed out twice.</p>
         </div>
         {admin && (
           <button onClick={() => setAdding(true)} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90">
@@ -96,6 +98,7 @@ export default function IpamPage() {
                     <td className="px-3 py-3 text-right tabular-nums">
                       {s.assigned}
                       {s.seenOnly > 0 && <span className="block text-[11px] text-amber-400">+{s.seenOnly} on servers, not recorded</span>}
+                      {s.unknown > 0 && <span className="block text-[11px] text-rose-400">+{s.unknown} answering, no server</span>}
                     </td>
                     <td className="px-3 py-3 text-right tabular-nums">{s.reserved}</td>
                     <td className="px-3 py-3 text-right font-medium tabular-nums text-emerald-400">{s.free}</td>

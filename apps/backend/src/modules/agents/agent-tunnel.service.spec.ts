@@ -9,7 +9,7 @@ import { dataFrame, parseDataFrame } from './agent-channel';
 const TOKEN = 'iwa_test-token';
 
 /** Minimal agent: same protocol as agent/ironwatch-agent.mjs, relaying to real TCP sockets. */
-function runFakeAgent(url: string, token = TOKEN, ports?: number[]) {
+function runFakeAgent(url: string, token = TOKEN, ports?: number[], arp?: Array<{ ip: string; mac: string; dev: string }>) {
   const ws = new WebSocket(url);
   const socks = new Map<number, net.Socket>();
   const welcomed = new Promise<void>((resolve, reject) => {
@@ -50,6 +50,7 @@ function runFakeAgent(url: string, token = TOKEN, ports?: number[]) {
         s.once('connect', () => (s.destroy(), ws.send(JSON.stringify({ t: 'probe-result', id: msg.id, ok: true }))));
         s.once('error', () => ws.send(JSON.stringify({ t: 'probe-result', id: msg.id, ok: false })));
       }
+      if (msg.t === 'arp' && arp) ws.send(JSON.stringify({ t: 'arp-result', id: msg.id, ok: true, entries: arp }));
     });
   });
   return { ws, welcomed, stop: () => (socks.forEach((s) => s.destroy()), ws.close()) };
@@ -116,6 +117,23 @@ describe('AgentTunnelService', () => {
     expect(tunnel.isOnline('agent1')).toBe(false);
     await expect(tunnel.probe('agent1', '127.0.0.1', echoPort)).resolves.toBe(false);
     await expect(tunnel.connect('agent1', '127.0.0.1', echoPort)).rejects.toThrow(/offline/);
+  });
+
+  it('reads the ARP cache of an agent 1.3+, and gives up quietly on an older one', async () => {
+    const table = [{ ip: '127.0.0.5', mac: '00:1c:73:ab:cd:ef', dev: 'eth0' }];
+    const agent = runFakeAgent(wsUrl, TOKEN, undefined, table);
+    await agent.welcomed;
+    expect(tunnel.online()).toEqual([{ agentId: 'agent1', orgId: 'org1', name: 'Yotta NM1' }]);
+    await expect(tunnel.readArp('agent1')).resolves.toEqual(table);
+    agent.stop();
+    await new Promise((r) => setTimeout(r, 100));
+
+    const old = runFakeAgent(wsUrl); // answers no 'arp' request
+    await old.welcomed;
+    await expect(tunnel.readArp('agent1', 300)).resolves.toBeNull();
+    old.stop();
+    await new Promise((r) => setTimeout(r, 100));
+    await expect(tunnel.readArp('agent1')).resolves.toBeNull(); // offline
   });
 
   it('audits rejected, connected and disconnected agents', async () => {

@@ -6,7 +6,9 @@
  * the BMC network. It dials OUT to IronWatch over one WebSocket (HTTPS port 443), so the DC needs
  * no VPN, no port forwarding and no firewall change. IronWatch asks it to open TCP connections to
  * BMCs (Redfish 443, VNC 5900/5901) and it relays the bytes. It only connects to the networks you
- * allow with ALLOW_NETWORKS.
+ * allow with ALLOW_NETWORKS. On request it also reports this machine's ARP cache (which IP answers
+ * from which MAC, Linux /proc/net/arp) for those networks, so IronWatch's IP address pages show
+ * what is in use without a scan.
  *
  * Requirements: Node.js 22 or newer. No other dependencies.
  *
@@ -21,10 +23,11 @@
  *   AGENT_INSECURE_TLS=1   only when IronWatch uses a self-signed certificate
  */
 import dgram from 'node:dgram';
+import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 // ── Configuration (environment variables, or --url / --token / --allow flags) ─────────────────
 const argv = process.argv.slice(2);
@@ -201,6 +204,26 @@ function probe({ id, host, port, timeoutMs }) {
   sock.once('error', (err) => done(false, err.code ?? err.message));
 }
 
+/** This machine's ARP cache for the allowed networks: who answers from which MAC (Linux only). */
+function arpTable({ id }) {
+  let text;
+  try {
+    text = fs.readFileSync('/proc/net/arp', 'utf8');
+  } catch (err) {
+    return send({ t: 'arp-result', id, ok: false, msg: `ARP cache not readable on this host (${err.code ?? err.message}); only Linux is supported` });
+  }
+  const entries = [];
+  for (const line of text.split('\n').slice(1)) {
+    const f = line.trim().split(/\s+/);
+    if (f.length < 6) continue;
+    const [ip, , flags, mac, , dev] = f;
+    if (!(parseInt(flags, 16) & 0x2) || /^(00:){5}00$/i.test(mac)) continue; // incomplete entry: no MAC yet
+    if (!allowedHost(ip)) continue; // only the networks this agent is for
+    entries.push({ ip, mac, dev });
+  }
+  send({ t: 'arp-result', id, ok: true, entries });
+}
+
 function onControl(msg) {
   switch (msg.t) {
     case 'pong':
@@ -224,6 +247,9 @@ function onControl(msg) {
     }
     case 'probe':
       probe(msg);
+      break;
+    case 'arp':
+      arpTable(msg);
       break;
     default:
       break;

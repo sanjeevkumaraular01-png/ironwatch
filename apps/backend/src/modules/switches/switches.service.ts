@@ -12,6 +12,8 @@ import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { CredentialsService } from '../assets/credentials.service';
 import type { HwInventory } from '../inventory/inventory.normalizer';
 import { matchNeighbors, parseEnvironment, parsePorts, parseSystem, SwitchPort, SwitchSystem } from './arista';
+import { IpamService } from '../ipam/ipam.service';
+import { parseAristaArp } from '../ipam/neighbors';
 import { buildTopology } from './topology';
 
 const COMMANDS = ['show version', 'show interfaces status', 'show interfaces counters rates', 'show lldp neighbors detail'];
@@ -32,6 +34,7 @@ export class SwitchesService {
     private readonly access: AccessService,
     private readonly credentials: CredentialsService,
     private readonly tunnel: AgentTunnelService,
+    private readonly ipam: IpamService,
   ) {}
 
   /** JSON-RPC runCmds against one switch. */
@@ -60,11 +63,16 @@ export class SwitchesService {
 
   /** Reads one switch now and stores the result. Errors are stored on the switch, not thrown, for the scheduler. */
   async collect(assetId: string) {
-    const asset = await this.prisma.asset.findUniqueOrThrow({ where: { id: assetId }, select: { id: true, organizationId: true, agentId: true, ipmiAddress: true, ipAddress: true, status: true } });
+    const asset = await this.prisma.asset.findUniqueOrThrow({ where: { id: assetId }, select: { id: true, organizationId: true, agentId: true, ipmiAddress: true, ipAddress: true, status: true, hostname: true } });
     try {
       const [version, status, rates, lldp] = await this.eapi(asset, COMMANDS);
       // Environment commands differ between models; a failure there must not lose the port data
       const env = await this.eapi(asset, ENV_COMMANDS).catch(() => [] as unknown[]);
+      // The switch's ARP table: which IP answers from which MAC, for the IP address pages
+      const arp = await this.eapi(asset, ['show ip arp']).catch(() => null);
+      if (arp) {
+        await this.ipam.storeNeighbors(asset.organizationId, 'switch', assetId, asset.hostname, parseAristaArp(arp[0])).catch((e) => this.logger.warn(`Switch ${assetId}: ARP table not stored: ${e instanceof Error ? e.message : e}`));
+      }
       const system = parseSystem(version);
       const ports = matchNeighbors(parsePorts(status, rates, lldp), await this.serverMacs(asset.organizationId));
       const environment = parseEnvironment(env[0], env[1], env[2]);

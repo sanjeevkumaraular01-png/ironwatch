@@ -17,7 +17,10 @@ export type ControlMessage =
   | { t: 'close'; ch: number }
   | { t: 'error'; ch: number; msg: string }
   | { t: 'probe'; id: number; host: string; port: number; timeoutMs: number }
-  | { t: 'probe-result'; id: number; ok: boolean; ms?: number; msg?: string };
+  | { t: 'probe-result'; id: number; ok: boolean; ms?: number; msg?: string }
+  // Agent 1.3+: the ARP cache of the machine the agent runs on, limited to its ALLOW_NETWORKS
+  | { t: 'arp'; id: number }
+  | { t: 'arp-result'; id: number; ok: boolean; entries?: Array<{ ip: string; mac: string; dev?: string }>; msg?: string };
 
 export function dataFrame(ch: number, payload: Buffer): Buffer {
   const head = Buffer.allocUnsafe(4);

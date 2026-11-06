@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, ArrowLeft, Download, Loader2, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Download, Loader2, Plus, Radio, Trash2, X } from 'lucide-react';
 import { apiDelete, apiGet, apiPost } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { errText, Field, inputCls, Modal, useIsAdmin } from '@/components/locations/locations-shared';
@@ -27,13 +27,26 @@ interface Detail {
   conflicts: Array<{ address: string; reason: string }>;
   grid: Array<{ address: string; state: string; label: string | null }> | null;
   nextFree: string | null;
+  /** Who answers on the network (ARP tables of switches and DC agents) */
+  neighbors: Array<{
+    address: string;
+    recorded: { status: string; asset: { id: string; hostname: string | null } | null; customer: string | null; description: string | null } | null;
+    onServers: Array<{ id: string; hostname: string | null; role: string }>;
+    macs: Array<{ mac: string; server: { id: string; hostname: string | null } | null; lastSeenAt: string; sources: Array<{ kind: string; name: string | null; interface: string | null; vlan: number | null; lastSeenAt: string }> }>;
+  }>;
 }
+
+const ago = (iso: string) => {
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
 
 const CELL: Record<string, string> = {
   free: 'bg-muted/40 text-muted-foreground hover:bg-primary/20',
   assigned: 'bg-primary/70 text-primary-foreground',
   reserved: 'bg-amber-500/70 text-black',
   seen: 'bg-sky-500/30 text-sky-100 ring-1 ring-sky-400/60',
+  active: 'bg-rose-500/30 text-rose-100 ring-1 ring-rose-400/60',
   gateway: 'bg-fuchsia-500/60 text-white',
   network: 'bg-slate-700 text-slate-400',
   broadcast: 'bg-slate-700 text-slate-400',
@@ -43,6 +56,7 @@ const LEGEND: Array<[string, string]> = [
   ['assigned', 'Given out'],
   ['reserved', 'Reserved'],
   ['seen', 'On a server, not recorded'],
+  ['active', 'Answers on the network, no server'],
   ['gateway', 'Gateway'],
   ['network', 'Network / broadcast'],
 ];
@@ -103,6 +117,7 @@ export default function SubnetPage() {
           <p className="mt-1 text-xs text-muted-foreground">
             Usable {s.firstUsable} – {s.lastUsable} ({s.usable}) · {s.allocations.length} recorded{s.nextFree ? ` · next free ${s.nextFree}` : ' · full'}
           </p>
+          <p className="mt-1 text-xs text-muted-foreground">Addresses set on servers are recorded by themselves every 10 minutes.</p>
         </div>
         {admin && (
           <div className="flex flex-wrap gap-2">
@@ -190,6 +205,61 @@ export default function SubnetPage() {
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-border bg-card">
+        <h2 className="flex items-center gap-2 border-b border-border px-5 py-3 text-sm font-semibold">
+          <Radio className="h-4 w-4 text-primary" /> On the network
+          <span className="font-normal text-muted-foreground">· from the ARP tables of switches and DC agents, refreshed every 5 minutes</span>
+        </h2>
+        {!s.neighbors.length ? (
+          <p className="p-5 text-sm text-muted-foreground">
+            Nothing reported yet. An Arista switch with an eAPI login reports its ARP table, and a DC agent 1.3 or newer reports the ARP cache of the machine it runs on, for the networks in its ALLOW_NETWORKS.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <th className="px-5 py-2 font-medium">Address</th>
+                  <th className="px-3 py-2 font-medium">MAC</th>
+                  <th className="px-3 py-2 font-medium">Device</th>
+                  <th className="px-3 py-2 font-medium">Seen by</th>
+                  <th className="px-3 py-2 font-medium">Last seen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.neighbors.flatMap((n) =>
+                  n.macs.map((m, i) => {
+                    const server = m.server ?? n.recorded?.asset ?? n.onServers[0] ?? null;
+                    return (
+                      <tr key={`${n.address}-${m.mac}`} className="border-b border-border/60 last:border-0">
+                        <td className="px-5 py-2 font-mono">{i === 0 ? n.address : ''}</td>
+                        <td className="px-3 py-2 font-mono text-xs">{m.mac}</td>
+                        <td className="px-3 py-2">
+                          {server ? (
+                            <Link href={`/assets/${server.id}`} className="font-medium hover:text-primary">
+                              {server.hostname ?? 'server'}
+                            </Link>
+                          ) : n.recorded?.customer ? (
+                            <span>{n.recorded.customer}</span>
+                          ) : (
+                            <span className="rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-medium text-rose-300">Unknown device</span>
+                          )}
+                          {server && m.server && n.recorded?.asset && m.server.id !== n.recorded.asset.id && <span className="ml-2 text-xs text-red-400">not the server it is given to</span>}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-muted-foreground">
+                          {m.sources.map((src) => `${src.kind === 'switch' ? 'switch' : 'agent'} ${src.name ?? ''}${src.interface ? ` · ${src.interface}` : ''}${src.vlan ? ` · VLAN ${src.vlan}` : ''}`.trim()).join('; ')}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-muted-foreground">{ago(m.lastSeenAt)}</td>
+                      </tr>
+                    );
+                  }),
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 

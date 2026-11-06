@@ -1444,6 +1444,8 @@ model IpAllocation {
   asset          Asset?   @relation(fields: [assetId], references: [id], onDelete: SetNull)
   customerId     String?
   description    String?
+  // Recorded automatically from the server that carries the address; released again when it no longer does
+  auto           Boolean  @default(false)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -1451,6 +1453,30 @@ model IpAllocation {
   @@index([assetId])
   @@index([organizationId])
   @@map("ip_allocations")
+}
+
+// Who answers on the network: one IP → MAC pair as one source saw it. Sources: an Arista switch's ARP table
+// ("show ip arp", source "switch", sourceId = the switch asset) and the ARP cache of the machine a DC agent
+// runs on (source "agent", sourceId = the agent). Refreshed every 5 minutes; an entry not seen for a week is history.
+model IpNeighbor {
+  id             String   @id @default(cuid())
+  organizationId String
+  address        String
+  // aa:bb:cc:dd:ee:ff
+  mac            String
+  source         String
+  sourceId       String
+  sourceName     String?
+  // Switch port / VLAN interface, or the agent host's interface
+  interface      String?
+  vlan           Int?
+  firstSeenAt    DateTime @default(now())
+  lastSeenAt     DateTime @default(now())
+
+  @@unique([organizationId, address, mac, source, sourceId])
+  @@index([organizationId, address])
+  @@index([lastSeenAt])
+  @@map("ip_neighbors")
 }
 
 // An order / service: what a customer rents (dedicated servers, colocation space) and its state.
