@@ -37,8 +37,6 @@ export const FEATURE_DEFAULTS = {
   virtualMedia: false,
   vmware: false,
   proxmox: false,
-  // S3 Workspace: object storage (SeaweedFS) managed through IronWatch
-  s3: false,
 } as const;
 export type FeatureKey = keyof typeof FEATURE_DEFAULTS;
 

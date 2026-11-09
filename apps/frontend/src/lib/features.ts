@@ -13,7 +13,6 @@ export const FEATURES = {
   virtualMedia: { label: 'Virtual Media', description: 'Mount ISO images on servers', routes: ['/virtual-media'], default: false },
   vmware: { label: 'VMware', description: 'ESXi hosts and virtual machines', routes: ['/vmware'], default: false },
   proxmox: { label: 'Proxmox', description: 'Proxmox clusters, nodes and VMs', routes: ['/proxmox'], default: false },
-  s3: { label: 'S3 Workspace', description: 'Object storage: buckets, files and scoped access keys on your own storage nodes', routes: ['/s3'], default: false },
 } as const;
 
 export type FeatureKey = keyof typeof FEATURES;

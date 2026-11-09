@@ -28,13 +28,9 @@ type ConnectionCallback = (err: Error | null, stream: Duplex) => void;
 
 export const hashAgentToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
-/** The S3 engine of a storage node listens on the agent's own 127.0.0.1; the agent opens these ports there without ALLOW_PORTS */
-const ENGINE_PORTS = [8333, 8111, 8888, 9333, 18080];
-const engineOnStorageNode = (conn: { storage: boolean }, host: string, port: number) => conn.storage && host === '127.0.0.1' && ENGINE_PORTS.includes(port);
 
 export type ArpEntry = { ip: string; mac: string; dev?: string };
 type ArpAnswer = { ok: boolean; entries?: ArpEntry[]; msg?: string };
-type StorageAnswer = { ok: boolean; data?: unknown; msg?: string };
 
 interface Connected {
   agentId: string;
@@ -47,15 +43,12 @@ interface Connected {
   pendingOpens: Map<number, { resolve: (c: AgentChannel) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>;
   pendingProbes: Map<number, { resolve: (ok: boolean, why?: string) => void; timer: NodeJS.Timeout }>;
   pendingArp: Map<number, { resolve: (r: ArpAnswer | null) => void; timer: NodeJS.Timeout }>;
-  pendingStorage: Map<number, { resolve: (r: StorageAnswer) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; onProgress?: (step: string, message: string) => void }>;
   nextId: number;
   connectedAt: Date;
   remoteIp?: string;
   hostname?: string;
   /** TCP ports the agent says it may open (its ALLOW_PORTS); empty = not reported */
   ports: number[];
-  /** The agent runs with STORAGE_NODE=1: its machine may become an S3 storage node */
-  storage: boolean;
   /** Set on every pong / agent ping, cleared at each heartbeat */
   alive: boolean;
   closeReason?: string;
@@ -111,31 +104,6 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   /** TCP ports the agent says it may open (its ALLOW_PORTS); empty when offline or not reported. */
   agentPorts(agentId: string): number[] {
     return this.agents.get(agentId)?.ports ?? [];
-  }
-
-  /** Does the agent run as a storage node (STORAGE_NODE=1)? */
-  agentStorage(agentId: string): boolean {
-    return this.agents.get(agentId)?.storage === true;
-  }
-
-  /**
-   * One of the agent's fixed storage operations (preflight, install, status): no command text crosses the link,
-   * only the operation name and its values. Progress lines arrive while a long operation (install) runs.
-   */
-  async storageRequest(agentId: string, op: string, args: Record<string, unknown>, timeoutMs: number, onProgress?: (step: string, message: string) => void): Promise<unknown> {
-    const conn = this.require(agentId);
-    if (!conn.storage) throw new ServiceUnavailableException(`DC agent "${conn.name}" is not a storage node (STORAGE_NODE=1, agent 1.4+)`);
-    const id = conn.nextId++;
-    const answer = await new Promise<StorageAnswer>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        conn.pendingStorage.delete(id);
-        reject(new Error(`DC agent "${conn.name}" did not finish "${op}" within ${Math.round(timeoutMs / 1000)} s`));
-      }, timeoutMs);
-      conn.pendingStorage.set(id, { resolve, reject, timer, onProgress });
-      this.send(conn, { t: 'storage', id, op, args });
-    });
-    if (!answer.ok) throw new Error(`DC agent "${conn.name}": ${answer.msg ?? `${op} failed`}`);
-    return answer.data;
   }
 
   /** The agents connected right now. */
@@ -288,13 +256,11 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
       pendingOpens: new Map(),
       pendingProbes: new Map(),
       pendingArp: new Map(),
-      pendingStorage: new Map(),
       nextId: 1,
       connectedAt: new Date(),
       remoteIp,
       hostname: hello.hostname?.slice(0, 120),
       ports,
-      storage: hello.storage === true,
       alive: true,
     };
     this.agents.set(agent.id, conn);
@@ -360,20 +326,6 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
         }
         break;
       }
-      case 'storage-progress': {
-        const p = conn.pendingStorage.get(msg.id);
-        p?.onProgress?.(String(msg.step ?? '').slice(0, 40), String(msg.message ?? '').slice(0, 500));
-        break;
-      }
-      case 'storage-result': {
-        const p = conn.pendingStorage.get(msg.id);
-        if (p) {
-          clearTimeout(p.timer);
-          conn.pendingStorage.delete(msg.id);
-          p.resolve({ ok: !!msg.ok, data: msg.data, msg: msg.msg });
-        }
-        break;
-      }
       default:
         break;
     }
@@ -410,7 +362,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
   /** Opens a TCP connection to host:port inside the agent's data center. */
   openViaAgent(agentId: string, host: string, port: number): Promise<AgentChannel> {
     const conn = this.require(agentId);
-    if (conn.ports.length && !conn.ports.includes(port) && !engineOnStorageNode(conn, host, port)) {
+    if (conn.ports.length && !conn.ports.includes(port)) {
       return Promise.reject(
         new Error(`DC agent "${conn.name}" only opens ports ${conn.ports.join(', ')} (its ALLOW_PORTS); ${host}:${port} was refused`),
       );
@@ -518,7 +470,7 @@ export class AgentTunnelService implements OnModuleInit, OnModuleDestroy {
     }
     const conn = this.agents.get(agentId);
     if (!conn) return false;
-    if (conn.ports.length && !conn.ports.includes(port) && !engineOnStorageNode(conn, host, port)) return false; // outside the agent's ALLOW_PORTS
+    if (conn.ports.length && !conn.ports.includes(port)) return false; // outside the agent's ALLOW_PORTS
     const id = conn.nextId++;
     const started = Date.now();
     return new Promise((resolve) => {
