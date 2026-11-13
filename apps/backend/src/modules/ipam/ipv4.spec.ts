@@ -1,4 +1,4 @@
-import { cidrText, contains, nextFree, overlaps, parseCidr, toInt, toIp, usableRange } from './ipv4';
+import { cidrText, contains, nextFree, overlaps, parseCidr, splitCidr, toInt, toIp, usableRange, within } from './ipv4';
 
 describe('ipv4', () => {
   it('converts addresses', () => {
@@ -27,5 +27,18 @@ describe('ipv4', () => {
     expect(contains(c, toInt('192.168.1.7')!)).toBe(true);
     expect(overlaps(parseCidr('10.0.0.0/16')!, parseCidr('10.0.5.0/24')!)).toBe(true);
     expect(overlaps(parseCidr('10.0.0.0/24')!, parseCidr('10.0.1.0/24')!)).toBe(false);
+  });
+
+  it('skips child blocks when looking for a free address, and splits a block', () => {
+    const c = parseCidr('10.0.0.0/24')!;
+    const child = parseCidr('10.0.0.0/26')!; // .0 – .63 belong to a child block
+    expect(toIp(nextFree(c, new Set([toInt('10.0.0.64')!]), [child])!)).toBe('10.0.0.65');
+    expect(within(child, c)).toBe(true);
+    expect(within(c, child)).toBe(false);
+    expect(within(c, c)).toBe(true);
+    const parts = splitCidr(c, 26).map(cidrText);
+    expect(parts).toEqual(['10.0.0.0/26', '10.0.0.64/26', '10.0.0.128/26', '10.0.0.192/26']);
+    expect(splitCidr(c, 24)).toEqual([]);
+    expect(splitCidr(c, 23)).toEqual([]);
   });
 });

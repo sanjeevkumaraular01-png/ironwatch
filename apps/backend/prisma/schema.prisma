@@ -1433,11 +1433,16 @@ model Subnet {
   autoImport     Boolean        @default(true)
   lastScanAt     DateTime?
   lastScanJobId  String?
+  // A block inside another managed block (a /24 carved out of a /16); the parent counts what its children use
+  parentId       String?
+  parent         Subnet?        @relation("SubnetTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children       Subnet[]       @relation("SubnetTree")
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   allocations    IpAllocation[]
 
   @@unique([organizationId, cidr])
+  @@index([parentId])
   @@map("subnets")
 }
 

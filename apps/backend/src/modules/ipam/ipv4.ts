@@ -40,13 +40,34 @@ export function usableRange(c: Cidr): { first: number; last: number; count: numb
   return { first: c.network + 1, last: c.broadcast - 1, count: c.size - 2 };
 }
 
-/** The lowest usable address not in `taken`. */
-export function nextFree(c: Cidr, taken: Set<number>): number | null {
+/** The lowest usable address not in `taken` and not inside one of the `excluded` blocks (child subnets). */
+export function nextFree(c: Cidr, taken: Set<number>, excluded: Cidr[] = []): number | null {
   const { first, last } = usableRange(c);
-  for (let n = first; n <= last; n++) if (!taken.has(n)) return n;
+  const skip = [...excluded].sort((a, b) => a.network - b.network);
+  for (let n = first; n <= last; n++) {
+    const inside = skip.find((e) => contains(e, n));
+    if (inside) {
+      n = inside.broadcast; // the loop's n++ moves past the block
+      continue;
+    }
+    if (!taken.has(n)) return n;
+  }
   return null;
 }
 
 export function overlaps(a: Cidr, b: Cidr) {
   return a.network <= b.broadcast && b.network <= a.broadcast;
+}
+
+/** Is `inner` completely inside `outer` (the same block counts)? */
+export const within = (inner: Cidr, outer: Cidr) => outer.network <= inner.network && inner.broadcast <= outer.broadcast;
+
+/** The blocks of the given prefix that make up `c`, in address order; empty when the prefix is not longer. */
+export function splitCidr(c: Cidr, prefix: number): Cidr[] {
+  if (prefix <= c.prefix || prefix > 32) return [];
+  const size = 2 ** (32 - prefix);
+  return Array.from({ length: c.size / size }, (_, i) => {
+    const network = (c.network + i * size) >>> 0;
+    return { network, prefix, size, broadcast: (network + size - 1) >>> 0 };
+  });
 }

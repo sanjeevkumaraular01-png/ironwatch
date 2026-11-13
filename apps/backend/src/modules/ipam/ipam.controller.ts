@@ -24,6 +24,23 @@ class SubnetDto {
 class NewSubnetDto extends SubnetDto {
   @IsString() @IsNotEmpty() @MaxLength(18) cidr: string;
 }
+class SplitDto {
+  /** Prefix length of the children, e.g. 24 to cut a /16 into /24 blocks */
+  @IsInt() @Min(9) @Max(30) prefix: number;
+}
+const DEVICE_TYPES = ['SERVER', 'BMC', 'IDRAC', 'ILO', 'OPENBMC', 'SWITCH', 'PDU', 'UPS', 'STORAGE', 'UNKNOWN'] as const;
+class UnknownAddDto {
+  @IsString() @IsNotEmpty() @MaxLength(15) address: string;
+  @IsOptional() @IsString() @MaxLength(17) mac?: string;
+  @IsIn([...DEVICE_TYPES]) type: (typeof DEVICE_TYPES)[number];
+  @IsOptional() @IsString() @MaxLength(120) hostname?: string;
+}
+class UnknownRecordDto {
+  @IsString() @IsNotEmpty() @MaxLength(15) address: string;
+  @IsOptional() @IsString() @MaxLength(200) description?: string;
+  @IsOptional() @IsIn(['ASSIGNED', 'RESERVED']) status?: 'ASSIGNED' | 'RESERVED';
+  @IsOptional() @IsString() @MaxLength(40) customerId?: string;
+}
 class AllocateDto {
   @IsOptional() @IsString() @MaxLength(15) address?: string;
   @IsOptional() @IsString() @MaxLength(40) assetId?: string;
@@ -43,6 +60,26 @@ export class IpamController {
   @ApiOperation({ summary: 'Blocks with used, reserved and free counts' })
   list(@OrganizationId() orgId: string) {
     return this.ipam.list(orgId);
+  }
+
+  @Get('unknown')
+  @ApiOperation({ summary: 'Devices that answer on the network with no server in IronWatch' })
+  unknown(@OrganizationId() orgId: string) {
+    return this.ipam.unknownDevices(orgId);
+  }
+
+  @Post('unknown/add')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Add an unknown device to Servers (as discovered) and record its address' })
+  addUnknown(@OrganizationId() orgId: string, @Body() dto: UnknownAddDto, @CurrentUser() user: JwtPayload) {
+    return this.ipam.addUnknown(orgId, dto, user);
+  }
+
+  @Post('unknown/record')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Record the address of an unknown device as known, without adding a server' })
+  recordUnknown(@OrganizationId() orgId: string, @Body() dto: UnknownRecordDto, @CurrentUser() user: JwtPayload) {
+    return this.ipam.recordUnknown(orgId, dto, user);
   }
 
   @Post('subnets')
@@ -66,6 +103,13 @@ export class IpamController {
   @Roles(OrgRole.ADMIN)
   remove(@Param('id') id: string, @OrganizationId() orgId: string, @CurrentUser() user: JwtPayload) {
     return this.ipam.remove(id, orgId, user);
+  }
+
+  @Post('subnets/:id/split')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'Split a block into child blocks of the given prefix' })
+  split(@Param('id') id: string, @OrganizationId() orgId: string, @Body() dto: SplitDto, @CurrentUser() user: JwtPayload) {
+    return this.ipam.split(id, orgId, dto.prefix, user);
   }
 
   @Post('subnets/:id/allocations')

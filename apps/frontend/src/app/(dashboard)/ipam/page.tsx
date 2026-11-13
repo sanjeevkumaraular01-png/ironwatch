@@ -1,12 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
-import { ArrowRight, Loader2, Network, Plus } from 'lucide-react';
-import { apiGet, apiPost } from '@/lib/api';
-import { errText, Field, inputCls, Modal, UsageBar, useIsAdmin } from '@/components/locations/locations-shared';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowRight, ChevronDown, ChevronRight, CornerDownRight, Loader2, Network, Plus } from 'lucide-react';
+import { apiGet } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { UsageBar, useIsAdmin } from '@/components/locations/locations-shared';
+import { ago, IpamTabs, PURPOSE } from '@/components/ipam/ipam-shared';
+import { NewSubnet } from '@/components/ipam/new-subnet';
 
 interface SubnetRow {
   id: string;
@@ -16,6 +18,7 @@ interface SubnetRow {
   gateway: string | null;
   purpose: string | null;
   location: string | null;
+  parentId: string | null;
   usable: number;
   assigned: number;
   reserved: number;
@@ -24,23 +27,46 @@ interface SubnetRow {
   unknown: number;
   free: number;
   percent: number;
+  /** Direct child blocks, and how much of this block they cover */
+  children: number;
+  childrenPercent: number;
   scanEnabled: boolean;
   scanEveryHours: number;
   lastScanAt: string | null;
 }
 
-const ago = (iso: string) => {
-  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-  return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-};
-
-const PURPOSE: Record<string, string> = { public: 'Public', private: 'Private', management: 'Management', ipmi: 'BMC / IPMI' };
+/** When a block has more children than this they start folded */
+const FOLD_ABOVE = 12;
 
 export default function IpamPage() {
   const admin = useIsAdmin();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<{ cidr?: string; parent?: SubnetRow } | null>(null);
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
   const { data, isLoading, isError } = useQuery({ queryKey: ['subnets'], queryFn: () => apiGet<SubnetRow[]>('/ipam/subnets') });
-  const total = (data ?? []).reduce((t, s) => ({ usable: t.usable + s.usable, free: t.free + s.free }), { usable: 0, free: 0 });
+
+  // The tree: top-level blocks (no parent, or a parent that is not listed) and their children, depth first
+  const rows = useMemo(() => {
+    const all = data ?? [];
+    const ids = new Set(all.map((s) => s.id));
+    const byParent = new Map<string | null, SubnetRow[]>();
+    for (const s of all) {
+      const key = s.parentId && ids.has(s.parentId) ? s.parentId : null;
+      byParent.set(key, [...(byParent.get(key) ?? []), s]);
+    }
+    const out: Array<{ s: SubnetRow; depth: number; hidden: boolean }> = [];
+    const walk = (parent: string | null, depth: number, hidden: boolean) => {
+      for (const s of byParent.get(parent) ?? []) {
+        out.push({ s, depth, hidden });
+        const kids = byParent.get(s.id) ?? [];
+        const isFolded = folded[s.id] ?? kids.length > FOLD_ABOVE;
+        if (kids.length) walk(s.id, depth + 1, hidden || isFolded);
+      }
+    };
+    walk(null, 0, false);
+    return out;
+  }, [data, folded]);
+  // Totals over top-level blocks only (a parent already counts its children)
+  const total = rows.filter((r) => r.depth === 0).reduce((t, { s }) => ({ usable: t.usable + s.usable, free: t.free + s.free }), { usable: 0, free: 0 });
 
   return (
     <div className="space-y-6">
@@ -49,14 +75,16 @@ export default function IpamPage() {
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
             <Network className="h-6 w-6 text-primary" /> IP addresses
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">Your IPv4 blocks, which address belongs to which server or customer, and what is still free. Addresses set on servers are recorded by themselves, and switches and DC agents report what else answers on the network, so nothing is handed out twice.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Your IPv4 blocks, which address belongs to which server or customer, and what is still free. Addresses set on servers are recorded by themselves, and switches and DC agents report what else answers on the network, so nothing is handed out twice. A big block can be split into smaller ones; the parent counts everything inside it.</p>
         </div>
         {admin && (
-          <button onClick={() => setAdding(true)} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90">
+          <button onClick={() => setAdding({})} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90">
             <Plus className="h-4 w-4" /> New subnet
           </button>
         )}
       </div>
+
+      <IpamTabs />
 
       <section className="overflow-hidden rounded-xl border border-border bg-card">
         <div className="overflow-x-auto">
@@ -88,36 +116,58 @@ export default function IpamPage() {
                   <td colSpan={7} className="px-5 py-8 text-center text-muted-foreground">No subnets yet. Add your first block, e.g. 163.227.190.0/24.</td>
                 </tr>
               ) : (
-                data.map((s) => (
-                  <tr key={s.id} className="group border-b border-border/60 last:border-0 hover:bg-muted/30">
-                    <td className="px-5 py-3">
-                      <Link href={`/ipam/${s.id}`} className="block">
-                        <span className="font-mono font-medium text-foreground">{s.cidr}</span>
-                        <span className="block text-xs text-muted-foreground">{[s.name, s.vlan ? `VLAN ${s.vlan}` : null, s.location].filter(Boolean).join(' · ') || '—'}</span>
-                        <span className="block text-[11px] text-muted-foreground">{s.scanEnabled ? `Scanned every ${s.scanEveryHours} h${s.lastScanAt ? ` · last ${ago(s.lastScanAt)}` : ' · not yet'}` : 'Not scanned'}</span>
-                      </Link>
-                    </td>
-                    <td className="px-3 py-3 text-muted-foreground">{s.purpose ? PURPOSE[s.purpose] ?? s.purpose : '—'}</td>
-                    <td className="px-3 py-3">
-                      <div className="w-40 space-y-1">
-                        <span className="text-xs tabular-nums">{s.percent}%</span>
-                        <UsageBar percent={s.percent} />
-                      </div>
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums">
-                      {s.assigned}
-                      {s.seenOnly > 0 && <span className="block text-[11px] text-amber-400">+{s.seenOnly} on servers, not recorded</span>}
-                      {s.unknown > 0 && <span className="block text-[11px] text-rose-400">+{s.unknown} answering, no server</span>}
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums">{s.reserved}</td>
-                    <td className="px-3 py-3 text-right font-medium tabular-nums text-emerald-400">{s.free}</td>
-                    <td className="pr-4">
-                      <Link href={`/ipam/${s.id}`} aria-label={`Open ${s.cidr}`}>
-                        <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-                      </Link>
-                    </td>
-                  </tr>
-                ))
+                rows
+                  .filter((r) => !r.hidden)
+                  .map(({ s, depth }) => {
+                    const isFolded = folded[s.id] ?? s.children > FOLD_ABOVE;
+                    return (
+                      <tr key={s.id} className={cn('group border-b border-border/60 last:border-0 hover:bg-muted/30', depth > 0 && 'bg-muted/10')}>
+                        <td className="px-5 py-3">
+                          <div className="flex items-start gap-1.5" style={{ paddingLeft: depth * 22 }}>
+                            {s.children > 0 ? (
+                              <button type="button" onClick={() => setFolded({ ...folded, [s.id]: !isFolded })} className="mt-0.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={isFolded ? `Show the ${s.children} blocks inside ${s.cidr}` : `Hide the blocks inside ${s.cidr}`}>
+                                {isFolded ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                              </button>
+                            ) : depth > 0 ? (
+                              <CornerDownRight className="mt-1 h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
+                            ) : (
+                              <span className="w-5" />
+                            )}
+                            <Link href={`/ipam/${s.id}`} className="block min-w-0">
+                              <span className="font-mono font-medium text-foreground">{s.cidr}</span>
+                              <span className="block text-xs text-muted-foreground">{[s.name, s.vlan ? `VLAN ${s.vlan}` : null, s.location].filter(Boolean).join(' · ') || '—'}</span>
+                              <span className="block text-[11px] text-muted-foreground">
+                                {s.children > 0 ? `${s.children} block${s.children === 1 ? '' : 's'} inside (${s.childrenPercent}% of the range)` : s.parentId ? 'Scanned with its parent block' : s.scanEnabled ? `Scanned every ${s.scanEveryHours} h${s.lastScanAt ? ` · last ${ago(s.lastScanAt)}` : ' · not yet'}` : 'Not scanned'}
+                              </span>
+                            </Link>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 text-muted-foreground">{s.purpose ? (PURPOSE[s.purpose] ?? s.purpose) : '—'}</td>
+                        <td className="px-3 py-3">
+                          <div className="w-40 space-y-1">
+                            <span className="text-xs tabular-nums">{s.percent}%</span>
+                            <UsageBar percent={s.percent} />
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums">
+                          {s.assigned}
+                          {s.seenOnly > 0 && <span className="block text-[11px] text-amber-400">+{s.seenOnly} on servers, not recorded</span>}
+                          {s.unknown > 0 && (
+                            <Link href="/ipam/unknown" className="block text-[11px] text-rose-400 hover:underline">
+                              +{s.unknown} answering, no server
+                            </Link>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums">{s.reserved}</td>
+                        <td className="px-3 py-3 text-right font-medium tabular-nums text-emerald-400">{s.free}</td>
+                        <td className="pr-4">
+                          <Link href={`/ipam/${s.id}`} aria-label={`Open ${s.cidr}`}>
+                            <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })
               )}
             </tbody>
           </table>
@@ -125,116 +175,12 @@ export default function IpamPage() {
       </section>
       {!!data?.length && (
         <p className="text-xs text-muted-foreground">
-          {total.free} of {total.usable} usable addresses free across {data.length} subnet{data.length === 1 ? '' : 's'}.
+          {total.free} of {total.usable} usable addresses free across {rows.filter((r) => r.depth === 0).length} top-level block{rows.filter((r) => r.depth === 0).length === 1 ? '' : 's'}
+          {data.length > rows.filter((r) => r.depth === 0).length ? ` (${data.length} blocks in all)` : ''}.
         </p>
       )}
 
-      <NewSubnet open={adding} onOpenChange={setAdding} />
+      <NewSubnet open={adding !== null} onOpenChange={(o) => !o && setAdding(null)} initialCidr={adding?.cidr} />
     </div>
-  );
-}
-
-function NewSubnet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const qc = useQueryClient();
-  const blank = { cidr: '', name: '', vlan: '', gateway: '', purpose: 'public', location: '', scanEnabled: true, scanEveryHours: '6', autoImport: true };
-  const [f, setF] = useState(blank);
-  const { data: locations } = useQuery({ queryKey: ['location-names'], queryFn: () => apiGet<Array<{ name: string }>>('/locations/names'), enabled: open });
-  const create = useMutation({
-    mutationFn: () =>
-      apiPost<{ id: string }>('/ipam/subnets', {
-        cidr: f.cidr.trim(),
-        name: f.name,
-        gateway: f.gateway,
-        purpose: f.purpose || null,
-        location: f.location,
-        vlan: f.vlan ? Number(f.vlan) : null,
-        scanEnabled: f.scanEnabled,
-        scanEveryHours: Number(f.scanEveryHours),
-        autoImport: f.autoImport,
-      }),
-    onSuccess: () => {
-      toast.success('Subnet added');
-      qc.invalidateQueries({ queryKey: ['subnets'] });
-      setF(blank);
-      onOpenChange(false);
-    },
-    onError: (e) => toast.error(errText(e)),
-  });
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
-  return (
-    <Modal open={open} onOpenChange={onOpenChange} title="New subnet">
-      <form
-        className="space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (f.cidr.trim()) create.mutate();
-        }}
-      >
-        <Field id="sn-cidr" label="Block" hint="Network and prefix, e.g. 163.227.190.0/24 or 10.12.12.0/24">
-          <input id="sn-cidr" value={f.cidr} onChange={set('cidr')} className={`${inputCls} font-mono`} placeholder="163.227.190.0/24" />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field id="sn-name" label="Name">
-            <input id="sn-name" value={f.name} onChange={set('name')} className={inputCls} placeholder="Yotta public" />
-          </Field>
-          <Field id="sn-gw" label="Gateway">
-            <input id="sn-gw" value={f.gateway} onChange={set('gateway')} className={`${inputCls} font-mono`} placeholder="163.227.190.1" />
-          </Field>
-          <Field id="sn-purpose" label="Use">
-            <select id="sn-purpose" value={f.purpose} onChange={set('purpose')} className={inputCls}>
-              {Object.entries(PURPOSE).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field id="sn-vlan" label="VLAN (optional)">
-            <input id="sn-vlan" type="number" min={1} max={4094} value={f.vlan} onChange={set('vlan')} className={inputCls} />
-          </Field>
-        </div>
-        <Field id="sn-loc" label="Location (optional)">
-          <select id="sn-loc" value={f.location} onChange={set('location')} className={inputCls}>
-            <option value="">—</option>
-            {(locations ?? []).map((l) => (
-              <option key={l.name} value={l.name}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm">
-          <label className="flex items-start gap-2">
-            <input type="checkbox" checked={f.scanEnabled} onChange={(e) => setF({ ...f, scanEnabled: e.target.checked })} className="mt-0.5 accent-primary" />
-            <span>
-              Scan this block automatically
-              <span className="block text-xs text-muted-foreground">A private block is scanned through the DC agent whose networks include it; a public one from IronWatch. What answers is classified by its management service (Redfish, IPMI), not by open ports alone.</span>
-            </span>
-          </label>
-          {f.scanEnabled && (
-            <div className="grid grid-cols-2 gap-3 pl-6">
-              <Field id="sn-every" label="Every">
-                <select id="sn-every" value={f.scanEveryHours} onChange={(e) => setF({ ...f, scanEveryHours: e.target.value })} className={inputCls}>
-                  <option value="1">hour</option>
-                  <option value="6">6 hours</option>
-                  <option value="24">day</option>
-                  <option value="168">week</option>
-                </select>
-              </Field>
-              <label className="flex items-start gap-2 pt-6">
-                <input type="checkbox" checked={f.autoImport} onChange={(e) => setF({ ...f, autoImport: e.target.checked })} className="mt-0.5 accent-primary" />
-                <span>
-                  Add found devices to Servers
-                  <span className="block text-xs text-muted-foreground">as &quot;discovered&quot;, for a person to complete</span>
-                </span>
-              </label>
-            </div>
-          )}
-        </div>
-        <button type="submit" disabled={!f.cidr.trim() || create.isPending} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
-          {create.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Add subnet
-        </button>
-      </form>
-    </Modal>
   );
 }

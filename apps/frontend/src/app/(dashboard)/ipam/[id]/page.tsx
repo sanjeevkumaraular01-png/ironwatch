@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, ArrowLeft, Download, Loader2, Plus, Radar, Radio, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Download, Loader2, Plus, Radar, Radio, Scissors, Trash2, X } from 'lucide-react';
 import { apiDelete, apiGet, apiPost } from '@/lib/api';
 import { cn } from '@/lib/utils';
-import { errText, Field, inputCls, Modal, useIsAdmin } from '@/components/locations/locations-shared';
+import { errText, Field, inputCls, Modal, UsageBar, useIsAdmin } from '@/components/locations/locations-shared';
+import { ago, PURPOSE } from '@/components/ipam/ipam-shared';
+import { NewSubnet } from '@/components/ipam/new-subnet';
 
 interface Detail {
   id: string;
@@ -22,10 +24,13 @@ interface Detail {
   usable: number;
   firstUsable: string;
   lastUsable: string;
-  allocations: Array<{ id: string; address: string; status: string; description: string | null; asset: { id: string; hostname: string | null } | null; customer: { id: string; name: string | null } | null }>;
+  parent: { id: string; cidr: string; name: string | null } | null;
+  /** Direct child blocks with their own usage; this block's counts include them */
+  children: Array<{ id: string; cidr: string; name: string | null; vlan: number | null; purpose: string | null; gateway: string | null; usable: number; assigned: number; reserved: number; seenOnly: number; unknown: number; free: number; percent: number }>;
+  allocations: Array<{ id: string; subnetId: string; address: string; status: string; description: string | null; asset: { id: string; hostname: string | null } | null; customer: { id: string; name: string | null } | null }>;
   seenOnly: Array<{ address: string; servers: Array<{ id: string; hostname: string | null; role: string }> }>;
   conflicts: Array<{ address: string; reason: string }>;
-  grid: Array<{ address: string; state: string; label: string | null }> | null;
+  grid: Array<{ address: string; state: string; label: string | null; child?: string }> | null;
   nextFree: string | null;
   scanEnabled: boolean;
   scanEveryHours: number;
@@ -36,14 +41,9 @@ interface Detail {
     address: string;
     recorded: { status: string; asset: { id: string; hostname: string | null } | null; customer: string | null; description: string | null } | null;
     onServers: Array<{ id: string; hostname: string | null; role: string }>;
-    macs: Array<{ mac: string; server: { id: string; hostname: string | null } | null; lastSeenAt: string; sources: Array<{ kind: string; name: string | null; interface: string | null; vlan: number | null; lastSeenAt: string }> }>;
+    macs: Array<{ mac: string; vendor: string | null; server: { id: string; hostname: string | null } | null; lastSeenAt: string; sources: Array<{ kind: string; name: string | null; interface: string | null; vlan: number | null; lastSeenAt: string }> }>;
   }>;
 }
-
-const ago = (iso: string) => {
-  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-  return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-};
 
 const CELL: Record<string, string> = {
   free: 'bg-muted/40 text-muted-foreground hover:bg-primary/20',
@@ -71,13 +71,15 @@ export default function SubnetPage() {
   const qc = useQueryClient();
   const admin = useIsAdmin();
   const [giving, setGiving] = useState<string | null>(null);
+  const [splitting, setSplitting] = useState(false);
+  const [addingChild, setAddingChild] = useState(false);
   const { data: s, isLoading, isError } = useQuery({ queryKey: ['subnet', id], queryFn: () => apiGet<Detail>(`/ipam/subnets/${id}`) });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['subnet', id] });
     qc.invalidateQueries({ queryKey: ['subnets'] });
   };
   const release = useMutation({
-    mutationFn: (allocationId: string) => apiDelete(`/ipam/subnets/${id}/allocations/${allocationId}`),
+    mutationFn: (a: { id: string; subnetId: string }) => apiDelete(`/ipam/subnets/${a.subnetId}/allocations/${a.id}`),
     onSuccess: () => {
       toast.success('Address released');
       refresh();
@@ -116,9 +118,20 @@ export default function SubnetPage() {
 
   return (
     <div className="space-y-6">
-      <Link href="/ipam" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-4 w-4" /> IP addresses
-      </Link>
+      <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+        <Link href="/ipam" className="inline-flex items-center gap-1.5 hover:text-foreground">
+          <ArrowLeft className="h-4 w-4" /> IP addresses
+        </Link>
+        {s.parent && (
+          <>
+            <span>/</span>
+            <Link href={`/ipam/${s.parent.id}`} className="font-mono hover:text-foreground">
+              {s.parent.cidr}
+            </Link>
+            {s.parent.name && <span className="text-xs">({s.parent.name})</span>}
+          </>
+        )}
+      </div>
 
       <section className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-border bg-card p-5">
         <div>
@@ -127,13 +140,16 @@ export default function SubnetPage() {
             {[s.name, s.vlan ? `VLAN ${s.vlan}` : null, s.gateway ? `gateway ${s.gateway}` : 'no gateway set', s.location].filter(Boolean).join(' · ')}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Usable {s.firstUsable} – {s.lastUsable} ({s.usable}) · {s.allocations.length} recorded{s.nextFree ? ` · next free ${s.nextFree}` : ' · full'}
+            Usable {s.firstUsable} – {s.lastUsable} ({s.usable}) · {s.allocations.length} recorded{s.children.length ? ` in this block and its ${s.children.length} child block${s.children.length === 1 ? '' : 's'}` : ''}
+            {s.nextFree ? ` · next free ${s.nextFree}${s.children.length ? ' (outside the child blocks)' : ''}` : s.children.length ? ' · no free address outside the child blocks' : ' · full'}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             Addresses set on servers are recorded by themselves every 10 minutes.
             {s.scanEnabled
               ? ` Scanned every ${s.scanEveryHours} h${s.lastScanAt ? `, last ${ago(s.lastScanAt)}` : ', not yet'}; ${s.autoImport ? 'what answers is added to Servers as discovered' : 'results stay under Discovery'}.`
-              : ' Not scanned automatically.'}
+              : s.parent
+                ? ' Scanned as part of its parent block.'
+                : ' Not scanned automatically.'}
           </p>
         </div>
         {admin && (
@@ -144,6 +160,11 @@ export default function SubnetPage() {
             <button onClick={() => scan.mutate()} disabled={scan.isPending} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">
               {scan.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />} Scan now
             </button>
+            {Number(s.cidr.split('/')[1]) < 30 && (
+              <button onClick={() => setSplitting(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">
+                <Scissors className="h-4 w-4" /> Split into blocks
+              </button>
+            )}
             {s.seenOnly.length > 0 && (
               <button onClick={() => record.mutate()} disabled={record.isPending} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">
                 {record.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Record {s.seenOnly.length} found on servers
@@ -155,6 +176,66 @@ export default function SubnetPage() {
           </div>
         )}
       </section>
+
+      {(s.children.length > 0 || Number(s.cidr.split('/')[1]) <= 22) && (
+        <section className="rounded-2xl border border-border bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
+            <h2 className="text-sm font-semibold">
+              Blocks inside {s.cidr}
+              {s.children.length > 0 && <span className="ml-2 font-normal text-muted-foreground">{s.children.length} · their addresses count in this block&apos;s totals</span>}
+            </h2>
+            {admin && (
+              <button onClick={() => setAddingChild(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted">
+                <Plus className="h-3.5 w-3.5" /> Add a block inside
+              </button>
+            )}
+          </div>
+          {!s.children.length ? (
+            <p className="px-5 py-4 text-sm text-muted-foreground">No child blocks yet. Split this block (e.g. a /16 into /24s) or add one block inside it to manage a part of the range on its own, with its own gateway, VLAN and use.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-[11px] uppercase tracking-wider text-muted-foreground">
+                    <th className="px-5 py-2 font-medium">Block</th>
+                    <th className="px-3 py-2 font-medium">Use</th>
+                    <th className="px-3 py-2 font-medium">Usage</th>
+                    <th className="px-3 py-2 text-right font-medium">Given</th>
+                    <th className="px-3 py-2 text-right font-medium">Reserved</th>
+                    <th className="px-3 py-2 text-right font-medium">Free</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {s.children.map((c) => (
+                    <tr key={c.id} className="border-b border-border/60 last:border-0 hover:bg-muted/30">
+                      <td className="px-5 py-2">
+                        <Link href={`/ipam/${c.id}`} className="font-mono font-medium hover:text-primary">
+                          {c.cidr}
+                        </Link>
+                        <span className="block text-xs text-muted-foreground">{[c.name, c.vlan ? `VLAN ${c.vlan}` : null, c.gateway ? `gw ${c.gateway}` : null].filter(Boolean).join(' · ') || '—'}</span>
+                      </td>
+                      <td className="px-3 py-2 text-muted-foreground">{c.purpose ? (PURPOSE[c.purpose] ?? c.purpose) : '—'}</td>
+                      <td className="px-3 py-2">
+                        <div className="w-32 space-y-1">
+                          <span className="text-xs tabular-nums">{c.percent}%</span>
+                          <UsageBar percent={c.percent} />
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {c.assigned}
+                        {c.seenOnly > 0 && <span className="block text-[11px] text-amber-400">+{c.seenOnly} not recorded</span>}
+                        {c.unknown > 0 && <span className="block text-[11px] text-rose-400">+{c.unknown} unknown</span>}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{c.reserved}</td>
+                      <td className="px-3 py-2 text-right font-medium tabular-nums text-emerald-400">{c.free}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       {s.conflicts.length > 0 && (
         <div className="space-y-1 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
@@ -187,8 +268,8 @@ export default function SubnetPage() {
                   key={g.address}
                   type="button"
                   disabled={!admin || !(g.state === 'free' || a)}
-                  onClick={() => (g.state === 'free' ? setGiving(g.address) : a && confirm(`Release ${g.address}${a.asset?.hostname ? ` from ${a.asset.hostname}` : ''}?`) && release.mutate(a.id))}
-                  title={`${g.address}${g.label ? ` · ${g.label}` : ''} · ${LEGEND.find(([k]) => k === g.state)?.[1] ?? g.state}`}
+                  onClick={() => (g.state === 'free' ? setGiving(g.address) : a && confirm(`Release ${g.address}${a.asset?.hostname ? ` from ${a.asset.hostname}` : ''}?`) && release.mutate(a))}
+                  title={`${g.address}${g.label ? ` · ${g.label}` : ''} · ${LEGEND.find(([k]) => k === g.state)?.[1] ?? g.state}${g.child ? ` · in ${g.child}` : ''}`}
                   className={cn('h-8 rounded text-[10px] font-medium tabular-nums transition-colors disabled:cursor-default', CELL[g.state])}
                 >
                   .{last}
@@ -196,7 +277,7 @@ export default function SubnetPage() {
               );
             })}
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">Click a free address to give it out, or a given one to release it.</p>
+          <p className="mt-2 text-xs text-muted-foreground">Click a free address to give it out, or a given one to release it.{s.children.length ? ' An address inside a child block is recorded in that child.' : ''}</p>
         </section>
       )}
 
@@ -218,7 +299,7 @@ export default function SubnetPage() {
                 {a.customer && <span className="text-muted-foreground">for {a.customer.name}</span>}
                 {a.description && <span className="text-muted-foreground">· {a.description}</span>}
                 {admin && (
-                  <button onClick={() => confirm(`Release ${a.address}?`) && release.mutate(a.id)} className="ml-auto rounded p-1 text-muted-foreground hover:text-red-400" aria-label={`Release ${a.address}`}>
+                  <button onClick={() => confirm(`Release ${a.address}?`) && release.mutate(a)} className="ml-auto rounded p-1 text-muted-foreground hover:text-red-400" aria-label={`Release ${a.address}`}>
                     <X className="h-4 w-4" />
                   </button>
                 )}
@@ -256,16 +337,24 @@ export default function SubnetPage() {
                     return (
                       <tr key={`${n.address}-${m.mac}`} className="border-b border-border/60 last:border-0">
                         <td className="px-5 py-2 font-mono">{i === 0 ? n.address : ''}</td>
-                        <td className="px-3 py-2 font-mono text-xs">{m.mac}</td>
+                        <td className="px-3 py-2 text-xs">
+                          <span className="font-mono">{m.mac}</span>
+                          {m.vendor && <span className="block text-muted-foreground">{m.vendor}</span>}
+                        </td>
                         <td className="px-3 py-2">
                           {server ? (
                             <Link href={`/assets/${server.id}`} className="font-medium hover:text-primary">
                               {server.hostname ?? 'server'}
                             </Link>
-                          ) : n.recorded?.customer ? (
-                            <span>{n.recorded.customer}</span>
+                          ) : n.recorded ? (
+                            <span className="text-muted-foreground">
+                              {n.recorded.customer ?? n.recorded.description ?? (n.recorded.status === 'RESERVED' ? 'Reserved' : 'Given out')}
+                              <span className="ml-1.5 rounded-md bg-muted px-1.5 py-0.5 text-[11px]">recorded</span>
+                            </span>
                           ) : (
-                            <span className="rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-medium text-rose-300">Unknown device</span>
+                            <Link href="/ipam/unknown" className="rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-medium text-rose-300 hover:bg-rose-500/25">
+                              Unknown device
+                            </Link>
                           )}
                           {server && m.server && n.recorded?.asset && m.server.id !== n.recorded.asset.id && <span className="ml-2 text-xs text-red-400">not the server it is given to</span>}
                         </td>
@@ -284,7 +373,50 @@ export default function SubnetPage() {
       </section>
 
       {giving !== null && <GiveAddress subnetId={id} address={giving} onClose={() => setGiving(null)} onDone={refresh} />}
+      {splitting && <SplitBlock subnetId={id} cidr={s.cidr} onClose={() => setSplitting(false)} onDone={refresh} />}
+      {addingChild && <NewSubnet open onOpenChange={(o) => !o && setAddingChild(false)} initialCidr={`${s.cidr.split('/')[0]}/${Math.min(30, Number(s.cidr.split('/')[1]) + 8)}`} />}
     </div>
+  );
+}
+
+function SplitBlock({ subnetId, cidr, onClose, onDone }: { subnetId: string; cidr: string; onClose: () => void; onDone: () => void }) {
+  const current = Number(cidr.split('/')[1]);
+  const options = Array.from({ length: Math.min(8, 30 - current) }, (_, i) => current + 1 + i);
+  const [prefix, setPrefix] = useState(options.includes(24) ? 24 : options[Math.min(options.length - 1, 7)]);
+  const split = useMutation({
+    mutationFn: () => apiPost<{ created: number; moved: number }>(`/ipam/subnets/${subnetId}/split`, { prefix }),
+    onSuccess: (r) => {
+      toast.success(`${r.created} block${r.created === 1 ? '' : 's'} created${r.moved ? `, ${r.moved} recorded address${r.moved === 1 ? '' : 'es'} moved into them` : ''}`);
+      onDone();
+      onClose();
+    },
+    onError: (e) => toast.error(errText(e)),
+  });
+  const count = 2 ** (prefix - current);
+  return (
+    <Modal open onOpenChange={(o) => !o && onClose()} title={`Split ${cidr}`}>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          split.mutate();
+        }}
+      >
+        <Field id="sp-prefix" label="Into blocks of" hint={`${count} block${count === 1 ? '' : 's'} of ${2 ** (32 - prefix)} addresses each. Ranges a child block already covers are left alone.`}>
+          <select id="sp-prefix" value={prefix} onChange={(e) => setPrefix(Number(e.target.value))} className={inputCls}>
+            {options.map((p) => (
+              <option key={p} value={p}>
+                /{p} ({2 ** (p - current)} blocks of {2 ** (32 - p)})
+              </option>
+            ))}
+          </select>
+        </Field>
+        <p className="text-xs text-muted-foreground">The new blocks inherit this block&apos;s use, VLAN and location, are scanned as part of it, and take over the addresses already recorded in their range. You can rename or remove any of them afterwards; removing one moves its addresses back here.</p>
+        <button type="submit" disabled={split.isPending} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+          {split.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Split
+        </button>
+      </form>
+    </Modal>
   );
 }
 
