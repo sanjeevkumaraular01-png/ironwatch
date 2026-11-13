@@ -2,6 +2,9 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- App lock: fingerprint, face or the phone's PIN -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <!-- Alerts as notifications (asked on Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <application
         android:label="IronWatch"
         android:name="${applicationName}"
@@ -29,6 +32,9 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Push: channel and icon Android uses for messages that arrive while the app is in the background -->
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="alerts"/>
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@mipmap/ic_launcher"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

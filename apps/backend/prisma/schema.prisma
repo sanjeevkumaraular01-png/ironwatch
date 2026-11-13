@@ -56,6 +56,7 @@ model User {
   uploadedFirmware     FirmwareUpdate[]
   createdAlertChannels AlertChannel[]
   pushSubscriptions    PushSubscription[]
+  mobileDevices        MobileDevice[]
 
   @@index([email])
   @@index([username])
@@ -131,6 +132,7 @@ model Organization {
   agents             Agent[]
   inventorySnapshots InventorySnapshot[]
   pushSubscriptions  PushSubscription[]
+  mobileDevices      MobileDevice[]
   maintenanceWindows MaintenanceWindow[]
 
   @@index([slug])
@@ -1716,6 +1718,31 @@ model PushSubscription {
   @@index([organizationId])
   @@index([userId])
   @@map("push_subscriptions")
+}
+
+/// A phone with the IronWatch app that gets alerts through Firebase Cloud Messaging (one row per FCM token)
+model MobileDevice {
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// The FCM registration token of the app on this phone
+  token          String       @unique
+  /// android (iOS later)
+  platform       String       @default("android")
+  deviceName     String?
+  appVersion     String?
+  /// Lowest severity sent to this device: CRITICAL, WARNING or INFO
+  minSeverity    String       @default("WARNING")
+  createdAt      DateTime     @default(now())
+  /// The app re-registers on every start
+  lastSeenAt     DateTime     @default(now())
+  lastSentAt     DateTime?
+
+  @@index([organizationId])
+  @@index([userId])
+  @@map("mobile_devices")
 }
 
 /// Keys IronWatch creates for itself once (e.g. the Web Push VAPID key pair); secret values are encrypted

@@ -122,6 +122,8 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
       SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Webyne IronWatch}
+      # Push to the Android app: a Firebase service-account JSON, base64-encoded (docs/MOBILE-PUSH.md)
+      FCM_SERVICE_ACCOUNT_B64: ${FCM_SERVICE_ACCOUNT_B64:-}
       UPLOAD_DIR: /app/apps/backend/uploads
       # KVM screen recordings (private, never served as files); kept 30 days
       RECORDINGS_DIR: /app/apps/backend/recordings

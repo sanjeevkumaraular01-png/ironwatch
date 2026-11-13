@@ -60,6 +60,9 @@ class AuthState {
 
 /// Sign-in with password (+ one-time code when 2-step is on), the session kept across app starts, sign-out.
 class AuthNotifier extends Notifier<AuthState> {
+  /// Run before a sign-out while the session is still valid (push hands its token back)
+  static final beforeSignOut = <Future<void> Function()>[];
+
   @override
   AuthState build() => const AuthState();
 
@@ -109,6 +112,11 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   Future<void> logout() async {
+    for (final hook in List.of(beforeSignOut)) {
+      try {
+        await hook().timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
     try {
       await _api.dio.post('/auth/logout', data: {'refreshToken': _tokens.refreshToken});
     } catch (_) {}

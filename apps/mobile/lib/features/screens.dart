@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../app/chrome.dart';
 import '../app/theme.dart';
 import '../core/app_lock.dart';
+import '../core/api.dart';
 import '../core/auth.dart';
 import '../core/config.dart';
+import '../core/push.dart';
 import 'widgets.dart';
 
 /// Who is signed in, the organization, app lock, sign out — the avatar menu of the web header (staff, with the
@@ -72,6 +74,8 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
         ),
         const SizedBox(height: 10),
         for (final w in widget.extra) ...[w, const SizedBox(height: 10)],
+        const PushTile(),
+        const SizedBox(height: 10),
         IwCard(
           padding: EdgeInsets.zero,
           child: SwitchListTile(
@@ -118,4 +122,115 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
     );
     if (id != null) await ref.read(authProvider.notifier).switchOrganization(id);
   }
+}
+
+/// Alerts on this phone: where push stands, the lowest severity it gets, a test, turning it on again.
+class PushTile extends ConsumerWidget {
+  const PushTile({super.key});
+
+  static const severities = [('CRITICAL', 'Critical only', 'Servers down, failed hardware, security notices'), ('WARNING', 'Warning and above', 'Also degraded servers, sensors out of range, warranties'), ('INFO', 'Everything', 'Also informational notices')];
+
+  static String label(PushState p) {
+    switch (p.status) {
+      case PushStatus.unknown:
+        return 'Checking…';
+      case PushStatus.on:
+        return 'On · ${severities.firstWhere((s) => s.$1 == p.minSeverity, orElse: () => severities[1]).$2}';
+      case PushStatus.off:
+        return 'Off on this phone';
+      case PushStatus.denied:
+        return 'Off · ${p.detail ?? 'not allowed'}';
+      case PushStatus.serverOff:
+      case PushStatus.unavailable:
+      case PushStatus.error:
+        return p.detail ?? 'Not available';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = iw(context);
+    final p = ref.watch(pushProvider);
+    final on = p.status == PushStatus.on;
+    return IwCard(
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        leading: Icon(on ? Icons.notifications_active_outlined : Icons.notifications_off_outlined, color: on ? c.primary : c.mutedForeground),
+        title: const Text('Alerts on this phone'),
+        subtitle: Text(label(p)),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => showModalBottomSheet(context: context, isScrollControlled: true, builder: (_) => const _PushSheet()),
+      ),
+    );
+  }
+}
+
+class _PushSheet extends ConsumerStatefulWidget {
+  const _PushSheet();
+  @override
+  ConsumerState<_PushSheet> createState() => _PushSheetState();
+}
+
+class _PushSheetState extends ConsumerState<_PushSheet> {
+  bool _busy = false;
+
+  Future<void> _run(Future<String?> Function() action) async {
+    setState(() => _busy = true);
+    String? msg;
+    try {
+      msg = await action();
+    } catch (e) {
+      msg = ApiClientMessage.of(e);
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (msg != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = iw(context);
+    final p = ref.watch(pushProvider);
+    final push = ref.read(pushProvider.notifier);
+    final on = p.status == PushStatus.on;
+    final canTurnOn = p.status == PushStatus.off || p.status == PushStatus.error || p.status == PushStatus.denied;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Alerts on this phone', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+          const SizedBox(height: 4),
+          Text(PushTile.label(p), style: TextStyle(color: c.mutedForeground, fontSize: 12)),
+          const SizedBox(height: 8),
+          RadioGroup<String>(
+            groupValue: p.minSeverity,
+            onChanged: (v) {
+              if (on && !_busy && v != null) _run(() async { await push.setMinSeverity(v); return null; });
+            },
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final s in PushTile.severities)
+                RadioListTile<String>(value: s.$1, title: Text(s.$2), subtitle: Text(s.$3, style: const TextStyle(fontSize: 12)), dense: true, enabled: on && !_busy),
+            ]),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            if (canTurnOn)
+              FilledButton.icon(onPressed: _busy ? null : () => _run(() async { await push.init(); return ref.read(pushProvider).status == PushStatus.on ? 'Alerts are on for this phone' : ref.read(pushProvider).detail; }), icon: const Icon(Icons.notifications_active_outlined, size: 18), label: const Text('Turn on')),
+            if (on) ...[
+              OutlinedButton.icon(onPressed: _busy ? null : () => _run(() async { final n = await push.sendTest(); return n > 0 ? 'Test sent to $n device${n == 1 ? '' : 's'}' : 'Nothing was sent; check the server log'; }), icon: const Icon(Icons.send_outlined, size: 18), label: const Text('Send a test')),
+              const SizedBox(width: 8),
+              TextButton(onPressed: _busy ? null : () => _run(() async { await push.unregister(); return 'This phone no longer gets alerts'; }), child: const Text('Turn off')),
+            ],
+          ]),
+          if (p.status == PushStatus.denied)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text('Allow notifications for IronWatch under Android Settings → Apps → IronWatch → Notifications, then press Turn on.', style: TextStyle(color: c.mutedForeground, fontSize: 12))),
+        ]),
+      ),
+    );
+  }
+}
+
+/// The readable reason of an API error, for snackbars.
+class ApiClientMessage {
+  static String of(Object e) => ApiClient.describe(e).message;
 }

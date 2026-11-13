@@ -22,11 +22,20 @@ HOSTPORT="${BASE_URL#https://}"
 
 [ -f "$KEYS/release.jks" ] || { echo "No signing key in $KEYS: run build-apk.sh once (it creates the key), then this."; exit 1; }
 
+# Push notifications: the Firebase project's google-services.json, kept next to the signing key
+PUSH=false
+if [ -f "$KEYS/google-services.json" ]; then
+  cp "$KEYS/google-services.json" "$SRC/android/app/google-services.json"; PUSH=true
+else
+  rm -f "$SRC/android/app/google-services.json"
+  echo "No $KEYS/google-services.json: building without push notifications (see docs/MOBILE-PUSH.md)"
+fi
+
 # The app trusts exactly this certificate (IronWatch's own, even when self-signed)
 CERT=$(echo | openssl s_client -connect "${CERT_FROM:-127.0.0.1:8443}" -servername "${HOSTPORT%%:*}" 2>/dev/null | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2)
 [ -n "$CERT" ] || { echo "Could not read the TLS certificate of ${CERT_FROM:-127.0.0.1:8443}"; exit 1; }
 
-echo "Building IronWatch app $VERSION ($CODE) for $BASE_URL, certificate $CERT"
+echo "Building IronWatch app $VERSION ($CODE) for $BASE_URL, certificate $CERT, push=$PUSH"
 HOST_UID=$(id -u); HOST_GID=$(id -g)
 docker run --rm \
   -v "$SRC":/project -v "$KEYS":/keys:ro \
@@ -52,8 +61,8 @@ UPLOADS=$(docker inspect nexusbmc-backend --format '{{range .Mounts}}{{if eq .De
 SIZE=$(stat -c %s "$APK"); SHA=$(sha256sum "$APK" | cut -d' ' -f1)
 docker run --rm -v "$UPLOADS":/u -v "$APK":/apk:ro alpine sh -c "mkdir -p /u/mobile && cp /apk /u/mobile/$APK_NAME"
 if [ "$APK_NAME" = "ironwatch.apk" ]; then
-  printf '{"versionName":"%s","versionCode":%s,"size":%s,"sha256":"%s","push":false,"flutter":true,"builtAt":"%s"}\n' \
-    "$VERSION" "$CODE" "$SIZE" "$SHA" "$(date -u +%FT%TZ)" > "$KEYS/android.json"
+  printf '{"versionName":"%s","versionCode":%s,"size":%s,"sha256":"%s","push":%s,"flutter":true,"builtAt":"%s"}\n' \
+    "$VERSION" "$CODE" "$SIZE" "$SHA" "$PUSH" "$(date -u +%FT%TZ)" > "$KEYS/android.json"
   docker run --rm -v "$UPLOADS":/u -v "$KEYS/android.json":/j:ro alpine cp /j /u/mobile/android.json
 fi
 echo "Published: $BASE_URL/uploads/mobile/$APK_NAME ($((SIZE / 1024)) KB, sha256 $SHA)"

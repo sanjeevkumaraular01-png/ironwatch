@@ -1,10 +1,11 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as webpush from 'web-push';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
 import { EncryptionUtil } from '../../common/utils/encryption.util';
 import type { AlertNotification } from './notifications.service';
+import { FcmService, UnregisteredTokenError } from './fcm.service';
 
 export const PUSH_SEVERITIES = ['INFO', 'WARNING', 'CRITICAL'] as const;
 export type PushSeverity = (typeof PUSH_SEVERITIES)[number];
@@ -19,10 +20,19 @@ export interface PushPayload {
 }
 
 type Keys = { publicKey: string; privateKey: string };
+type MobileDeviceRow = { id: string; token: string; userId: string; organizationId: string; minSeverity: string };
+export interface MobileRegistration {
+  token: string;
+  platform?: string;
+  deviceName?: string;
+  appVersion?: string;
+  minSeverity?: string;
+}
 
 /**
- * Alerts on phones and desktops (Web Push): people turn it on per device in the IronWatch app, and every alert
- * that goes to the alert channels also goes to the devices of the people allowed to see that server.
+ * Alerts on phones and desktops: browsers through Web Push, the Android app through Firebase Cloud Messaging.
+ * People turn it on per device, and every alert that goes to the alert channels also goes to the devices of
+ * the people allowed to see that server.
  */
 @Injectable()
 export class PushService {
@@ -33,6 +43,7 @@ export class PushService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly access: AccessService,
+    private readonly fcm: FcmService,
   ) {}
 
   private get encKey() {
@@ -114,14 +125,68 @@ export class PushService {
     return { ok: true };
   }
 
-  /** A test notification to all of this person's devices. */
+  // ── Phones (the Android app, through Firebase Cloud Messaging) ─────────────
+
+  /** Can phones register? The app asks on start and shows why not otherwise. */
+  mobileConfig() {
+    return { enabled: this.fcm.enabled, projectId: this.fcm.projectId };
+  }
+
+  /** The app registers its FCM token on every start; a phone that changes hands moves to the person signed in. */
+  async registerMobile(userId: string, orgId: string, reg: MobileRegistration) {
+    if (!this.fcm.enabled) throw new ServiceUnavailableException('Push to phones is not set up on this IronWatch (no Firebase service account)');
+    const data = {
+      userId,
+      organizationId: orgId,
+      platform: reg.platform?.slice(0, 20) || 'android',
+      deviceName: reg.deviceName?.slice(0, 80) || null,
+      appVersion: reg.appVersion?.slice(0, 40) || null,
+      lastSeenAt: new Date(),
+      ...(reg.minSeverity && { minSeverity: reg.minSeverity }),
+    };
+    return this.prisma.mobileDevice.upsert({
+      where: { token: reg.token },
+      create: { token: reg.token, ...data },
+      update: data,
+      select: { id: true, deviceName: true, minSeverity: true, createdAt: true, lastSentAt: true },
+    });
+  }
+
+  listMobile(userId: string, orgId: string) {
+    return this.prisma.mobileDevice.findMany({
+      where: { userId, organizationId: orgId },
+      select: { id: true, platform: true, deviceName: true, appVersion: true, minSeverity: true, createdAt: true, lastSeenAt: true, lastSentAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async updateMobile(id: string, userId: string, minSeverity: string) {
+    const r = await this.prisma.mobileDevice.updateMany({ where: { id, userId }, data: { minSeverity } });
+    if (!r.count) throw new NotFoundException('Device not found');
+    return { ok: true };
+  }
+
+  async removeMobile(id: string, userId: string) {
+    const r = await this.prisma.mobileDevice.deleteMany({ where: { id, userId } });
+    if (!r.count) throw new NotFoundException('Device not found');
+    return { ok: true };
+  }
+
+  /** On sign-out the app hands back its token so the next person on the phone does not get this one's alerts. */
+  async unregisterMobile(userId: string, token: string) {
+    const r = await this.prisma.mobileDevice.deleteMany({ where: { token, userId } });
+    return { removed: r.count };
+  }
+
+  /** A test notification to all of this person's devices (browsers and phones). */
   async test(userId: string, orgId: string) {
+    const payload: PushPayload = { title: 'IronWatch notifications work', body: 'Alerts for your servers will appear here.', url: '/dashboard', tag: 'test', severity: 'INFO' };
     const subs = await this.prisma.pushSubscription.findMany({ where: { userId, organizationId: orgId } });
+    const phones = await this.prisma.mobileDevice.findMany({ where: { userId, organizationId: orgId } });
     let sent = 0;
-    for (const s of subs) {
-      if (await this.send(s, { title: 'IronWatch notifications work', body: 'Alerts for your servers will appear here.', url: '/dashboard', tag: 'test', severity: 'INFO' })) sent++;
-    }
-    return { devices: subs.length, sent };
+    for (const s of subs) if (await this.send(s, payload)) sent++;
+    for (const d of phones) if (await this.sendMobile(d, payload)) sent++;
+    return { devices: subs.length + phones.length, sent };
   }
 
   /**
@@ -130,12 +195,16 @@ export class PushService {
    * (super admins only).
    */
   async notify(orgId: string | null, alert: AlertNotification) {
-    const subs = await this.prisma.pushSubscription.findMany({
-      where: orgId ? { organizationId: orgId } : { user: { isSuperAdmin: true } },
-      include: { user: { select: { isActive: true, isSuperAdmin: true } } },
-    });
-    const wanted = subs.filter((s) => s.user.isActive && rank(alert.severity) >= rank(s.minSeverity));
-    if (!wanted.length) return 0;
+    const where = orgId ? { organizationId: orgId } : { user: { isSuperAdmin: true } };
+    const include = { user: { select: { isActive: true, isSuperAdmin: true } } };
+    const [subs, phones] = await Promise.all([
+      this.prisma.pushSubscription.findMany({ where, include }),
+      this.fcm.enabled ? this.prisma.mobileDevice.findMany({ where, include }) : Promise.resolve([] as Array<MobileDeviceRow & { user: { isActive: boolean; isSuperAdmin: boolean } }>),
+    ]);
+    const fits = (s: { user: { isActive: boolean }; minSeverity: string }) => s.user.isActive && rank(alert.severity) >= rank(s.minSeverity);
+    const wanted = subs.filter(fits);
+    const wantedPhones = phones.filter(fits);
+    if (!wanted.length && !wantedPhones.length) return 0;
 
     const asset = alert.assetId
       ? await this.prisma.asset.findUnique({ where: { id: alert.assetId }, select: { id: true, organizationId: true, customerId: true, datacenter: true, rack: true, tags: true } })
@@ -157,20 +226,36 @@ export class PushService {
     };
 
     const host = alert.assetHostname ? `${alert.assetHostname}: ` : '';
+    const payloadFor = (customer: boolean): PushPayload => ({
+      title: `${alert.severity === 'CRITICAL' ? 'Critical' : alert.severity === 'WARNING' ? 'Warning' : 'Info'}: ${alert.title}`,
+      body: `${host}${alert.message}`.slice(0, 300),
+      url: customer ? '/portal' : alert.assetId ? `/assets/${alert.assetId}` : '/alerts',
+      tag: alert.assetId ? `asset-${alert.assetId}-${alert.ruleId ?? alert.title}` : undefined,
+      severity: alert.severity,
+    });
     let sent = 0;
     for (const s of wanted) {
       const who = await mayReceive(s.userId, s.organizationId, s.user.isSuperAdmin);
-      if (!who.ok) continue;
-      const payload: PushPayload = {
-        title: `${alert.severity === 'CRITICAL' ? 'Critical' : alert.severity === 'WARNING' ? 'Warning' : 'Info'}: ${alert.title}`,
-        body: `${host}${alert.message}`.slice(0, 300),
-        url: who.customer ? '/portal' : alert.assetId ? `/assets/${alert.assetId}` : '/alerts',
-        tag: alert.assetId ? `asset-${alert.assetId}-${alert.ruleId ?? alert.title}` : undefined,
-        severity: alert.severity,
-      };
-      if (await this.send(s, payload)) sent++;
+      if (who.ok && (await this.send(s, payloadFor(who.customer)))) sent++;
+    }
+    for (const d of wantedPhones) {
+      const who = await mayReceive(d.userId, d.organizationId, d.user.isSuperAdmin);
+      if (who.ok && (await this.sendMobile(d, payloadFor(who.customer)))) sent++;
     }
     return sent;
+  }
+
+  /** One phone; a token Firebase no longer knows (app removed, token rotated) is forgotten. */
+  private async sendMobile(d: { id: string; token: string }, payload: PushPayload) {
+    try {
+      await this.fcm.send(d.token, payload);
+      await this.prisma.mobileDevice.update({ where: { id: d.id }, data: { lastSentAt: new Date() } }).catch(() => undefined);
+      return true;
+    } catch (err) {
+      if (err instanceof UnregisteredTokenError) await this.prisma.mobileDevice.delete({ where: { id: d.id } }).catch(() => undefined);
+      else this.logger.warn(`Push to phone ${d.id} failed: ${err instanceof Error ? err.message : err}`);
+      return false;
+    }
   }
 
   /** One device; a device the push service no longer knows (uninstalled, permission withdrawn) is removed. */

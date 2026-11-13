@@ -6,6 +6,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Push notifications (Firebase Cloud Messaging) need the Firebase project's google-services.json next to this
+// file (infrastructure/android/build-flutter.sh copies it from ~/ironwatch-android). Without it the app still
+// builds and runs; it just cannot register for push and says so on the Account page.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.warn("No android/app/google-services.json: building without push notifications")
+}
+
 // Release signing: the same key as the first IronWatch app (infrastructure/android/build-flutter.sh copies
 // keystore.properties here), so this app installs over it as an update. Without the file: debug signing.
 val signing = Properties().apply {
@@ -19,6 +28,8 @@ android {
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // flutter_local_notifications (push shown while the app is open) needs java.time on Android 8
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -64,4 +75,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

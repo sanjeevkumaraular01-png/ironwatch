@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Firebase project file for push notifications: lives on the build server (~/ironwatch-android), never in git
+android/app/google-services.json

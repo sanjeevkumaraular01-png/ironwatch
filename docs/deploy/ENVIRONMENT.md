@@ -67,3 +67,13 @@ those needs `docker compose build frontend`.
 
 Telegram, WhatsApp, Slack and webhook channels need no environment variables; they are set up
 under **Alerts → Channels** and their tokens are stored encrypted in the database.
+
+## Push notifications to the Android app (optional)
+
+| Variable | Meaning |
+|---|---|
+| `FCM_SERVICE_ACCOUNT_B64` | A Firebase service-account JSON (role *Firebase Cloud Messaging API Admin*), base64-encoded. Empty = push to phones is off; browsers (Web Push) are unaffected. |
+| `FCM_SERVICE_ACCOUNT` | Alternative: the path of that JSON file inside the backend container. |
+
+The app side needs the same Firebase project's `google-services.json` at build time (`~/ironwatch-android/` on the
+build server). Step by step: [MOBILE-PUSH.md](../MOBILE-PUSH.md).
