@@ -12,7 +12,7 @@ those needs `docker compose build frontend`.
 |---|---|---|
 | `DOMAIN` | `ironwatch.example.com` | Main site. DNS A record → VPS. |
 | `API_DOMAIN` | `api.ironwatch.example.com` | Optional API subdomain; must have DNS too if set. |
-| `FRONTEND_URL` | `https://ironwatch.example.com` | CORS origin and links in emails. Comma-separate several. |
+| `FRONTEND_URL` | `https://ironwatch.example.com` | CORS origin and `APP_URL` for links (invites, push, portal). One URL. Behind a shared host nginx see [DOMAIN.md](DOMAIN.md). |
 | `BACKEND_PUBLIC_URL` | `https://ironwatch.example.com` | Where BMCs download ISOs/firmware. |
 | `DB_PASSWORD` | 48 hex chars | `openssl rand -hex 24` |
 | `REDIS_PASSWORD` | 48 hex chars | `openssl rand -hex 24` |

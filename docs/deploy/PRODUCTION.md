@@ -54,6 +54,8 @@ outbound HTTPS to reach public BMCs directly; private BMC networks are reached t
 
 ## 2. Domain and DNS
 
+> Ports 80/443 already taken by another nginx on the VPS? See [DOMAIN.md](DOMAIN.md): the host nginx fronts IronWatch on the domain and IronWatch stays on 8080/8443.
+
 Create two **A records** pointing at the VPS public IP (TTL 300 is fine):
 
 | Name | Type | Value | Used for |
