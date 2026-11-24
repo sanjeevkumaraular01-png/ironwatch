@@ -15,11 +15,16 @@ const read = (): Mode => {
   }
 };
 
-/** Weak or battery-saving machines and people who asked for less motion get the light look automatically. */
+/**
+ * People who asked for less motion, Data Saver, and really weak machines get the light look automatically.
+ * The bar is low on purpose: Chrome and Edge round deviceMemory down to a power of two and cap it at 8, so an
+ * ordinary 6 GB laptop or most phones report 4 and used to lose every effect, while Firefox (which does not
+ * expose deviceMemory) kept them. Anyone can still force it from the header switch.
+ */
 function prefersLite() {
-  const nav = navigator as Navigator & { deviceMemory?: number };
+  const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  return !!reduced || (nav.hardwareConcurrency ?? 8) <= 4 || (nav.deviceMemory ?? 8) <= 4;
+  return !!reduced || !!nav.connection?.saveData || (nav.hardwareConcurrency ?? 8) <= 2 || (nav.deviceMemory ?? 8) <= 2;
 }
 
 function apply(mode: Mode) {
