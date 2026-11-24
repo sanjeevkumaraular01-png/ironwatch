@@ -79,13 +79,13 @@ Only one value changes, then `docker compose up -d backend`:
 |----------|-------|-----|
 | `FRONTEND_URL` | `https://ironwatch.webyne.com` | Becomes `APP_URL` (invite links, push links, portal links, the TLS checklist item) and `CORS_ORIGIN`. One URL only, no comma list, because `APP_URL` must be a single address. |
 
-These stay on the IP on purpose:
+These stay on the IP on purpose (plus the two console values from section 5):
 
 | Variable | Stays | Why |
 |----------|-------|-----|
 | `BACKEND_PUBLIC_URL` | `https://<ip>:8443` | BMCs fetch firmware images and virtual-media ISOs from here; most BMCs have no DNS. |
 | `DOMAIN`, `TLS_*` | IP | IronWatch's own nginx and its self-signed certificate are internal now. |
-| `HSTS_MAX_AGE` | `0` | The BMC web console is still `https://ironwatch.webyne.com:9443` with the self-signed certificate. HSTS applies per host name (all ports), so enabling it would make browsers refuse the console. |
+| `HSTS_MAX_AGE` | `31536000` | Raise it only after section 5: HSTS applies per host name (all ports) and `includeSubDomains` covers `console.ironwatch.webyne.com`, so every name a browser reaches must have a trusted certificate first. The backend sends the same header through helmet anyway. |
 | DC agent `IRONWATCH_URL` | `https://127.0.0.1:8443` | Same host; nothing to change. For agents elsewhere use the domain. |
 
 The old `https://<ip>:8443` keeps working (IronWatch's nginx is `default_server`).
@@ -102,10 +102,36 @@ curl -s "https://ironwatch.webyne.com/socket.io/?EIO=4&transport=polling" | head
 Then in the browser: login, a server page (live sensors come over socket.io), a KVM session
 (WebSocket), and Settings → Health checklist (TLS item green).
 
-## 5. Later: console on its own name
+## 5. Console on its own name (done 2026-11-24)
 
-To lose the self-signed warning on BMC web consoles: DNS `console.ironwatch.webyne.com` → VPS,
-a second host nginx server block proxying to `https://127.0.0.1:9443` with the same WebSocket
-headers, `certbot --nginx -d console.ironwatch.webyne.com`, and
-`BMC_CONSOLE_PUBLIC_URL=https://console.ironwatch.webyne.com` in `.env`. After that
-`HSTS_MAX_AGE` can be raised.
+BMC web consoles (iLO, iDRAC, ...) used to open on `https://<host>:9443` with the self-signed
+certificate. They now open on `https://console.ironwatch.webyne.com`, fronted by the same host nginx.
+
+1. DNS: `A console.ironwatch 163.227.190.66`, DNS only (grey cloud). In Cloudflare the Name
+   field is `console.ironwatch`, the zone is appended. Note the zone has a proxied `*.webyne.com`
+   wildcard, so a wrong or missing name still answers with Cloudflare IPs; check with
+   `dig +short console.ironwatch.webyne.com @tony.ns.cloudflare.com` and expect the VPS IP.
+2. Second host nginx site, `/etc/nginx/sites-available/console.ironwatch.webyne.com`: a copy of
+   the block in section 2 with `server_name console.ironwatch.webyne.com`, its own map name
+   (`$iwc_connection_upgrade`) and `proxy_pass https://127.0.0.1:9443;`. Enable, `nginx -t`,
+   reload, then `certbot --nginx -d console.ironwatch.webyne.com --redirect -n`
+   (certificate until 2027-02-22, renewed by the host certbot timer).
+3. `.env`, then `docker compose up -d backend nginx`:
+
+| Variable | Value | Why |
+|----------|-------|-----|
+| `BMC_CONSOLE_PUBLIC_URL` | `https://console.ironwatch.webyne.com` | `consoleBaseUrl()` builds console links from it instead of `<host>:BMC_CONSOLE_PUBLIC_PORT`. |
+| `HSTS_MAX_AGE` | `31536000` | Both names now have Let's Encrypt certificates. |
+
+Checks:
+
+```bash
+echo | openssl s_client -connect console.ironwatch.webyne.com:443 -servername console.ironwatch.webyne.com 2>/dev/null | openssl x509 -noout -issuer -enddate
+curl -sI http://console.ironwatch.webyne.com/ | head -1      # 301 to https
+curl -sI https://console.ironwatch.webyne.com/ | head -1     # 401 from the console proxy (no ticket) is right
+```
+
+Then open a BMC web console from a server page: the address bar shows
+`console.ironwatch.webyne.com` with a padlock. The old `https://<ip>:9443` still answers.
+A browser that visited the name before the certificate was issued may have cached the
+mismatch; a reload fixes it.
