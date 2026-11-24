@@ -149,8 +149,15 @@ export class AlertEngineService {
     const label = asset.hostname ?? asset.ipAddress ?? asset.id;
 
     if (rule.condition === 'OFFLINE') {
-      const offline = asset.status === 'OFFLINE';
-      return { breached: offline, message: offline ? `${label} is offline` : `${label} is reachable` };
+      if (asset.status !== 'OFFLINE') return { breached: false, message: `${label} is reachable` };
+      // Unreachable for less than the rule's window (minutes since the last answer): not yet. A BMC that drops
+      // one or two checks behind a busy agent link would otherwise raise and clear a critical alert every hour.
+      const downMinutes = asset.lastSeenAt ? Math.floor((Date.now() - asset.lastSeenAt.getTime()) / 60_000) : null;
+      const waitMinutes = Math.max(0, rule.evaluationWindow ?? 0);
+      if (downMinutes !== null && downMinutes < waitMinutes) {
+        return { breached: false, message: `${label} has not answered for ${downMinutes} min (alert after ${waitMinutes})` };
+      }
+      return { breached: true, message: downMinutes === null ? `${label} is offline` : `${label} is offline (no answer for ${downMinutes} min)` };
     }
 
     if (rule.condition === 'STATUS_CHANGE') {

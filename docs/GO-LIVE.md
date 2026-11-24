@@ -91,13 +91,13 @@ Assets → select all → **Delete**. (Alert rules "Fan Speed Critical" / "High 
    - **Slack** (incoming webhook URL) and **Webhook** (JSON POST to any URL).
    Bot tokens, access tokens and webhook URLs are stored encrypted with `ENCRYPTION_KEY`, and the browser never sees them again after you save.
 2. Alerts → **Rules** → **New Rule** → choose *Alert when*:
-   - **A server goes offline**: fires when a collection cycle cannot reach the BMC, resolves when it answers again.
+   - **A server goes offline**: fires once the BMC has not answered for the minutes you set (default 15 = three missed 5-minute checks, so one check lost behind a busy agent link does not page anyone), resolves when it answers again.
    - **A sensor crosses a threshold**: CPU/inlet/exhaust temperature, fan RPM, power, voltage rails, usage.
    - **Server health is degraded or critical**.
    Tick the channels under **Notify**. A rule with no channel only shows alerts on the Alerts page.
 3. Default rules: Server Offline (critical), High CPU Temperature > 80 °C, Fan Speed < 500 RPM (checks every fan), High Inlet Temperature > 32 °C.
 
-Notifications are sent when a rule first fires and again when it clears. A cooldown stops repeat alerts for a flapping server.
+Notifications are sent when a rule first fires and again when it clears. A cooldown stops repeat alerts for a flapping server. Rule alerts always reach the IronWatch app on registered phones (Account → Alerts on this phone), whichever channels the rule uses.
 
 ## 5. Proxmox / VMware
 

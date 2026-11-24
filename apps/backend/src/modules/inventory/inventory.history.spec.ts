@@ -15,6 +15,31 @@ describe('inventory history', () => {
     board: { manufacturer: 'Dell Inc.', model: 'PowerEdge R620', serialNumber: 'CN747', partNumber: '0VV3F2', assetTag: null, bmcFirmware: null, bmcModel: null },
   });
 
+  it('ignores the previous and available firmware versions a Dell iDRAC lists next to the installed one', () => {
+    const fw = (id: string, name: string, version: string) => ({ id, name, version, updateable: true, state: id.startsWith('Previous') ? ('previous' as const) : id.startsWith('Available') ? ('available' as const) : ('installed' as const) });
+    const dell = [
+      fw('Installed-159-2.17.0__BIOS.Setup.1-1', 'BIOS', '2.17.0'),
+      fw('Previous-159-2.4.3__BIOS.Setup.1-1', 'BIOS', '2.4.3'),
+      fw('Available-159-2.19.0__BIOS.Setup.1-1', 'BIOS', '2.19.0'),
+      fw('Installed-25227-25.5.9.0001__RAID.Integrated.1-1', 'PERC H330 Mini', '25.5.9.0001'),
+    ];
+    // The same read twice: nothing changed, whatever the previous and available versions say
+    expect(diffInventory(inv({ firmware: dell }), inv({ firmware: dell }))).toEqual([]);
+    // The installed BIOS moved on: one change, paired by Id
+    const upgraded = dell.map((f) => (f.id.startsWith('Installed-159') ? { ...f, version: '2.19.0' } : f));
+    expect(diffInventory(inv({ firmware: dell }), inv({ firmware: upgraded }))).toEqual([
+      { component: 'Firmware', action: 'changed', item: 'BIOS', before: '2.17.0', after: '2.19.0' },
+    ]);
+    // An inventory stored before Ids were kept lists all three BIOS rows alike: ambiguous, so not judged
+    const old = dell.map(({ name, version, updateable }) => ({ name, version, updateable }));
+    expect(diffInventory(inv({ firmware: old }), inv({ firmware: dell }))).toEqual([]);
+    // ...but a component with one row still is
+    const oldRaidBumped = inv({ firmware: [...old.slice(0, 3), { name: 'PERC H330 Mini', version: '25.3.0.0016', updateable: true }] });
+    expect(diffInventory(oldRaidBumped, inv({ firmware: dell }))).toEqual([
+      { component: 'Firmware', action: 'changed', item: 'PERC H330 Mini', before: '25.3.0.0016', after: '25.5.9.0001' },
+    ]);
+  });
+
   it('reports DIMMs added, removed and replaced, drives swapped and firmware updated', () => {
     const after = inv({
       memory: [dimm('DIMM A1', 'S9'), dimm('DIMM A2', null), dimm('DIMM A3', 'S3')],

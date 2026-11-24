@@ -59,7 +59,7 @@ export interface HwInventory {
   })[];
   network: (Health & { id: string; name: string | null; mac: string | null; speedMbps: number | null; linkStatus: string | null; ipv4: string[]; vlanIds?: number[] })[];
   powerSupplies: (Health & { name: string | null; model: string | null; manufacturer: string | null; capacityW: number | null; serialNumber: string | null; firmware: string | null })[];
-  firmware: { name: string; version: string | null; updateable: boolean | null }[];
+  firmware: { id?: string | null; name: string; version: string | null; updateable: boolean | null; state?: 'installed' | 'previous' | 'available' }[];
   /** GPUs (from the Processors collection or the PCIe list) and every PCIe device; older inventories lack both */
   gpus?: (Health & { id: string; name: string | null; manufacturer: string | null; model: string | null; memoryGiB: number | null; firmware: string | null; serialNumber: string | null; partNumber: string | null; slot: string | null; source: 'processor' | 'pcie' })[];
   pcieDevices?: (Health & { id: string; name: string | null; manufacturer: string | null; model: string | null; vendorId: string | null; deviceId: string | null; deviceClass: string | null; slot: string | null; firmware: string | null; serialNumber: string | null; partNumber: string | null })[];

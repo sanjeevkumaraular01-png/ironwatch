@@ -1,4 +1,4 @@
-import type { HwDrive, HwGpu, HwInventory, HwMemory, HwNic, HwPowerSupply } from './inventory.normalizer';
+import type { HwDrive, HwFirmware, HwGpu, HwInventory, HwMemory, HwNic, HwPowerSupply } from './inventory.normalizer';
 
 export type ChangeAction = 'added' | 'removed' | 'replaced' | 'changed';
 
@@ -23,6 +23,33 @@ const dimmText = (d: HwMemory) => join(d.sizeGiB != null ? `${d.sizeGiB} GB` : n
 const driveText = (d: HwDrive) => join(d.capacityGB != null ? `${d.capacityGB} GB` : null, d.mediaType, d.protocol, d.manufacturer, d.model, sn(d.serialNumber));
 const psuText = (p: HwPowerSupply) => join(p.capacityW != null ? `${p.capacityW} W` : null, p.manufacturer, p.model, sn(p.serialNumber));
 const nicText = (n: HwNic) => join(n.name, n.mac);
+
+/**
+ * Firmware versions that changed between two reads. Only the installed version counts: a Dell iDRAC lists the
+ * previous and the available version of a component under the same Name, which is not a change. Entries are
+ * paired by Redfish Id when both reads have Ids; otherwise (inventories stored before Ids were kept) by Name,
+ * skipping a Name that appears more than once on either side, since those cannot be told apart.
+ */
+export function firmwareChanges(prev: HwFirmware[], next: HwFirmware[]): InventoryChange[] {
+  const installed = (list: HwFirmware[]) => list.filter((f) => (f.state ?? 'installed') === 'installed');
+  const a = installed(prev);
+  const b = installed(next);
+  const byId = a.length > 0 && b.length > 0 && [...a, ...b].every((f) => !!f.id);
+  const count = (list: HwFirmware[]) => list.reduce((m, f) => m.set(f.name, (m.get(f.name) ?? 0) + 1), new Map<string, number>());
+  const dupA = count(a);
+  const dupB = count(b);
+  const key = (f: HwFirmware) => (byId ? f.id! : f.name);
+  const before = new Map(a.map((f) => [key(f), f.version]));
+  const out: InventoryChange[] = [];
+  for (const f of b) {
+    if (!byId && ((dupA.get(f.name) ?? 0) > 1 || (dupB.get(f.name) ?? 0) > 1)) continue;
+    const k = key(f);
+    if (before.has(k) && !same(before.get(k), f.version)) {
+      out.push({ component: 'Firmware', action: 'changed', item: f.name, before: before.get(k) ?? null, after: f.version });
+    }
+  }
+  return out;
+}
 
 /** Pairs items by key and reports which appeared, disappeared or were swapped. */
 function compare<T>(
@@ -109,12 +136,7 @@ export function diffInventory(prev: Inv, next: Inv, prevErrors?: Errors, nextErr
   }
 
   if (!failed('firmware')) {
-    const before = new Map((prev.firmware ?? []).map((f) => [f.name, f.version]));
-    for (const f of next.firmware ?? []) {
-      if (before.has(f.name) && !same(before.get(f.name), f.version)) {
-        out.push({ component: 'Firmware', action: 'changed', item: f.name, before: before.get(f.name) ?? null, after: f.version });
-      }
-    }
+    for (const c of firmwareChanges(prev.firmware ?? [], next.firmware ?? [])) out.push(c);
   }
 
   if (!failed('board') && prev.board?.serialNumber && next.board?.serialNumber && !same(prev.board.serialNumber, next.board.serialNumber)) {

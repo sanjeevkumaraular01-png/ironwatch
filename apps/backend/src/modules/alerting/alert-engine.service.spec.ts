@@ -140,6 +140,31 @@ describe('AlertEngineService', () => {
       );
     });
 
+    it('waits until the server has been unreachable for the rule window', async () => {
+      const { prisma, notifications, engine } = setup();
+      prisma.asset.findUnique.mockResolvedValue({ ...asset('OFFLINE'), lastSeenAt: new Date(Date.now() - 10 * 60_000) });
+      prisma.alertRule.findMany.mockResolvedValue([{ ...offlineRule, evaluationWindow: 15 }]);
+
+      const summary = await engine.evaluateAsset('asset-1');
+
+      expect(summary.raised).toBe(0);
+      expect(prisma.alertEvent.create).not.toHaveBeenCalled();
+      expect(notifications.push).not.toHaveBeenCalled();
+    });
+
+    it('fires once the server has been unreachable longer than the window and says for how long', async () => {
+      const { prisma, engine } = setup();
+      prisma.asset.findUnique.mockResolvedValue({ ...asset('OFFLINE'), lastSeenAt: new Date(Date.now() - 16 * 60_000) });
+      prisma.alertRule.findMany.mockResolvedValue([{ ...offlineRule, evaluationWindow: 15 }]);
+
+      const summary = await engine.evaluateAsset('asset-1');
+
+      expect(summary.raised).toBe(1);
+      expect(prisma.alertEvent.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ message: 'r750-01 is offline (no answer for 16 min)' }) }),
+      );
+    });
+
     it('stays quiet during the cooldown after a recent alert', async () => {
       const { prisma, notifications, engine } = setup();
       prisma.asset.findUnique.mockResolvedValue(asset('OFFLINE'));

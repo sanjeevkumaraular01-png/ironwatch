@@ -146,10 +146,23 @@ export interface HwPowerSupply extends HwHealth {
   firmware: string | null;
 }
 
+/** Installed is what runs now. Dell iDRACs also list the previous and the available version of each component under the same Name. */
+export type HwFirmwareState = 'installed' | 'previous' | 'available';
+
 export interface HwFirmware {
+  /** Redfish member Id (Dell: Installed-…, Previous-…, Available-…); inventories stored before 2026-11 have none */
+  id?: string | null;
   name: string;
   version: string | null;
   updateable: boolean | null;
+  /** Missing in older stored inventories, which means installed */
+  state?: HwFirmwareState;
+}
+
+export function firmwareState(id: string | null): HwFirmwareState {
+  if (id && /^previous-/i.test(id)) return 'previous';
+  if (id && /^available-/i.test(id)) return 'available';
+  return 'installed';
 }
 
 export interface HwInventory {
@@ -380,9 +393,10 @@ export function normalizePowerSupply(r: R): HwPowerSupply {
 }
 
 export function normalizeFirmware(r: R): HwFirmware | null {
-  const name = str(r.Name) ?? str(r.Id);
+  const id = str(r.Id);
+  const name = str(r.Name) ?? id;
   if (!name) return null;
-  return { name, version: str(r.Version), updateable: typeof r.Updateable === 'boolean' ? r.Updateable : null };
+  return { id, name, version: str(r.Version), updateable: typeof r.Updateable === 'boolean' ? r.Updateable : null, state: firmwareState(id) };
 }
 
 const raidFromVolumeType = (t: string | null) =>

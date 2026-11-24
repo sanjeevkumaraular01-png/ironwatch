@@ -79,6 +79,8 @@ const ruleSchema = z
     enabled: z.boolean().default(true),
     description: z.string().optional(),
     channels: z.array(z.string()).default([]),
+    /** Offline rules: minutes without an answer before the alert fires */
+    offlineMinutes: z.coerce.number().int().min(1).max(1440).optional(),
   })
   .refine((d) => d.kind !== 'metric' || !!d.metric, { message: 'Choose a sensor', path: ['metric'] })
   .refine((d) => d.kind !== 'metric' || (d.threshold !== undefined && !Number.isNaN(d.threshold)), {
@@ -87,8 +89,8 @@ const ruleSchema = z
   });
 type RuleFormData = z.infer<typeof ruleSchema>;
 
-function describeRule(rule: { condition?: string; metric: string; operator: string; threshold: number }) {
-  if (rule.condition === 'OFFLINE') return 'Server stops responding (unreachable BMC)';
+function describeRule(rule: { condition?: string; metric: string; operator: string; threshold: number; windowMinutes?: number }) {
+  if (rule.condition === 'OFFLINE') return `Server unreachable for ${rule.windowMinutes ?? 5}+ minutes`;
   if (rule.condition === 'STATUS_CHANGE') return 'Server health turns degraded or critical';
   const metric = METRIC_LABEL[rule.metric] ?? rule.metric;
   return `${metric} ${OPERATOR_SYMBOL[rule.operator] ?? rule.operator} ${rule.threshold}`;
@@ -137,7 +139,7 @@ export default function AlertsPage() {
 
   const ruleForm = useForm<z.input<typeof ruleSchema>, unknown, RuleFormData>({
     resolver: zodResolver(ruleSchema),
-    defaultValues: { kind: 'metric', operator: 'gt', severity: 'WARNING', enabled: true, channels: [] },
+    defaultValues: { kind: 'metric', operator: 'gt', severity: 'WARNING', enabled: true, channels: [], offlineMinutes: 15 },
   });
   const ruleKind = ruleForm.watch('kind');
   const selectedChannels = ruleForm.watch('channels') ?? [];
@@ -162,7 +164,9 @@ export default function AlertsPage() {
     const payload =
       data.kind === 'metric'
         ? { ...common, metric: data.metric, operator: data.operator, threshold: data.threshold }
-        : { ...common, condition: data.kind === 'offline' ? ('OFFLINE' as const) : ('STATUS_CHANGE' as const) };
+        : data.kind === 'offline'
+          ? { ...common, condition: 'OFFLINE' as const, windowMinutes: data.offlineMinutes ?? 15 }
+          : { ...common, condition: 'STATUS_CHANGE' as const };
     try {
       await createRule.mutateAsync(payload);
       toast.success('Alert rule created');
@@ -402,9 +406,14 @@ export default function AlertsPage() {
                       </div>
                     )}
                     {ruleKind === 'offline' && (
-                      <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-                        Fires when a collection cycle cannot reach the server&apos;s BMC, and resolves when it answers again.
-                      </p>
+                      <div className="space-y-1.5">
+                        <label htmlFor="rule-offline-minutes" className="text-sm font-medium text-foreground">Unreachable for at least (minutes)</label>
+                        <input id="rule-offline-minutes" type="number" min={1} max={1440} step={1} {...ruleForm.register('offlineMinutes')} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
+                        <p className="text-xs text-muted-foreground">
+                          Checks run every 5 minutes. 15 means three missed checks in a row, so a BMC that drops one check behind a busy agent link does not page anyone. Resolves when the server answers again.
+                        </p>
+                        {ruleForm.formState.errors.offlineMinutes && <p className="text-xs text-red-500">{ruleForm.formState.errors.offlineMinutes.message}</p>}
+                      </div>
                     )}
                     <div className="space-y-1.5">
                       <label htmlFor="rule-severity" className="text-sm font-medium text-foreground">Severity</label>

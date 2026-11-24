@@ -42,6 +42,8 @@ export interface CreateAlertRuleDto {
   channels?: string[];
   channelIds?: string[];
   cooldownMinutes?: number;
+  /** Minutes: a metric rule judges readings this recent; an OFFLINE rule fires once the server has not answered this long. */
+  windowMinutes?: number;
 }
 
 export type UpdateAlertRuleDto = Partial<CreateAlertRuleDto>;
@@ -115,6 +117,7 @@ export class AlertingService {
     channelIds: string[];
     assetFilters: Prisma.JsonValue;
     cooldownMinutes: number;
+    evaluationWindow: number;
     createdAt: Date;
     _count?: { events: number };
   }) {
@@ -132,6 +135,7 @@ export class AlertingService {
       channels: rule.channelIds,
       assetId: filters.assetId,
       cooldownMinutes: rule.cooldownMinutes,
+      windowMinutes: rule.evaluationWindow,
       eventCount: rule._count?.events ?? 0,
       createdAt: rule.createdAt.toISOString(),
     };
@@ -145,6 +149,12 @@ export class AlertingService {
     if (dto.severity !== undefined) data.severity = dto.severity;
     if (dto.enabled !== undefined) data.isActive = dto.enabled;
     if (dto.cooldownMinutes !== undefined) data.cooldownMinutes = dto.cooldownMinutes;
+    if (dto.windowMinutes !== undefined) {
+      if (!Number.isInteger(dto.windowMinutes) || dto.windowMinutes < 1 || dto.windowMinutes > 1440) {
+        throw new BadRequestException('windowMinutes must be a whole number of minutes between 1 and 1440');
+      }
+      data.evaluationWindow = dto.windowMinutes;
+    }
     const channels = dto.channels ?? dto.channelIds;
     if (channels !== undefined) data.channelIds = channels;
     if (dto.condition) data.condition = dto.condition;

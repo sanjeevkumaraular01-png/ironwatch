@@ -489,10 +489,13 @@ export function HardwareInventory({
 
       {section === 'firmware' && (
         <Table head={['Component', 'Version', 'Updateable']}>
-          {inv.firmware.map((f) => (
-            <tr key={f.name}>
+          {inv.firmware.map((f, i) => (
+            <tr key={f.id ?? `${f.name}-${i}`} className={f.state && f.state !== 'installed' ? 'text-muted-foreground' : undefined}>
               <td className={`${td} font-medium`}>{f.name}</td>
-              <td className={`${td} ${mono}`}>{dash(f.version)}</td>
+              <td className={`${td} ${mono}`}>
+                {dash(f.version)}
+                {f.state && f.state !== 'installed' && <span className="ml-2 text-xs font-sans">({f.state})</span>}
+              </td>
               <td className={td}>{f.updateable === null ? '—' : f.updateable ? 'Yes' : 'No'}</td>
             </tr>
           ))}

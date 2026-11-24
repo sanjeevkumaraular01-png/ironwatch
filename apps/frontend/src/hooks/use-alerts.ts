@@ -39,6 +39,8 @@ export interface AlertRule {
   severity: AlertSeverity;
   durationSeconds?: number;
   cooldownMinutes?: number;
+  /** Metric rules: readings this recent are judged. OFFLINE rules: fires once the server has not answered this long. */
+  windowMinutes?: number;
   channels: string[];
   createdAt: string;
 }
@@ -56,6 +58,7 @@ export interface CreateAlertRuleInput {
   /** Status rules: OFFLINE or STATUS_CHANGE */
   condition?: 'OFFLINE' | 'STATUS_CHANGE';
   cooldownMinutes?: number;
+  windowMinutes?: number;
 }
 
 export interface AlertChannel {
