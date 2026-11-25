@@ -40,6 +40,30 @@ describe('inventory history', () => {
     ]);
   });
 
+  it('does not pair firmware by Id: an HPE iLO renumbers its list between reads', () => {
+    const fw = (id: string, name: string, version: string) => ({ id, name, version, updateable: true, state: 'installed' as const });
+    const first = [fw('17', '480GB 6.0G SATA SSD', 'D2010380'), fw('18', '24TB 12.0G SAS HDD', 'HPD3'), fw('19', 'System ROM', 'U30 v2.80')];
+    const renumbered = [fw('17', '24TB 12.0G SAS HDD', 'HPD3'), fw('18', '480GB 6.0G SATA SSD', 'D2010380'), fw('20', 'System ROM', 'U30 v2.80')];
+    expect(diffInventory(inv({ firmware: first }), inv({ firmware: renumbered }))).toEqual([]);
+    const flashed = renumbered.map((f) => (f.name === 'System ROM' ? { ...f, version: 'U30 v2.90' } : f));
+    expect(diffInventory(inv({ firmware: first }), inv({ firmware: flashed }))).toEqual([
+      { component: 'Firmware', action: 'changed', item: 'System ROM', before: 'U30 v2.80', after: 'U30 v2.90' },
+    ]);
+  });
+
+  it('ignores drive placeholders without serial, model or size', () => {
+    const real = before.drives;
+    const stubs = Array.from({ length: 8 }, (_, i) => ({ ...real[0], id: String(i + 1), name: 'Secondary Storage Device', model: null, manufacturer: null, capacityGB: null, mediaType: null, protocol: null, serialNumber: null }));
+    // A read that returned only placeholders: nothing added, and the real drive is not "removed" either
+    expect(diffInventory(before, inv({ ...before, drives: stubs }))).toEqual([
+      { component: 'Drive', action: 'removed', item: 'Disk 0', before: '600 GB HDD SAS Seagate ST600 S/N D1', after: null },
+    ]);
+    expect(diffInventory(inv({ ...before, drives: stubs }), inv({ ...before, drives: [...stubs, ...real] }))).toEqual([
+      { component: 'Drive', action: 'added', item: 'Disk 0', before: null, after: '600 GB HDD SAS Seagate ST600 S/N D1' },
+    ]);
+    expect(diffInventory(inv({ ...before, drives: stubs }), inv({ ...before, drives: stubs }))).toEqual([]);
+  });
+
   it('reports DIMMs added, removed and replaced, drives swapped and firmware updated', () => {
     const after = inv({
       memory: [dimm('DIMM A1', 'S9'), dimm('DIMM A2', null), dimm('DIMM A3', 'S3')],

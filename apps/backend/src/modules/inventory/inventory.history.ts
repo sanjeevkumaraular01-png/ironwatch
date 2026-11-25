@@ -27,25 +27,24 @@ const nicText = (n: HwNic) => join(n.name, n.mac);
 /**
  * Firmware versions that changed between two reads. Only the installed version counts: a Dell iDRAC lists the
  * previous and the available version of a component under the same Name, which is not a change. Entries are
- * paired by Redfish Id when both reads have Ids; otherwise (inventories stored before Ids were kept) by Name,
- * skipping a Name that appears more than once on either side, since those cannot be told apart.
+ * paired by Name; the Redfish Id is no key, because HPE iLO numbers its FirmwareInventory 1, 2, 3… in whatever
+ * order it enumerates this time, so the same Id is a disk firmware on one read and a NIC on the next. A Name
+ * that appears more than once on either side (ten identical disks, or an inventory stored before the
+ * installed/previous state was kept) is skipped, since those rows cannot be told apart.
  */
 export function firmwareChanges(prev: HwFirmware[], next: HwFirmware[]): InventoryChange[] {
   const installed = (list: HwFirmware[]) => list.filter((f) => (f.state ?? 'installed') === 'installed');
   const a = installed(prev);
   const b = installed(next);
-  const byId = a.length > 0 && b.length > 0 && [...a, ...b].every((f) => !!f.id);
   const count = (list: HwFirmware[]) => list.reduce((m, f) => m.set(f.name, (m.get(f.name) ?? 0) + 1), new Map<string, number>());
   const dupA = count(a);
   const dupB = count(b);
-  const key = (f: HwFirmware) => (byId ? f.id! : f.name);
-  const before = new Map(a.map((f) => [key(f), f.version]));
+  const before = new Map(a.map((f) => [f.name, f.version]));
   const out: InventoryChange[] = [];
   for (const f of b) {
-    if (!byId && ((dupA.get(f.name) ?? 0) > 1 || (dupB.get(f.name) ?? 0) > 1)) continue;
-    const k = key(f);
-    if (before.has(k) && !same(before.get(k), f.version)) {
-      out.push({ component: 'Firmware', action: 'changed', item: f.name, before: before.get(k) ?? null, after: f.version });
+    if ((dupA.get(f.name) ?? 0) > 1 || (dupB.get(f.name) ?? 0) > 1) continue;
+    if (before.has(f.name) && !same(before.get(f.name), f.version)) {
+      out.push({ component: 'Firmware', action: 'changed', item: f.name, before: before.get(f.name) ?? null, after: f.version });
     }
   }
   return out;
@@ -117,9 +116,11 @@ export function diffInventory(prev: Inv, next: Inv, prevErrors?: Errors, nextErr
   }
 
   if (!failed('storage')) {
-    // A drive is the same drive by serial number wherever it sits; without one, by its bay
+    // A drive is the same drive by serial number wherever it sits; without one, by its bay. A row with no
+    // serial, model or size is a placeholder some BMCs return on a bad day ("Secondary Storage Device" × 8,
+    // nothing else), not a drive that was fitted.
     const key = (d: HwDrive) => (d.serialNumber ? `sn:${d.serialNumber.trim().toLowerCase()}` : `bay:${d.id}`);
-    const present = (d: HwDrive[] | undefined) => (d ?? []).filter((x) => x.state !== 'Absent');
+    const present = (d: HwDrive[] | undefined) => (d ?? []).filter((x) => x.state !== 'Absent' && (x.serialNumber || x.model || x.capacityGB != null));
     compare(out, 'Drive', present(prev.drives), present(next.drives), key, (d) => d.name ?? d.id, driveText, () => false);
   }
 

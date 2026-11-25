@@ -244,7 +244,7 @@ export class InventoryService {
       try {
         await fn();
       } catch (err) {
-        errors[name] = describeAxiosError(err, String(err)).message;
+        errors[name] = describeAxiosError(err, err instanceof Error ? err.message : String(err)).message;
       }
     };
 
@@ -279,11 +279,15 @@ export class InventoryService {
         standardError = e;
         return [] as R[];
       });
+      let drivesMissed = 0;
+      let drivesListed = 0;
       for (const s of standard) {
         const inline = Array.isArray(s.StorageControllers) ? (s.StorageControllers as R[]) : [];
         inline.forEach((c, k) => inv.controllers.push(normalizeController(c, `${String(s.Id ?? 'storage')}-${k}`)));
         const driveLinks = (Array.isArray(s.Drives) ? (s.Drives as R[]) : []).map(link).filter((l): l is string => !!l);
         const drives = await mapLimit(driveLinks, 6, (l) => get(l).catch(() => null));
+        drivesListed += driveLinks.length;
+        drivesMissed += drives.filter((d) => !d).length;
         drives.filter((d): d is R => !!d).forEach((d) => inv.drives.push(normalizeDrive(d)));
         // RAID volumes (logical drives) of this controller; not every BMC lists them
         const volumesLink = link(s.Volumes);
@@ -324,6 +328,9 @@ export class InventoryService {
         if (!inv.drives.length) await this.hpeSmartStorage(get, systemPath, inv);
       }
       if (!inv.drives.length && !inv.controllers.length && standardError) throw standardError;
+      // The controller listed drives the BMC then did not serve (slow BMC, busy night): keep what was read, but
+      // mark the section so the history diff does not report the missing ones as removed and back the next time.
+      if (drivesMissed > 0) throw new Error(`${drivesMissed} of ${drivesListed} drives not read (the BMC did not answer for them)`);
     });
 
     await section('pcie', async () => {
