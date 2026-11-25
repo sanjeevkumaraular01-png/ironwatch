@@ -161,3 +161,85 @@ class SlaReport {
   double? get average => _d(j['average']);
   List<SlaServer> get servers => _list(j['servers']).map(SlaServer.new).toList();
 }
+
+// ── Security (the web's Security page: /security/*) ─────────────────────────
+
+/// One row of "where the attacks come from": a source address with what is known about it
+class SecuritySource {
+  SecuritySource(this.j);
+  final Map<String, dynamic> j;
+  String get ip => _s(j['ip']) ?? '';
+  int get attempts => _i(j['attempts']) ?? 0;
+  String? get lastSeen => _s(j['lastSeen']);
+  bool get isPrivate => j['isPrivate'] == true;
+  List<Map<String, dynamic>> get types => _list(j['types']);
+  Map<String, dynamic> get intel => _m(j['intel']);
+  String? get owner => _s(intel['org']) ?? _s(intel['networkName']);
+  String? get country => _s(intel['country']);
+  String? get reverseDns => _s(intel['reverseDns']);
+  bool get blocked => j['blocked'] is Map;
+  String? get blockedUntil => _s(_m(j['blocked'])['until']);
+}
+
+/// A security event: a failed login, a BMC login, an incident, a block
+class SecurityEvent {
+  SecurityEvent(this.j);
+  final Map<String, dynamic> j;
+  String get id => _s(j['id']) ?? '';
+  String get source => _s(j['source']) ?? 'IRONWATCH';
+  String get type => _s(j['type']) ?? '';
+  String get severity => _s(j['severity']) ?? 'INFO';
+  String? get sourceIp => _s(j['sourceIp']);
+  String? get target => _s(j['target']);
+  String get message => _s(j['message']) ?? '';
+  String? get occurredAt => _s(j['occurredAt']);
+  String? get assetId => _s(j['assetId']) ?? _s(_m(j['asset'])['id']);
+  String? get assetHostname => _s(_m(j['asset'])['hostname']);
+}
+
+class BlockedIp {
+  BlockedIp(this.j);
+  final Map<String, dynamic> j;
+  String get id => _s(j['id']) ?? '';
+  String get ip => _s(j['ip']) ?? '';
+  String get reason => _s(j['reason']) ?? '';
+  bool get automatic => j['origin'] == 'auto';
+  String? get expiresAt => _s(j['expiresAt']);
+  int get hits => _i(j['hits']) ?? 0;
+  String? get createdAt => _s(j['createdAt']);
+}
+
+class TrustedIp {
+  TrustedIp(this.j);
+  final Map<String, dynamic> j;
+  String get id => _s(j['id']) ?? '';
+  String get cidr => _s(j['cidr']) ?? '';
+  String? get note => _s(j['note']);
+  String? get createdAt => _s(j['createdAt']);
+}
+
+/// The attack overview of one period: totals, top sources and targets, incidents, timeline
+class SecuritySummary {
+  SecuritySummary(this.j);
+  final Map<String, dynamic> j;
+  int get hours => _i(j['hours']) ?? 24;
+  int total(String key) => _i(_m(j['totals'])[key]) ?? 0;
+  List<SecuritySource> get topSources => _list(j['topSources']).map(SecuritySource.new).toList();
+  List<Map<String, dynamic>> get topTargets => _list(j['topTargets']);
+  List<SecurityEvent> get incidents => _list(j['incidents']).map(SecurityEvent.new).toList();
+  /// Buckets of {at, ironwatch, bmc}
+  List<Map<String, dynamic>> get timeline => _list(j['timeline']);
+}
+
+/// Everything known about one source address
+class IpDetail {
+  IpDetail(this.j);
+  final Map<String, dynamic> j;
+  String get ip => _s(j['ip']) ?? '';
+  bool get isPrivate => j['isPrivate'] == true;
+  Map<String, dynamic> get intel => _m(j['intel']);
+  String? get firstSeen => _s(j['firstSeen']);
+  List<Map<String, dynamic>> get byType => _list(j['byType']);
+  BlockedIp? get blocked => j['blocked'] is Map<String, dynamic> ? BlockedIp(j['blocked'] as Map<String, dynamic>) : null;
+  List<SecurityEvent> get events => _list(j['events']).map(SecurityEvent.new).toList();
+}

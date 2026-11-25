@@ -143,3 +143,48 @@ final slaProvider = FutureProvider.autoDispose.family<SlaReport, String>((ref, m
 
 /// Readable text for a failed provider
 String errorText(Object e) => ApiClient.describe(e).message;
+
+// ── Security ─────────────────────────────────────────────────────────────────
+
+final securitySummaryProvider = FutureProvider.autoDispose.family<SecuritySummary, int>((ref, hours) async {
+  ref.watch(authProvider.select((a) => a.currentOrgId));
+  return SecuritySummary(await ref.watch(apiProvider).get('/security/summary', query: {'hours': hours}) as Map<String, dynamic>);
+});
+
+class SecurityEventsQuery {
+  const SecurityEventsQuery({this.source, this.type, this.ip, this.page = 1});
+  final String? source; // IRONWATCH | BMC | null (both)
+  final String? type;
+  final String? ip;
+  final int page;
+  @override
+  bool operator ==(Object other) => other is SecurityEventsQuery && other.source == source && other.type == type && other.ip == ip && other.page == page;
+  @override
+  int get hashCode => Object.hash(source, type, ip, page);
+}
+
+final securityEventsProvider = FutureProvider.autoDispose.family<Paged<SecurityEvent>, SecurityEventsQuery>((ref, q) async {
+  ref.watch(authProvider.select((a) => a.currentOrgId));
+  final data = await ref.watch(apiProvider).get('/security/events', query: {'page': q.page, 'limit': 30, if (q.source != null) 'source': q.source, if (q.type != null) 'type': q.type, if (q.ip != null) 'ip': q.ip});
+  return Paged.from(data, SecurityEvent.new);
+});
+
+final blockedIpsProvider = FutureProvider.autoDispose<List<BlockedIp>>((ref) async {
+  final data = await ref.watch(apiProvider).get('/security/blocked');
+  return (data as List).whereType<Map<String, dynamic>>().map(BlockedIp.new).toList();
+});
+
+final trustedIpsProvider = FutureProvider.autoDispose<List<TrustedIp>>((ref) async {
+  final data = await ref.watch(apiProvider).get('/security/trusted');
+  return (data as List).whereType<Map<String, dynamic>>().map(TrustedIp.new).toList();
+});
+
+/// {ip, trusted}: the address this phone reaches IronWatch from
+final myIpProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  return (await ref.watch(apiProvider).get('/security/my-ip')) as Map<String, dynamic>;
+});
+
+final ipDetailProvider = FutureProvider.autoDispose.family<IpDetail, String>((ref, ip) async {
+  ref.watch(authProvider.select((a) => a.currentOrgId));
+  return IpDetail(await ref.watch(apiProvider).get('/security/ip/$ip') as Map<String, dynamic>);
+});

@@ -11,6 +11,7 @@ import '../features/inbox/inbox_screen.dart';
 import '../features/locations/locations_screen.dart';
 import '../features/portal/portal_screens.dart';
 import '../features/screens.dart';
+import '../features/security/security_screen.dart';
 import '../features/servers/server_screen.dart';
 import '../features/servers/servers_screen.dart';
 import '../features/shell/portal_shell.dart';
@@ -23,7 +24,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.listen(authProvider, (_, next) => auth.value = next);
   ref.onDispose(auth.dispose);
 
-  const webOnly = ['/inventory', '/ipam', '/network', '/catalog', '/customers', '/services', '/agents', '/discovery', '/ipmi', '/monitoring', '/sensors', '/maintenance', '/firmware', '/console', '/virtual-media', '/vmware', '/proxmox', '/security', '/audit', '/users', '/integrations', '/tools', '/settings', '/noc'];
+  const webOnly = ['/inventory', '/ipam', '/network', '/catalog', '/customers', '/services', '/agents', '/discovery', '/ipmi', '/monitoring', '/sensors', '/maintenance', '/firmware', '/console', '/virtual-media', '/vmware', '/proxmox', '/audit', '/users', '/integrations', '/tools', '/settings', '/noc'];
   final titles = {for (final (_, items) in menuSections) for (final m in items) m.href: m.label};
 
   return GoRouter(
@@ -50,6 +51,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/alerts', builder: (_, __) => const AlertsScreen()),
       GoRoute(path: '/locations', builder: (_, __) => const LocationsScreen()),
+      GoRoute(path: '/security', builder: (_, __) => const SecurityScreen()),
       GoRoute(path: '/notifications', builder: (_, __) => const InboxScreen()),
       GoRoute(path: '/more', builder: (_, __) => const MoreScreen()),
       GoRoute(path: '/console/:id', builder: (_, s) => ConsoleScreen(assetId: s.pathParameters['id']!)),
