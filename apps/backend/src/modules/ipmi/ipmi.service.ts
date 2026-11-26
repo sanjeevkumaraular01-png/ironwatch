@@ -10,6 +10,28 @@ import { AgentTunnelService } from '../agents/agent-tunnel.service';
 
 const execFileAsync = promisify(execFile);
 
+/** `sdr list full` on a slow AMI BMC through the agent relay takes 20-40 s; single commands answer within seconds. */
+export function ipmitoolTimeoutMs(args: string[]): number {
+  return args[0] === 'sdr' || args[0] === 'sel' ? 60_000 : 30_000;
+}
+
+/**
+ * The words for a failed ipmitool run. Never the command line: Node's "Command failed: ipmitool … -P <password>"
+ * message would put the BMC password into the log and the API answer. A run that was killed on the timeout gets
+ * its own text; any other failure uses ipmitool's stderr with the password blanked should the BMC echo it.
+ */
+export function ipmitoolFailureMessage(err: unknown, ctx: { host: string; password: string; timeoutMs: number }): string {
+  const e = (err ?? {}) as { stderr?: string; message?: string; code?: string | number; killed?: boolean; signal?: string };
+  if (e.code === 'ENOENT') return 'ipmitool is not installed on the server';
+  if (e.killed || e.signal) {
+    return `the BMC ${ctx.host} did not finish answering within ${Math.round(ctx.timeoutMs / 1000)} s on UDP 623 (it was unreachable at that moment, IPMI over LAN is off, or it is very slow)`;
+  }
+  const raw = (e.stderr ?? '').trim() || (typeof e.message === 'string' && !/^Command failed/.test(e.message) ? e.message : '') || 'ipmitool command failed without a message';
+  const hidden = ctx.password ? raw.split(ctx.password).join('***') : raw;
+  // keep the first useful line; ipmitool repeats "Error:" lines per retry
+  return hidden.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 2).join(' / ');
+}
+
 const IPMI_TO_REDFISH: Record<string, RedfishPowerAction> = {
   power_on: 'On',
   power_off: 'ForceOff',
@@ -102,15 +124,15 @@ export class IpmiService {
         throw new BadGatewayException(`IPMI via the DC agent: ${err instanceof Error ? err.message : err}`);
       }
     }
-    const fullArgs = ['-I', 'lanplus', '-H', relay ? '127.0.0.1' : target.host, ...(relay ? ['-p', String(relay.port)] : []), '-U', target.username, '-P', target.password, ...args];
+    // The password goes in through the environment (-E reads IPMI_PASSWORD), never on the command line:
+    // the command line shows in `ps` and in the "Command failed: …" message Node builds when the tool is killed.
+    const fullArgs = ['-I', 'lanplus', '-H', relay ? '127.0.0.1' : target.host, ...(relay ? ['-p', String(relay.port)] : []), '-U', target.username, '-E', ...args];
+    const timeout = ipmitoolTimeoutMs(args);
     try {
-      const { stdout } = await execFileAsync('ipmitool', fullArgs, { timeout: 30000, windowsHide: true });
+      const { stdout } = await execFileAsync('ipmitool', fullArgs, { timeout, windowsHide: true, env: { ...process.env, IPMI_PASSWORD: target.password } });
       return stdout.trim();
     } catch (err) {
-      const e = err as { stderr?: string; message?: string; code?: string };
-      const message = e.code === 'ENOENT'
-        ? 'ipmitool is not installed on the server'
-        : (e.stderr?.trim() || e.message || 'ipmitool command failed');
+      const message = ipmitoolFailureMessage(err, { host: target.host, password: target.password, timeoutMs: timeout });
       this.logger.error(`ipmitool error for ${target.host}: ${message}`);
       throw new InternalServerErrorException(`IPMI command failed: ${message}`);
     }
