@@ -32,6 +32,11 @@ export function ipmitoolFailureMessage(err: unknown, ctx: { host: string; passwo
   return hidden.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 2).join(' / ');
 }
 
+/** ipmitool's words for an RMCP+ session that never came up (nothing was carried out, so it is safe to try again). */
+export function isSessionSetupFailure(message: string): boolean {
+  return /no response from RAKP|Unable to establish IPMI v2|insufficient resources for session|Unable to establish LAN session/i.test(message);
+}
+
 const IPMI_TO_REDFISH: Record<string, RedfishPowerAction> = {
   power_on: 'On',
   power_off: 'ForceOff',
@@ -115,7 +120,25 @@ export class IpmiService {
     };
   }
 
-  private async runIpmitool(target: IpmiTarget, args: string[]): Promise<string> {
+  /** One ipmitool session per BMC at a time (see runIpmitool). */
+  private readonly ipmiQueues = new Map<string, Promise<unknown>>();
+
+  /**
+   * Runs ipmitool against the BMC, one command at a time per BMC. AMI/Inspur BMCs keep a handful of RMCP+ sessions
+   * and answer a new one with silence ("no response from RAKP 3 message") while the page's status poll, the sensor
+   * poll and the monitoring collect all open sessions at once; a session that ipmitool was killed in stays in the
+   * BMC's table until it expires. A session that did not come up at all is retried once after a short pause.
+   */
+  private runIpmitool(target: IpmiTarget, args: string[]): Promise<string> {
+    const key = `${target.agentId ?? ''}|${target.host}`;
+    const previous = this.ipmiQueues.get(key) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(() => this.runIpmitoolNow(target, args));
+    this.ipmiQueues.set(key, run);
+    run.finally(() => { if (this.ipmiQueues.get(key) === run) this.ipmiQueues.delete(key); }).catch(() => undefined);
+    return run;
+  }
+
+  private async runIpmitoolNow(target: IpmiTarget, args: string[]): Promise<string> {
     let relay: { port: number; close: () => void } | null = null;
     if (target.agentId) {
       try {
@@ -128,14 +151,24 @@ export class IpmiService {
     // the command line shows in `ps` and in the "Command failed: …" message Node builds when the tool is killed.
     const fullArgs = ['-I', 'lanplus', '-H', relay ? '127.0.0.1' : target.host, ...(relay ? ['-p', String(relay.port)] : []), '-U', target.username, '-E', ...args];
     const timeout = ipmitoolTimeoutMs(args);
-    try {
-      const { stdout } = await execFileAsync('ipmitool', fullArgs, { timeout, windowsHide: true, env: { ...process.env, IPMI_PASSWORD: target.password } });
-      return stdout.trim();
-    } catch (err) {
-      const message = ipmitoolFailureMessage(err, { host: target.host, password: target.password, timeoutMs: timeout });
-      this.logger.error(`ipmitool error for ${target.host}: ${message}`);
-      throw new InternalServerErrorException(`IPMI command failed: ${message}`);
+    const env = { ...process.env, IPMI_PASSWORD: target.password };
+    let message = '';
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const { stdout } = await execFileAsync('ipmitool', fullArgs, { timeout, windowsHide: true, env });
+        return stdout.trim();
+      } catch (err) {
+        message = ipmitoolFailureMessage(err, { host: target.host, password: target.password, timeoutMs: timeout });
+        // Only a session that never came up is tried again: a killed run may have carried out a power command.
+        if (attempt === 1 && isSessionSetupFailure(message)) {
+          this.logger.warn(`ipmitool session to ${target.host} did not come up (${message}); trying once more`);
+          await new Promise((r) => setTimeout(r, 2000));
+          continue;
+        }
+      }
     }
+    this.logger.error(`ipmitool error for ${target.host}: ${message}`);
+    throw new InternalServerErrorException(`IPMI command failed: ${message}`);
   }
 
   async getStatus(assetId: string, orgId: string) {

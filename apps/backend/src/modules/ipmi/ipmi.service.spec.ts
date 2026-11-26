@@ -1,4 +1,15 @@
-import { ipmitoolFailureMessage, ipmitoolTimeoutMs } from './ipmi.service';
+import { ipmitoolFailureMessage, ipmitoolTimeoutMs, isSessionSetupFailure } from './ipmi.service';
+
+describe('isSessionSetupFailure', () => {
+  it('recognises a session that never came up and nothing else', () => {
+    expect(isSessionSetupFailure('> Error: no response from RAKP 3 message')).toBe(true);
+    expect(isSessionSetupFailure('Error: Unable to establish IPMI v2 / RMCP+ session')).toBe(true);
+    expect(isSessionSetupFailure('Error: Unable to establish IPMI v2 / RMCP+ session')).toBe(true);
+    expect(isSessionSetupFailure('the BMC 10.12.14.172 did not finish answering within 60 s on UDP 623')).toBe(false);
+    expect(isSessionSetupFailure('Error: Unable to set Chassis Power Control to On')).toBe(false);
+    expect(isSessionSetupFailure('RAKP 2 HMAC is invalid')).toBe(false);
+  });
+});
 
 describe('ipmitool failure messages', () => {
   const ctx = { host: '10.12.14.172', password: 'S3cret!pw', timeoutMs: 60_000 };
