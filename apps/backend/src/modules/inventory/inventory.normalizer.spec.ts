@@ -1,4 +1,4 @@
-import { dimmGiB, gpuFromPcie, isGpuDevice, isGpuProcessor, normalizeDrive, normalizeGpuProcessor, normalizeHpeDrive, normalizeHpeLogicalDrive, normalizeMemory, normalizeNic, normalizePcieDevice, normalizePowerSupply, normalizeSystem, pciId, summarizeMemory, wattsFromModel } from './inventory.normalizer';
+import { dimmGiB, gpuFromPcie, isGpuDevice, isGpuProcessor, normalizeDrive, normalizeGpuProcessor, normalizeHpeDrive, normalizeHpeLogicalDrive, normalizeMemory, normalizeNic, normalizePcieDevice, normalizePowerSupply, normalizeSystem, pciId, summarizeMemory, vendorIdFromName, wattsFromModel } from './inventory.normalizer';
 
 describe('inventory normalizer', () => {
   it('reads an HPE iLO DIMM and an empty iLO slot', () => {
@@ -157,6 +157,29 @@ describe('GPUs and PCIe devices', () => {
     const nic = normalizePcieDevice({ Id: '135', Name: '10Gb 2-port Base-T BCM57416 OCP3 Adapter', Manufacturer: 'Broadcom', Model: 'P10095-001' }, { DeviceClass: 'NetworkController', VendorId: '5348', DeviceId: '5848' });
     expect(nic).toMatchObject({ manufacturer: 'Broadcom', vendorId: '14E4' });
     expect(isGpuDevice(nic)).toBe(false);
+  });
+
+  it('counts the GPUs a Gigabyte G-series BMC lists only as "NVIDIA Corporation" / "Not Available" (no function, no ids)', () => {
+    // Lab GPU server: eight NVIDIA rows, four PMC-Sierra PCIe switches, the Mellanox NIC and the ASPEED VGA, all named from pci.ids
+    const gpu = normalizePcieDevice({ Id: '0000_41_00', Name: 'Not Available', Manufacturer: 'NVIDIA Corporation', Model: 'Not Available', Status: { Health: 'OK', State: 'Enabled' } }, null);
+    expect(gpu).toMatchObject({ name: null, model: null, manufacturer: 'NVIDIA Corporation', vendorId: '10DE', deviceId: null });
+    expect(isGpuDevice(gpu)).toBe(true);
+    expect(gpuFromPcie(gpu)).toMatchObject({ name: 'NVIDIA GPU (model not reported by the BMC)', model: null, memoryGiB: null, source: 'pcie' });
+
+    const pcieSwitch = normalizePcieDevice({ Id: '0000_40_00', Name: 'Not Available', Manufacturer: 'PMC-Sierra Inc.', Model: 'Not Available' }, null);
+    expect(pcieSwitch).toMatchObject({ name: null, vendorId: null });
+    expect(isGpuDevice(pcieSwitch)).toBe(false);
+    const mlx = normalizePcieDevice({ Id: '0000_c1_00', Name: 'MT27710 Family [ConnectX-4 Lx]', Manufacturer: 'Mellanox Technologies', Model: 'MT27710 Family [ConnectX-4 Lx]', FirmwareVersion: '14.26.10.40' }, null);
+    expect(mlx.vendorId).toBe('15B3');
+    expect(isGpuDevice(mlx)).toBe(false);
+    const vga = normalizePcieDevice({ Id: '0000_c3_00', Name: 'ASPEED Graphics Family', Manufacturer: 'ASPEED Technology, Inc.', Model: 'ASPEED Graphics Family' }, null);
+    expect(vga.vendorId).toBe('1A03');
+    expect(isGpuDevice(vga)).toBe(false);
+    // "NVIDIA Mellanox" is the NIC vendor, not a GPU
+    expect(vendorIdFromName('NVIDIA Mellanox')).toBe('15B3');
+    // A function with the real ids still wins over the name
+    const named = normalizePcieDevice({ Id: '0000_41_00', Name: 'Not Available', Manufacturer: 'NVIDIA Corporation' }, { VendorId: '0x10DE', DeviceId: '0x20B5', DeviceClass: 'DisplayController' });
+    expect(named).toMatchObject({ deviceId: '20B5', model: 'A100 PCIe 80GB' });
   });
 
   it('reads a GPU that iDRAC / iLO list under Processors', () => {

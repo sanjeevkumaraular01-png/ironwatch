@@ -458,16 +458,35 @@ const CODE_NAME = /^(PCIeDevice_)?[0-9A-F]{2}_[0-9A-F]{2}_[0-9A-F]{2}$/i;
 const AMI_DESC = /^[0-9A-F]{4}\s*[A-Z-]+\s*(Slot\s*\d+|Onboard)$/i;
 /** NVIDIA devices that are not GPUs: the NVSwitch fabric chips of V100, A100 and H100 systems */
 const NVIDIA_NOT_GPU = new Set(['1AC2', '1AF1', '22A3']);
+/** Gigabyte and Supermicro write these where they have no name: that is no name */
+const NO_NAME = /^(not available|n\/a|na|unknown|none|-+|unspecified|to be filled by o\.e\.m\.)$/i;
+const named = (v: unknown): string | null => {
+  const s = str(v);
+  return s && !NO_NAME.test(s) ? s : null;
+};
+/** Vendor id from the Manufacturer text when the BMC gives names (pci.ids) but no function: "NVIDIA Corporation" → 10DE */
+export function vendorIdFromName(man: string | null): string | null {
+  if (!man) return null;
+  if (/mellanox/i.test(man)) return '15B3';
+  if (/nvidia/i.test(man)) return '10DE';
+  if (/aspeed/i.test(man)) return '1A03';
+  if (/matrox/i.test(man)) return '102B';
+  if (/advanced micro devices|\bamd\b|\bati\b/i.test(man)) return '1002';
+  if (/intel/i.test(man)) return '8086';
+  if (/broadcom/i.test(man)) return '14E4';
+  if (/samsung/i.test(man)) return '144D';
+  return null;
+}
 
 /** One PCIe device, with its first function (for the class and ids) when the collector fetched it. */
 export function normalizePcieDevice(r: R, fn: R | null): HwPcieDevice {
-  const man = str(r.Manufacturer);
+  const man = named(r.Manufacturer);
   const manIsCode = !!man && /^[0-9a-f]{8}$/i.test(man);
-  const vendorId = pciId(fn?.VendorId) ?? (manIsCode ? pciId(man, 'vendor') : null);
+  const vendorId = pciId(fn?.VendorId) ?? (manIsCode ? pciId(man, 'vendor') : vendorIdFromName(man));
   const deviceId = pciId(fn?.DeviceId, 'device') ?? (manIsCode ? pciId(man, 'device') : null);
   const id = str(r.Id) ?? str(r.Name) ?? 'pcie';
-  const rawName = str(r.Name);
-  const desc = str(r.Description);
+  const rawName = named(r.Name);
+  const desc = named(r.Description);
   const name = rawName && !CODE_NAME.test(rawName) && rawName !== id ? rawName : desc && !AMI_DESC.test(desc) ? desc : null;
   const known = vendorId === '10DE' && deviceId ? NVIDIA_GPUS[deviceId] : undefined;
   const slotObj = obj(obj(obj(r.Slot).Location).PartLocation);
@@ -477,7 +496,7 @@ export function normalizePcieDevice(r: R, fn: R | null): HwPcieDevice {
     id,
     name: name ?? known?.model ?? null,
     manufacturer: man && !manIsCode ? man : vendorId ? (PCI_VENDORS[vendorId] ?? null) : null,
-    model: str(r.Model) ?? known?.model ?? null,
+    model: named(r.Model) ?? known?.model ?? null,
     vendorId,
     deviceId,
     deviceClass: str(fn?.DeviceClass) ?? (str(r.DeviceType) === 'GPU' ? 'DisplayController' : null),
@@ -501,11 +520,13 @@ export function isGpuDevice(d: HwPcieDevice): boolean {
 
 export function gpuFromPcie(d: HwPcieDevice): HwGpu {
   const known = d.vendorId === '10DE' && d.deviceId ? NVIDIA_GPUS[d.deviceId] : undefined;
+  // Gigabyte G-series: "NVIDIA Corporation" and nothing else, so the row at least says what it is
+  const unnamed = d.manufacturer ? `${d.manufacturer.replace(/\s+corporation$/i, '')} GPU (model not reported by the BMC)` : 'GPU (model not reported by the BMC)';
   return {
     health: d.health,
     state: d.state,
     id: d.id,
-    name: d.name ?? known?.model ?? d.model,
+    name: d.name ?? known?.model ?? d.model ?? unnamed,
     manufacturer: d.manufacturer,
     model: known?.model ?? d.model ?? d.name,
     memoryGiB: known?.memoryGiB ?? null,
