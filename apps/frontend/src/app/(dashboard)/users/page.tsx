@@ -127,6 +127,13 @@ export default function UsersPage() {
     onError: (err) => toast.error(serverReason(err)),
   });
 
+  // For someone who has a password and lost it: a one-time link to choose a new one (nobody here learns it)
+  const resetLink = useMutation({
+    mutationFn: (u: OrgUser) => apiPost<{ token: string; expiresAt: string; emailed: boolean }>(`/organizations/${currentOrg?.id}/members/${u.userId}/reset-link`),
+    onSuccess: (res, u) => setInviteLink({ email: u.email, kind: 'reset', ...res }),
+    onError: (err) => toast.error(serverReason(err)),
+  });
+
   const updateRole = useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: Role }) =>
       apiPatch<void>(`/organizations/${currentOrg?.id}/members/${userId}/role`, { role }),
@@ -344,6 +351,17 @@ export default function UsersPage() {
                                 onSelect={() => renewLink.mutate(user)}
                               >
                                 <Link2 className="h-3.5 w-3.5" /> New invitation link
+                              </DropdownMenu.Item>
+                              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                            </>
+                          )}
+                          {user.status === 'ACTIVE' && user.role !== 'CUSTOMER' && (
+                            <>
+                              <DropdownMenu.Item
+                                className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-foreground outline-none hover:bg-accent cursor-pointer"
+                                onSelect={() => resetLink.mutate(user)}
+                              >
+                                <Link2 className="h-3.5 w-3.5" /> Password reset link
                               </DropdownMenu.Item>
                               <DropdownMenu.Separator className="my-1 h-px bg-border" />
                             </>

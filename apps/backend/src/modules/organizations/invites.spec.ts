@@ -23,6 +23,7 @@ describe('Inviting people', () => {
         findUnique: jest.fn(async () => null),
         create: jest.fn(async ({ data }: any) => ({ id: 'm1', ...data, user: { id: data.userId } })),
       },
+      refreshToken: { updateMany: jest.fn(async () => ({ count: 2 })) },
       organization: { findUnique: jest.fn(async () => ({ name: 'Webyne' })) },
     };
     const config = { get: (k: string) => (k === 'app.url' ? 'https://iw.webyne.com' : '0'.repeat(64)) };
@@ -60,6 +61,53 @@ describe('Inviting people', () => {
     // The same link a second time finds nobody
     prisma.user.findFirst.mockResolvedValueOnce(null);
     await expect(invites.accept('a'.repeat(43), { password: 'Rack42Server!' })).rejects.toThrow('not valid any more');
+  });
+
+  it('gives a member who lost their password a reset link, owner/admin accounts only by an owner', async () => {
+    const { prisma, orgs, sendEmail } = setup(null);
+    const members: Record<string, any> = {
+      'owner-amrit': { role: 'OWNER', organization: { name: 'Webyne' }, user: { passwordHash: 'argon2:old', authProvider: 'LOCAL', isActive: true } },
+      'admin-1': { role: 'ADMIN' },
+      'member-fresh': { role: 'MEMBER', organization: { name: 'Webyne' }, user: { passwordHash: null, authProvider: 'LOCAL', isActive: true } },
+      'member-ldap': { role: 'MEMBER', organization: { name: 'Webyne' }, user: { passwordHash: 'x', authProvider: 'LDAP', isActive: true } },
+    };
+    prisma.organizationMember.findUnique.mockImplementation(async ({ where }: any) => members[where.organizationId_userId.userId] ?? null);
+
+    // An admin may not take over the owner's account
+    await expect(orgs.resetLink('org-1', 'owner-amrit', { sub: 'admin-1', username: 'pooja' })).rejects.toThrow('Only an owner');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+
+    const res: any = await orgs.resetLink('org-1', 'owner-amrit', owner);
+    expect(res.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(prisma.user.update.mock.calls[0][0].data.passwordResetToken).toBe(createHash('sha256').update(res.token).digest('hex'));
+    expect((sendEmail.mock.calls[0] as any)[1]).toContain('password');
+    expect((sendEmail.mock.calls[0] as any)[2]).toContain('Choose a new password');
+
+    // Someone who never set a password gets the invitation flow instead; LDAP people have no local password
+    await expect(orgs.resetLink('org-1', 'member-fresh', owner)).rejects.toThrow('New invitation link');
+    await expect(orgs.resetLink('org-1', 'member-ldap', owner)).rejects.toThrow('LDAP');
+    await expect(orgs.resetLink('org-1', 'nobody', owner)).rejects.toThrow('Member not found');
+  });
+
+  it('a reset link changes the password, clears a lockout and signs the old sessions out', async () => {
+    const { prisma, invites } = setup(null);
+    const amrit = { id: 'owner-amrit', email: 'amrit@webyne.com', firstName: 'Amrit', lastName: 'Singh', passwordHash: 'argon2:old', memberships: [{ organization: { id: 'org-1', name: 'Webyne' } }] };
+    prisma.user.findFirst.mockResolvedValue(amrit);
+    expect(await invites.describe('b'.repeat(43))).toMatchObject({ email: 'amrit@webyne.com', reset: true });
+    // The look-up is by hash, for a local account that is active; a password already set no longer excludes it
+    expect(prisma.user.findFirst.mock.calls[0][0].where).toMatchObject({ isActive: true, authProvider: 'LOCAL' });
+    expect(prisma.user.findFirst.mock.calls[0][0].where).not.toHaveProperty('passwordHash');
+
+    const out = await invites.accept('b'.repeat(43), { password: 'Rack42Server!' });
+    expect(out).toEqual({ email: 'amrit@webyne.com', reset: true });
+    expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ passwordHash: 'hashed:Rack42Server!', passwordResetToken: null, failedLoginAttempts: 0, lockedUntil: null }) }));
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({ where: { userId: 'owner-amrit', isRevoked: false }, data: { isRevoked: true } });
+
+    // A first-time invitation does not touch sessions (there are none)
+    prisma.refreshToken.updateMany.mockClear();
+    prisma.user.findFirst.mockResolvedValue({ ...amrit, id: 'new-user', passwordHash: null });
+    expect(await invites.accept('c'.repeat(43), { password: 'Rack42Server!' })).toMatchObject({ reset: false });
+    expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
   });
 
   it('refuses malformed links without asking the database', async () => {

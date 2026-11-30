@@ -262,6 +262,23 @@ export class OrganizationsService {
     return this.invites.issue(userId, m.organization.name, actor?.username);
   }
 
+  /**
+   * One-time link with which a member who lost their password chooses a new one (an admin cannot see or set
+   * it). Same rule as for roles: only an owner can do this for an owner or admin, since the link takes over the account.
+   */
+  async resetLink(orgId: string, userId: string, actor?: Actor & { username?: string }) {
+    const m = await this.prisma.organizationMember.findUnique({
+      where: { organizationId_userId: { organizationId: orgId, userId } },
+      select: { role: true, organization: { select: { name: true } }, user: { select: { passwordHash: true, authProvider: true, isActive: true } } },
+    });
+    if (!m) throw new NotFoundException('Member not found');
+    await this.assertMayAssign(orgId, actor, m.role, null);
+    if (m.user.authProvider !== 'LOCAL') throw new BadRequestException('This person signs in through LDAP / SSO; the password is managed there');
+    if (!m.user.passwordHash) throw new BadRequestException('This person has not set a password yet: use "New invitation link"');
+    if (!m.user.isActive) throw new BadRequestException('This account is suspended; activate it first');
+    return this.invites.issue(userId, m.organization.name, actor?.username, 'reset');
+  }
+
   /** sanjeeb.kumar@webyne.com → "sanjeeb.kumar", or "sanjeeb.kumar2" when taken. */
   private async freeUsername(email: string) {
     const base = email.split('@')[0].replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 40) || 'user';

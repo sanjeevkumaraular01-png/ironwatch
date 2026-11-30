@@ -12,13 +12,19 @@ export interface InviteLink {
   token: string;
   expiresAt: string;
   emailed: boolean;
+  /** 'reset' for someone who has a password and lost it; an invitation otherwise */
+  kind?: 'invite' | 'reset';
 }
 
-/** After inviting someone new: the one-time link to choose their password, to copy or send. */
+/** After inviting someone new, or making a reset link: the one-time link to choose a password, to copy or send. */
 export function InviteLinkDialog({ invite, onClose }: { invite: InviteLink | null; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
+  const reset = invite?.kind === 'reset';
   const url = invite && typeof window !== 'undefined' ? `${window.location.origin}/invite/${invite.token}` : '';
-  const message = invite ? `You are invited to Webyne IronWatch. Choose your password here (works once, until ${format(new Date(invite.expiresAt), 'd MMM')}): ${url}` : '';
+  const until = invite ? format(new Date(invite.expiresAt), 'd MMM') : '';
+  const message = !invite ? '' : reset
+    ? `Your Webyne IronWatch password: choose a new one here (works once, until ${until}): ${url}`
+    : `You are invited to Webyne IronWatch. Choose your password here (works once, until ${until}): ${url}`;
 
   const copy = async () => {
     try {
@@ -37,9 +43,10 @@ export function InviteLinkDialog({ invite, onClose }: { invite: InviteLink | nul
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-6 shadow-xl">
           <div className="mb-3 flex items-start justify-between gap-4">
             <div>
-              <Dialog.Title className="text-lg font-semibold text-foreground">Invitation for {invite?.email}</Dialog.Title>
+              <Dialog.Title className="text-lg font-semibold text-foreground">{reset ? 'Password reset for' : 'Invitation for'} {invite?.email}</Dialog.Title>
               <Dialog.Description className="text-sm text-muted-foreground">
-                Send this link to the person. They choose their own password with it; nobody else learns it. It works once, until {invite && format(new Date(invite.expiresAt), 'd MMM, HH:mm')}.
+                Send this link to the person. They choose {reset ? 'a new password' : 'their own password'} with it; nobody else learns it.
+                {reset && ' Their other signed-in sessions end when they do.'} It works once, until {invite && format(new Date(invite.expiresAt), 'd MMM, HH:mm')}.
               </Dialog.Description>
             </div>
             <Dialog.Close className="rounded-md p-1 text-muted-foreground hover:bg-accent" aria-label="Close">
@@ -60,7 +67,7 @@ export function InviteLinkDialog({ invite, onClose }: { invite: InviteLink | nul
             </button>
           </div>
           <div className="mt-4">
-            <ShareButtons text={message} subject="Your Webyne IronWatch invitation" label="Send to them:" />
+            <ShareButtons text={message} subject={reset ? 'Your Webyne IronWatch password' : 'Your Webyne IronWatch invitation'} label="Send to them:" />
           </div>
         </Dialog.Content>
       </Dialog.Portal>

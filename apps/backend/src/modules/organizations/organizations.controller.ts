@@ -88,6 +88,14 @@ export class OrganizationsController {
     return this.organizationsService.renewInvite(id, userId, user);
   }
 
+  @Post(':id/members/:userId/reset-link')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({ summary: 'One-time link with which a member who lost their password chooses a new one' })
+  resetLink(@Param('id') id: string, @Param('userId') userId: string, @CurrentUser() user: JwtPayload) {
+    ownOrg(id, user);
+    return this.organizationsService.resetLink(id, userId, user);
+  }
+
   @Delete(':id/members/:userId')
   @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Remove member from organization' })

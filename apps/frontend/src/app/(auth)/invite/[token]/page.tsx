@@ -13,6 +13,8 @@ interface Invite {
   firstName: string | null;
   lastName: string | null;
   organization: string | null;
+  /** The account already has a password: this link replaces it */
+  reset?: boolean;
 }
 
 const inputCls =
@@ -22,7 +24,7 @@ const reason = (e: unknown) => {
   return (Array.isArray(m) ? m[0] : m) ?? 'Something went wrong. Try again.';
 };
 
-/** The invitation link: the invited person chooses their name and password, then signs in. */
+/** The invitation link: the invited person chooses their name and password, then signs in. A reset link: just the new password. */
 export default function AcceptInvitePage() {
   const { token } = useParams<{ token: string }>();
   const router = useRouter();
@@ -61,12 +63,14 @@ export default function AcceptInvitePage() {
       </div>
     );
 
+  const reset = !!invite.reset;
+
   if (accept.isSuccess)
     return (
       <div className={`${card} text-center`}>
         <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-400" />
-        <h2 className="mt-3 font-semibold text-white">Your account is ready</h2>
-        <p className="mt-1 text-sm text-slate-400">Sign in with {invite.email} and the password you just chose.</p>
+        <h2 className="mt-3 font-semibold text-white">{reset ? 'Your password is changed' : 'Your account is ready'}</h2>
+        <p className="mt-1 text-sm text-slate-400">Sign in with {invite.email} and the password you just chose.{reset && ' Any other signed-in session has been ended.'}</p>
         <button onClick={() => router.push('/login')} className="mt-4 w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground">
           Sign in
         </button>
@@ -75,9 +79,13 @@ export default function AcceptInvitePage() {
 
   return (
     <div className={card}>
-      <h2 className="font-semibold text-white">Welcome to IronWatch</h2>
+      <h2 className="font-semibold text-white">{reset ? 'Choose a new password' : 'Welcome to IronWatch'}</h2>
       <p className="mt-1 text-sm text-slate-400">
-        You are invited{invite.organization ? ` to ${invite.organization}` : ''} as <span className="text-slate-200">{invite.email}</span>. Choose your password to finish.
+        {reset ? (
+          <>This link resets the password of <span className="text-slate-200">{invite.email}</span>{invite.organization ? ` (${invite.organization})` : ''}. Choose a new one below.</>
+        ) : (
+          <>You are invited{invite.organization ? ` to ${invite.organization}` : ''} as <span className="text-slate-200">{invite.email}</span>. Choose your password to finish.</>
+        )}
       </p>
       <form
         className="mt-5 space-y-4"
@@ -86,7 +94,7 @@ export default function AcceptInvitePage() {
           if (strongEnough && password === again) accept.mutate();
         }}
       >
-        <div className="grid grid-cols-2 gap-3">
+        {!reset && <div className="grid grid-cols-2 gap-3">
           <label htmlFor="inv-first" className="space-y-1.5 text-sm">
             <span className="font-medium text-foreground">First name</span>
             <input id="inv-first" value={first} onChange={(e) => setFirst(e.target.value)} maxLength={60} autoComplete="given-name" className={inputCls} />
@@ -95,7 +103,7 @@ export default function AcceptInvitePage() {
             <span className="font-medium text-foreground">Last name</span>
             <input id="inv-last" value={last} onChange={(e) => setLast(e.target.value)} maxLength={60} autoComplete="family-name" className={inputCls} />
           </label>
-        </div>
+        </div>}
         <label htmlFor="inv-pass" className="block space-y-1.5 text-sm">
           <span className="font-medium text-foreground">Password</span>
           <span className="relative block">
@@ -118,7 +126,7 @@ export default function AcceptInvitePage() {
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-60"
         >
           {accept.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-          Create my account
+          {reset ? 'Set new password' : 'Create my account'}
         </button>
       </form>
     </div>
