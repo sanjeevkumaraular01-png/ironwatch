@@ -264,35 +264,76 @@ describe('MonitoringService', () => {
   // -------------------------------------------------------------------------
 
   describe('getDashboardMetrics()', () => {
-    it('returns aggregate stats including total, online, offline and activeAlerts', async () => {
+    const t = new Date('2026-12-03T10:00:00Z');
+    const reading = (assetId: string, metricType: string, name: string, value: number, status: string | null = null) => ({ assetId, metricType, name, value, status, timestamp: t });
+
+    it('shows the fleet as the BMCs report it: power, inlet, fans, flagged sensors, power state; problems first', async () => {
       prismaMock.asset.findMany.mockResolvedValue([
-        { id: 'a1', hostname: 'h1', status: 'ONLINE' },
-        { id: 'a2', hostname: 'h2', status: 'OFFLINE' },
+        { id: 'a1', hostname: 'h1', ipAddress: '10.0.0.1', status: 'ONLINE', ipmiData: null, redfishData: { powerState: 'On' }, vmwareHostData: null },
+        { id: 'a2', hostname: 'h2', ipAddress: '10.0.0.2', status: 'ONLINE', ipmiData: { powerState: 'on' }, redfishData: null, vmwareHostData: null },
+        { id: 'a3', hostname: null, ipAddress: '10.0.0.3', status: 'OFFLINE', ipmiData: null, redfishData: null, vmwareHostData: null },
       ]);
-      prismaMock.metricReading.findMany
-        .mockResolvedValueOnce([{ assetId: 'a1', value: 50 }])  // CPU
-        .mockResolvedValueOnce([{ assetId: 'a1', value: 75 }]); // MEMORY
+      prismaMock.metricReading.findMany.mockResolvedValue([
+        // h1: Redfish, one PowerControl figure, cool inlet, all fans fine
+        reading('a1', 'POWER_USAGE', 'Server Power Control', 412),
+        reading('a1', 'INLET_TEMP', 'Inlet Temp', 24),
+        reading('a1', 'CPU_TEMP', 'CPU1 Temp', 61),
+        reading('a1', 'FAN_SPEED', 'Fan1', 6000, 'OK'),
+        reading('a1', 'FAN_SPEED', 'Fan2', 6100, 'OK'),
+        // h2: IPMI SDR with both PSU inputs and a total, hot inlet, one stopped fan
+        reading('a2', 'POWER_USAGE', 'PS1 Input Power', 210),
+        reading('a2', 'POWER_USAGE', 'PS2 Input Power', 205),
+        reading('a2', 'POWER_USAGE', 'Total Power', 415),
+        reading('a2', 'INLET_TEMP', 'Inlet Temp', 41),
+        reading('a2', 'FAN_SPEED', 'FAN1', 0, 'ok'),
+        reading('a2', 'FAN_SPEED', 'FAN2', 5400, 'ok'),
+      ]);
       prismaMock.alertEvent.count.mockResolvedValue(2);
 
       const result = await service.getDashboardMetrics('org-1');
 
-      expect(result.totalAssets).toBe(2);
-      expect(result.onlineAssets).toBe(1);
-      expect(result.offlineAssets).toBe(1);
-      expect(result.activeAlerts).toBe(2);
-      expect(result.avgCpuPercent).toBe(50);
-      expect(result.avgMemoryPercent).toBe(75);
+      expect(result).toMatchObject({
+        totalAssets: 3,
+        onlineAssets: 2,
+        offlineAssets: 1,
+        activeAlerts: 2,
+        power: { totalWatts: 827, servers: 2 },
+        hottestInlet: { assetId: 'a2', hostname: 'h2', tempC: 41 },
+        avgInletTempC: 32.5,
+        sensorProblems: { critical: 1, warning: 0 },
+        notReporting: 1,
+        avgCpuPercent: null,
+        avgMemoryPercent: null,
+      });
+      // the critical server first, then the offline one, then the rest
+      expect(result.assets.map((a) => a.id)).toEqual(['a2', 'a3', 'a1']);
+      expect(result.assets[0]).toMatchObject({ powerState: 'ON', powerWatts: 415, inletTempC: 41, fans: { total: 2, stopped: 1 }, problem: 'critical' });
+      expect(result.assets[2]).toMatchObject({ powerState: 'ON', powerWatts: 412, inletTempC: 24, cpuTempC: 61, fans: { total: 2, stopped: 0 }, problem: null, cpu: null, memory: null });
+      expect(result.assets[1]).toMatchObject({ powerState: null, powerWatts: null, inletTempC: null, fans: null, problem: null, lastReadingAt: null });
+      // readings of the last 15 minutes, not 5: the collector runs every 5 and a slow BMC misses one
+      const since: Date = prismaMock.metricReading.findMany.mock.calls[0][0].where.timestamp.gte;
+      expect(Date.now() - since.getTime()).toBeGreaterThan(14 * 60_000);
     });
 
-    it('returns null averages when no metrics exist', async () => {
-      prismaMock.asset.findMany.mockResolvedValue([{ id: 'a1', hostname: 'h1', status: 'ONLINE' }]);
-      prismaMock.metricReading.findMany.mockResolvedValue([]);
+    it('still averages CPU / memory use where an API gives it (Proxmox, vSphere)', async () => {
+      prismaMock.asset.findMany.mockResolvedValue([
+        { id: 'a1', hostname: 'pve1', ipAddress: '10.0.0.1', status: 'ONLINE', ipmiData: null, redfishData: null, vmwareHostData: null },
+        { id: 'a2', hostname: 'pve2', ipAddress: '10.0.0.2', status: 'ONLINE', ipmiData: null, redfishData: null, vmwareHostData: { powerState: 'poweredOn' } },
+      ]);
+      prismaMock.metricReading.findMany.mockResolvedValue([
+        reading('a1', 'CPU_USAGE', 'Node CPU', 50),
+        reading('a1', 'MEMORY_USAGE', 'Node memory', 75),
+        reading('a2', 'CPU_USAGE', 'Node CPU', 30),
+      ]);
       prismaMock.alertEvent.count.mockResolvedValue(0);
 
       const result = await service.getDashboardMetrics('org-1');
 
-      expect(result.avgCpuPercent).toBeNull();
-      expect(result.avgMemoryPercent).toBeNull();
+      expect(result.avgCpuPercent).toBe(40);
+      expect(result.avgMemoryPercent).toBe(75);
+      expect(result.assets.find((a) => a.id === 'a2')).toMatchObject({ powerState: 'ON', cpu: 30, memory: null });
+      expect(result.power).toEqual({ totalWatts: 0, servers: 0 });
+      expect(result.hottestInlet).toBeNull();
     });
   });
 });

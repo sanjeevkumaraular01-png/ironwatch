@@ -6,6 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
+import { DASHBOARD_TYPES, DASHBOARD_WINDOW_MS, DashboardReading, normalizePowerState, summarizeAsset } from './monitoring.dashboard';
 
 export type MetricType = 'CPU' | 'MEMORY' | 'DISK' | 'NETWORK' | 'TEMPERATURE' | 'POWER' | 'FAN';
 
@@ -111,49 +112,79 @@ export class MonitoringService {
     );
   }
 
+  /**
+   * The Monitoring page: the fleet as the BMCs report it in the last 15 minutes (power draw, inlet and
+   * CPU temperature, fans, flagged sensors, power state). CPU / memory use is only known for Proxmox
+   * nodes and vSphere hosts; a BMC does not see the operating system, so for a plain server it is null.
+   */
   async getDashboardMetrics(orgId: string) {
     const assets = await this.prisma.asset.findMany({
       where: { AND: [{ organizationId: orgId }, await this.access.assetWhere()] },
-      select: { id: true, hostname: true, status: true },
+      select: {
+        id: true,
+        hostname: true,
+        ipAddress: true,
+        status: true,
+        ipmiData: { select: { powerState: true } },
+        redfishData: { select: { powerState: true } },
+        vmwareHostData: { select: { powerState: true } },
+      },
     });
-
     const assetIds = assets.map((a) => a.id);
 
-    const since = new Date(Date.now() - 5 * 60 * 1000);
-    const [cpuMetrics, memMetrics, alertCount] = await Promise.all([
+    const since = new Date(Date.now() - DASHBOARD_WINDOW_MS);
+    const [rows, alertCount] = await Promise.all([
       this.prisma.metricReading.findMany({
-        where: { assetId: { in: assetIds }, metricType: 'CPU_USAGE', timestamp: { gte: since } },
+        where: { assetId: { in: assetIds }, metricType: { in: DASHBOARD_TYPES }, timestamp: { gte: since } },
+        select: { assetId: true, metricType: true, name: true, value: true, status: true, timestamp: true },
         orderBy: { timestamp: 'desc' },
-        distinct: ['assetId'],
+        take: 100_000,
       }),
-      this.prisma.metricReading.findMany({
-        where: { assetId: { in: assetIds }, metricType: 'MEMORY_USAGE', timestamp: { gte: since } },
-        orderBy: { timestamp: 'desc' },
-        distinct: ['assetId'],
-      }),
-      this.prisma.alertEvent.count({
-        where: { assetId: { in: assetIds }, status: 'OPEN' },
-      }),
+      this.prisma.alertEvent.count({ where: { assetId: { in: assetIds }, status: 'OPEN' } }),
     ]);
 
-    const avgCpu =
-      cpuMetrics.length > 0 ? cpuMetrics.reduce((sum, m) => sum + m.value, 0) / cpuMetrics.length : null;
+    const byAsset = new Map<string, DashboardReading[]>();
+    for (const r of rows) {
+      const list = byAsset.get(r.assetId);
+      if (list) list.push(r);
+      else byAsset.set(r.assetId, [r]);
+    }
 
-    const avgMem =
-      memMetrics.length > 0 ? memMetrics.reduce((sum, m) => sum + m.value, 0) / memMetrics.length : null;
+    const rank = { critical: 0, warning: 1 } as Record<string, number>;
+    const list = assets
+      .map(({ ipmiData, redfishData, vmwareHostData, ...asset }) => ({
+        ...asset,
+        powerState: normalizePowerState(redfishData?.powerState ?? ipmiData?.powerState ?? vmwareHostData?.powerState),
+        ...summarizeAsset(byAsset.get(asset.id) ?? []),
+      }))
+      .sort(
+        (x, y) =>
+          (rank[x.problem ?? ''] ?? 2) - (rank[y.problem ?? ''] ?? 2) ||
+          Number(y.status === 'OFFLINE') - Number(x.status === 'OFFLINE') ||
+          (x.hostname ?? x.ipAddress ?? '').localeCompare(y.hostname ?? y.ipAddress ?? ''),
+      );
+
+    const avg = (values: number[]) => (values.length ? Math.round((values.reduce((s, v) => s + v, 0) / values.length) * 100) / 100 : null);
+    const withWatts = list.filter((a) => a.powerWatts != null);
+    const inlets = list.filter((a) => a.inletTempC != null);
+    const hottest = inlets.sort((x, y) => y.inletTempC! - x.inletTempC!)[0];
 
     return {
       totalAssets: assets.length,
       onlineAssets: assets.filter((a) => a.status === 'ONLINE').length,
       offlineAssets: assets.filter((a) => a.status === 'OFFLINE').length,
-      avgCpuPercent: avgCpu !== null ? Math.round(avgCpu * 100) / 100 : null,
-      avgMemoryPercent: avgMem !== null ? Math.round(avgMem * 100) / 100 : null,
       activeAlerts: alertCount,
-      assets: assets.map((asset) => ({
-        ...asset,
-        cpu: cpuMetrics.find((m) => m.assetId === asset.id)?.value ?? null,
-        memory: memMetrics.find((m) => m.assetId === asset.id)?.value ?? null,
-      })),
+      /** Sum of the servers' power draw and how many of them report one */
+      power: { totalWatts: withWatts.reduce((s, a) => s + a.powerWatts!, 0), servers: withWatts.length },
+      hottestInlet: hottest ? { assetId: hottest.id, hostname: hottest.hostname ?? hottest.ipAddress, tempC: hottest.inletTempC } : null,
+      avgInletTempC: avg(inlets.map((a) => a.inletTempC!)),
+      sensorProblems: { critical: list.filter((a) => a.problem === 'critical').length, warning: list.filter((a) => a.problem === 'warning').length },
+      /** Servers with no reading in the window (a BMC that answers nothing, or IPMI with no SDR access) */
+      notReporting: list.filter((a) => a.lastReadingAt == null).length,
+      windowMinutes: DASHBOARD_WINDOW_MS / 60_000,
+      avgCpuPercent: avg(list.filter((a) => a.cpu != null).map((a) => a.cpu!)),
+      avgMemoryPercent: avg(list.filter((a) => a.memory != null).map((a) => a.memory!)),
+      assets: list,
     };
   }
 
