@@ -69,6 +69,25 @@ it('makes an owner without 2-step sign-in set it up when the organization requir
     expect(r.orgId).toBe('orgZ');
   });
 
+  it('a token without an organization works in the first organization the person belongs to (IW-AUD-002)', async () => {
+    organizationMember.findFirst.mockResolvedValue({ organizationId: 'orgFirst', role: 'VIEWER' });
+    const r = await strategy.validate(req(), { ...payload, orgId: undefined, orgRole: undefined });
+    expect(r).toMatchObject({ orgId: 'orgFirst', orgRole: 'VIEWER' });
+    expect(organizationMember.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'u1', isActive: true }, orderBy: { joinedAt: 'asc' } }));
+  });
+
+  it('refuses a token without an organization of someone no organization has (it would see every tenant)', async () => {
+    organizationMember.findFirst.mockResolvedValue(null);
+    await expect(strategy.validate(req(), { ...payload, orgId: undefined, orgRole: undefined })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('lets a super admin work without an organization', async () => {
+    user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.c', username: 'a', isActive: true, isSuperAdmin: true });
+    const r = await strategy.validate(req(), { ...payload, orgId: undefined, orgRole: undefined });
+    expect(r.orgId).toBeUndefined();
+    expect(organizationMember.findFirst).not.toHaveBeenCalled();
+  });
+
   it('rejects inactive users', async () => {
     user.findUnique.mockResolvedValue({ id: 'u1', isActive: false });
     await expect(strategy.validate(req(), payload)).rejects.toBeInstanceOf(UnauthorizedException);

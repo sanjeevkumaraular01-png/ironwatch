@@ -258,6 +258,7 @@ export class OrganizationsService {
     });
     if (!m) throw new NotFoundException('Member not found');
     await this.assertMayAssign(orgId, actor, m.role, null);
+    await this.assertAccountIsOurs(orgId, userId, actor);
     if (m.user.passwordHash || m.user.authProvider !== 'LOCAL') throw new BadRequestException('This person has already set a password');
     return this.invites.issue(userId, m.organization.name, actor?.username);
   }
@@ -273,6 +274,7 @@ export class OrganizationsService {
     });
     if (!m) throw new NotFoundException('Member not found');
     await this.assertMayAssign(orgId, actor, m.role, null);
+    await this.assertAccountIsOurs(orgId, userId, actor);
     if (m.user.authProvider !== 'LOCAL') throw new BadRequestException('This person signs in through LDAP / SSO; the password is managed there');
     if (!m.user.passwordHash) throw new BadRequestException('This person has not set a password yet: use "New invitation link"');
     if (!m.user.isActive) throw new BadRequestException('This account is suspended; activate it first');
@@ -321,6 +323,23 @@ export class OrganizationsService {
     const privileged = (r: OrgRole | null) => r === OrgRole.OWNER || r === OrgRole.ADMIN;
     if (privileged(newRole) || privileged(currentRole)) {
       throw new ForbiddenException('Only an owner can give, change or remove the Owner and Admin roles');
+    }
+  }
+
+  /**
+   * A link that sets the password takes over the whole account, so an organization may only make one for
+   * an account that is its alone: not a super administrator, and not someone who also belongs to another
+   * organization (anyone can add an existing email to their own organization). Super admins may.
+   */
+  private async assertAccountIsOurs(orgId: string, userId: string, actor: Actor | undefined) {
+    if (actor?.isSuperAdmin) return;
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isSuperAdmin: true, memberships: { where: { organizationId: { not: orgId } }, select: { organizationId: true }, take: 1 } },
+    });
+    if (!user) throw new NotFoundException('Member not found');
+    if (user.isSuperAdmin || user.memberships.length) {
+      throw new ForbiddenException('This person also belongs to another organization; only they or a super administrator can reset the password');
     }
   }
 

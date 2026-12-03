@@ -89,6 +89,39 @@ describe('Inviting people', () => {
     await expect(orgs.resetLink('org-1', 'nobody', owner)).rejects.toThrow('Member not found');
   });
 
+  it('an organization cannot make a password link for an account that is not its alone (IW-AUD-001)', async () => {
+    const { prisma, orgs } = setup(null);
+    const local = (passwordHash: string | null) => ({ role: 'MEMBER', organization: { name: 'Evil Corp' }, user: { passwordHash, authProvider: 'LOCAL', isActive: true } });
+    const members: Record<string, any> = {
+      'evil-owner': { role: 'OWNER' },
+      'super-admin': local('argon2:x'),
+      'other-org-member': local('argon2:x'),
+      'other-org-pending': local(null),
+      'only-ours': local('argon2:x'),
+    };
+    const users: Record<string, any> = {
+      'super-admin': { isSuperAdmin: true, memberships: [] },
+      'other-org-member': { isSuperAdmin: false, memberships: [{ organizationId: 'org-victim' }] },
+      'other-org-pending': { isSuperAdmin: false, memberships: [{ organizationId: 'org-victim' }] },
+      'only-ours': { isSuperAdmin: false, memberships: [] },
+    };
+    prisma.organizationMember.findUnique.mockImplementation(async ({ where }: any) => members[where.organizationId_userId.userId] ?? null);
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => users[where.id] ?? null);
+    const evilOwner = { sub: 'evil-owner', username: 'evil' };
+
+    // Added by email to their own organization, then a link: that was the takeover
+    await expect(orgs.resetLink('org-evil', 'super-admin', evilOwner)).rejects.toThrow('another organization');
+    await expect(orgs.resetLink('org-evil', 'other-org-member', evilOwner)).rejects.toThrow('another organization');
+    await expect(orgs.renewInvite('org-evil', 'other-org-pending', evilOwner)).rejects.toThrow('another organization');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    // Only memberships elsewhere count
+    expect(prisma.user.findUnique.mock.calls[0][0].select.memberships.where).toEqual({ organizationId: { not: 'org-evil' } });
+
+    // Someone who is only ours still gets one, and a super admin may make one for anybody
+    expect(((await orgs.resetLink('org-evil', 'only-ours', evilOwner)) as any).token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(((await orgs.resetLink('org-evil', 'other-org-member', owner)) as any).token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
   it('a reset link changes the password, clears a lockout and signs the old sessions out', async () => {
     const { prisma, invites } = setup(null);
     const amrit = { id: 'owner-amrit', email: 'amrit@webyne.com', firstName: 'Amrit', lastName: 'Singh', passwordHash: 'argon2:old', memberships: [{ organization: { id: 'org-1', name: 'Webyne' } }] };

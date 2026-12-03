@@ -61,7 +61,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     // or lowering their role takes effect on their next request.
     const header = req.headers['x-organization-id'];
     const requested = typeof header === 'string' && header.trim() ? header.trim() : undefined;
-    const orgId = requested ?? payload.orgId;
+    let orgId = requested ?? payload.orgId;
     let orgRole: typeof payload.orgRole;
     if (orgId) {
       const membership = await this.prisma.organizationMember.findFirst({
@@ -70,6 +70,17 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       });
       if (membership) orgRole = membership.role;
       else if (!user.isSuperAdmin) throw new ForbiddenException('You are not a member of this organization');
+    } else if (!user.isSuperAdmin) {
+      // A token without an organization (e.g. a refreshed one) works in the person's first organization.
+      // Never without one: a missing orgId means "no tenant filter" further down, i.e. every organization's data.
+      const membership = await this.prisma.organizationMember.findFirst({
+        where: { userId: user.id, isActive: true },
+        orderBy: { joinedAt: 'asc' },
+        select: { organizationId: true, role: true },
+      });
+      if (!membership) throw new ForbiddenException('You are not a member of any organization');
+      orgId = membership.organizationId;
+      orgRole = membership.role;
     }
 
     // Organizations can require 2-step sign-in for owners and admins (and super admins working in them)

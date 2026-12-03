@@ -46,7 +46,7 @@ const baseUser = {
   failedLoginAttempts: 0,
   lastLoginAt: null,
   lastLoginIp: null,
-  memberships: [],
+  memberships: [{ organizationId: 'org-1', role: 'MEMBER', organization: { id: 'org-1', name: 'Org', slug: 'org' } }],
 };
 
 const tokenPair = { accessToken: 'access.jwt', refreshToken: 'raw-refresh', expiresIn: 900 };
@@ -166,8 +166,8 @@ describe('AuthService', () => {
         expect.any(String),
         expect.any(String),
         expect.any(Boolean),
-        undefined, // orgId: baseUser has no memberships
-        undefined, // orgRole
+        'org-1', // orgId: the first active membership
+        'MEMBER', // orgRole
         expect.any(Boolean),
         expect.any(String),
       );
@@ -285,6 +285,29 @@ describe('AuthService', () => {
         service.login({ login: 'alice', password: 'correct', mfaCode: '000000' }),
       ).rejects.toThrow(UnauthorizedException);
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // login() – no organization (IW-AUD-002)
+  // -------------------------------------------------------------------------
+
+  it('refuses a correct password of someone no organization has, before 2-step sign-in and without a session', async () => {
+    prismaMock.user.findFirst.mockResolvedValue({ ...baseUser, mfaEnabled: true, mfaSecret: 'S', memberships: [] });
+    await expect(service.login({ login: 'alice', password: 'correct' })).rejects.toThrow(ForbiddenException);
+    expect(prismaMock.session.create).not.toHaveBeenCalled();
+    expect(tokenServiceMock.generateTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('still lets a super admin without an organization in', async () => {
+    prismaMock.user.findFirst.mockResolvedValue({ ...baseUser, isSuperAdmin: true, memberships: [] });
+    expect((await service.login({ login: 'root', password: 'correct' })).tokens).toEqual(tokenPair);
+  });
+
+  it('a wrong password of such an account is still just "Invalid credentials"', async () => {
+    prismaMock.user.findFirst.mockResolvedValue({ ...baseUser, memberships: [] });
+    prismaMock.user.findUnique.mockResolvedValue({ failedLoginAttempts: 0 });
+    argon2.verify.mockResolvedValue(false);
+    await expect(service.login({ login: 'alice', password: 'wrong' })).rejects.toThrow(UnauthorizedException);
   });
 
   // -------------------------------------------------------------------------

@@ -130,6 +130,12 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
+    // Someone no organization has (any longer) is not let in: without an organization nothing would limit
+    // what they see. Checked after the password, so it does not reveal which accounts exist.
+    if (!user.memberships.length && !user.isSuperAdmin) {
+      throw new ForbiddenException('No organization has added you (any longer). Ask an IronWatch administrator.');
+    }
+
     // Validate MFA if enabled
     if (user.mfaEnabled) {
       if (!loginDto.mfaCode) {
