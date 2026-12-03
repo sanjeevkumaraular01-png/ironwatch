@@ -15,6 +15,7 @@ import { CapturingLogger } from './common/ops/ops-registry';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { SecurityService } from './modules/security/security.service';
+import { apiNoStore } from './common/utils/no-store';
 
 /** In production, refuse to start on missing, default or short secrets instead of running insecurely. */
 function assertProductionSecrets() {
@@ -69,6 +70,10 @@ async function bootstrap() {
       crossOriginEmbedderPolicy: false,
     }),
   );
+
+  // API answers carry fleet data, tokens and credentials: never kept by the browser or a proxy.
+  // Downloads and the console proxy that need something else set their own header later.
+  app.use(apiNoStore(`/${apiPrefix.replace(/^\/+|\/+$/g, '')}/`));
 
   // Compression
   app.use(compression());

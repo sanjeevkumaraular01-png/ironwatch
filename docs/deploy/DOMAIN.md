@@ -30,6 +30,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name ironwatch.webyne.com;
+    server_tokens off;               # "Server: nginx", no version / OS
 
     client_max_body_size 0;          # firmware / ISO uploads
     proxy_request_buffering off;
@@ -54,9 +55,14 @@ server {
 ```
 
 `X-Forwarded-For` is set to `$remote_addr` on purpose: the client cannot smuggle its own
-header. IronWatch's nginx appends `127.0.0.1`, and the backend's
-`trust proxy = loopback, uniquelocal` skips both hops and sees the real client address
-(trusted IPs, rate limits, audit log).
+header. IronWatch's nginx trusts it from the host (`set_real_ip_from 127.0.0.1` and the
+Docker range in `nginx/nginx.conf`), so its rate limits and "server itself only" rules
+(`/api/v1/health/ready`) see the real client, and it passes exactly that address on to the
+backend (trusted IPs, backend rate limits, audit log). Do not send `$proxy_add_x_forwarded_for`
+here: the client could then put any address in front.
+
+Security headers (X-Frame-Options, HSTS, ...) are set once, by IronWatch's nginx; do not add
+them in this block too.
 
 Enable and get the certificate (as root):
 
