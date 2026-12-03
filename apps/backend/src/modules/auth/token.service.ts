@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
@@ -7,6 +8,20 @@ import { OrgRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
 import { requestContext } from '../../common/access/access.service';
+import { Tracked } from '../../common/ops/ops-registry';
+
+/**
+ * How a refresh token is stored: SHA-256 of the raw value. The raw value is 64 random bytes, so a
+ * slow password hash adds nothing, and this one can be found through the unique index on tokenHash
+ * instead of trying argon2 on every stored token (which let anyone keep the CPU busy, IW-AUD-006).
+ */
+export const refreshTokenHash = (raw: string) => crypto.createHash('sha256').update(raw).digest('hex');
+
+/** Raw refresh tokens are 128 hex characters; anything else is refused without a database look-up. */
+const RAW_TOKEN = /^[0-9a-f]{128}$/;
+
+/** Tokens issued before the SHA-256 change were stored as argon2 hashes; at most this many are tried. */
+const LEGACY_LIMIT = 20;
 
 export interface TokenPair {
   accessToken: string;
@@ -16,6 +31,8 @@ export interface TokenPair {
 
 @Injectable()
 export class TokenService {
+  private readonly logger = new Logger(TokenService.name);
+
   constructor(
     private jwtService: JwtService,
     private configService: ConfigService,
@@ -49,7 +66,6 @@ export class TokenService {
     });
 
     const refreshTokenRaw = crypto.randomBytes(64).toString('hex');
-    const refreshTokenHash = await argon2.hash(refreshTokenRaw);
     const family = crypto.randomBytes(16).toString('hex');
 
     const userAgent = String(requestContext.getStore()?.req.headers['user-agent'] ?? '');
@@ -61,7 +77,7 @@ export class TokenService {
     await this.prisma.refreshToken.create({
       data: {
         userId,
-        tokenHash: refreshTokenHash,
+        tokenHash: refreshTokenHash(refreshTokenRaw),
         family,
         expiresAt,
       },
@@ -76,8 +92,33 @@ export class TokenService {
     };
   }
 
+  /**
+   * The stored, not revoked refresh token for this raw value (with its user), or null. Old argon2-hashed
+   * tokens are still accepted while they are valid: only those, newest first, at most LEGACY_LIMIT, and
+   * none at all once the last one has expired (30 days after this change).
+   */
+  async findActive(rawToken: string) {
+    if (typeof rawToken !== 'string' || !RAW_TOKEN.test(rawToken)) return null;
+    const row = await this.prisma.refreshToken.findUnique({ where: { tokenHash: refreshTokenHash(rawToken) }, include: { user: true } });
+    if (row) return row.isRevoked ? null : row;
+    const legacy = await this.prisma.refreshToken.findMany({
+      where: { isRevoked: false, expiresAt: { gt: new Date() }, tokenHash: { startsWith: '$argon2' } },
+      include: { user: true },
+      orderBy: { createdAt: 'desc' },
+      take: LEGACY_LIMIT,
+    });
+    for (const entry of legacy) {
+      if (await argon2.verify(entry.tokenHash, rawToken).catch(() => false)) return entry;
+    }
+    return null;
+  }
+
+  /**
+   * Uses up a refresh token found by findActive() and issues a new pair. A token can be used once:
+   * when two requests race with the same token, only the first one gets new tokens.
+   */
   async rotateRefreshToken(
-    rawToken: string,
+    entry: { id: string; expiresAt: Date },
     userId: string,
     email: string,
     username: string,
@@ -85,53 +126,27 @@ export class TokenService {
     orgId?: string,
     orgRole?: OrgRole,
   ): Promise<TokenPair> {
-    const tokens = await this.prisma.refreshToken.findMany({
-      where: { userId, isRevoked: false },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    let matchedToken = null;
-    for (const token of tokens) {
-      const isMatch = await argon2.verify(token.tokenHash, rawToken);
-      if (isMatch) {
-        matchedToken = token;
-        break;
-      }
-    }
-
-    if (!matchedToken) {
-      // Potential token reuse - revoke entire family
-      await this.prisma.refreshToken.updateMany({
-        where: { userId, isRevoked: false },
-        data: { isRevoked: true },
-      });
-      throw new Error('Refresh token is invalid or has been reused');
-    }
-
-    // Revoke used token
-    await this.prisma.refreshToken.update({
-      where: { id: matchedToken.id },
-      data: { isRevoked: true },
-    });
-
-    // Check expiry
-    if (matchedToken.expiresAt < new Date()) {
-      throw new Error('Refresh token has expired');
-    }
-
+    const { count } = await this.prisma.refreshToken.updateMany({ where: { id: entry.id, isRevoked: false }, data: { isRevoked: true } });
+    if (!count) throw new UnauthorizedException('Refresh token has already been used');
+    if (entry.expiresAt < new Date()) throw new UnauthorizedException('Refresh token has expired');
     return this.generateTokenPair(userId, email, username, isSuperAdmin, orgId, orgRole);
+  }
+
+  /** Expired tokens, and revoked ones older than a day, are of no use to anybody: deleted nightly. */
+  @Cron('0 15 2 * * *')
+  @Tracked('Refresh-token cleanup', 'daily 02:15')
+  async pruneRefreshTokens() {
+    const now = Date.now();
+    const { count } = await this.prisma.refreshToken.deleteMany({
+      where: { OR: [{ expiresAt: { lt: new Date(now) } }, { isRevoked: true, createdAt: { lt: new Date(now - 24 * 3600_000) } }] },
+    });
+    if (count) this.logger.log(`Deleted ${count} expired or revoked refresh tokens`);
+    return count;
   }
 
   async revokeAllUserTokens(userId: string): Promise<void> {
     await this.prisma.refreshToken.updateMany({
       where: { userId, isRevoked: false },
-      data: { isRevoked: true },
-    });
-  }
-
-  async revokeToken(tokenHash: string): Promise<void> {
-    await this.prisma.refreshToken.updateMany({
-      where: { tokenHash, isRevoked: false },
       data: { isRevoked: true },
     });
   }

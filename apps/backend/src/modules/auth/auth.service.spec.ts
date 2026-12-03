@@ -70,12 +70,14 @@ const prismaMock = {
   },
   refreshToken: {
     findMany: jest.fn(),
+    update: jest.fn(),
   },
 };
 
 const tokenServiceMock = {
   generateTokenPair: jest.fn().mockResolvedValue(tokenPair),
   rotateRefreshToken: jest.fn().mockResolvedValue(tokenPair),
+  findActive: jest.fn(),
   revokeAllUserTokens: jest.fn().mockResolvedValue(undefined),
 };
 
@@ -336,8 +338,7 @@ describe('AuthService', () => {
     };
 
     beforeEach(() => {
-      prismaMock.refreshToken.findMany.mockResolvedValue([refreshEntry]);
-      argon2.verify.mockResolvedValue(true);
+      tokenServiceMock.findActive.mockResolvedValue(refreshEntry);
     });
 
     it('returns a new token pair', async () => {
@@ -345,26 +346,27 @@ describe('AuthService', () => {
       expect(result).toEqual(tokenPair);
     });
 
-    it('calls TokenService.rotateRefreshToken with correct args', async () => {
+    it('looks the token up once (no argon2 scan of the table) and rotates exactly that row', async () => {
       await service.refreshTokens('raw-refresh-token');
-      expect(tokenServiceMock.rotateRefreshToken).toHaveBeenCalledWith(
-        'raw-refresh-token',
-        'user-1',
-        'alice@example.com',
-        'alice',
-        false,
-      );
+      expect(tokenServiceMock.findActive).toHaveBeenCalledWith('raw-refresh-token');
+      expect(prismaMock.refreshToken.findMany).not.toHaveBeenCalled();
+      expect(argon2.verify).not.toHaveBeenCalled();
+      expect(tokenServiceMock.rotateRefreshToken).toHaveBeenCalledWith(refreshEntry, 'user-1', 'alice@example.com', 'alice', false);
     });
 
-    it('throws UnauthorizedException when no token hash matches', async () => {
-      argon2.verify.mockResolvedValue(false);
+    it('throws UnauthorizedException when the token is unknown or revoked', async () => {
+      tokenServiceMock.findActive.mockResolvedValue(null);
       await expect(service.refreshTokens('bad-token')).rejects.toThrow(UnauthorizedException);
+      expect(tokenServiceMock.rotateRefreshToken).not.toHaveBeenCalled();
     });
 
     it('throws UnauthorizedException when token has expired', async () => {
-      prismaMock.refreshToken.findMany.mockResolvedValue([
-        { ...refreshEntry, expiresAt: new Date(Date.now() - 1000) },
-      ]);
+      tokenServiceMock.findActive.mockResolvedValue({ ...refreshEntry, expiresAt: new Date(Date.now() - 1000) });
+      await expect(service.refreshTokens('raw-token')).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('refuses a switched-off account', async () => {
+      tokenServiceMock.findActive.mockResolvedValue({ ...refreshEntry, user: { ...baseUser, isActive: false } });
       await expect(service.refreshTokens('raw-token')).rejects.toThrow(UnauthorizedException);
     });
   });
@@ -386,6 +388,16 @@ describe('AuthService', () => {
       expect(prismaMock.session.update).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: 'session-1' } }),
       );
+    });
+
+    it('revokes this browser\'s refresh token, but only if it belongs to the caller', async () => {
+      prismaMock.session.update.mockResolvedValue({});
+      tokenServiceMock.findActive.mockResolvedValue({ id: 'rt-9', userId: 'someone-else' });
+      await service.logout('user-1', 'session-1', false, 'raw');
+      expect(prismaMock.refreshToken.update).not.toHaveBeenCalled();
+      tokenServiceMock.findActive.mockResolvedValue({ id: 'rt-1', userId: 'user-1' });
+      await service.logout('user-1', 'session-1', false, 'raw');
+      expect(prismaMock.refreshToken.update).toHaveBeenCalledWith({ where: { id: 'rt-1' }, data: { isRevoked: true } });
     });
 
     it('writes an audit LOGOUT event', async () => {

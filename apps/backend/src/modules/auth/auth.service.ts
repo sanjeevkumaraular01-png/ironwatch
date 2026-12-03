@@ -344,43 +344,16 @@ export class AuthService {
   }
 
 
-  async refreshTokens(rawRefreshToken: string, ipAddress?: string): Promise<TokenPair> {
-    const tokens = await this.prisma.refreshToken.findMany({
-      where: { isRevoked: false },
-      include: { user: true },
-      orderBy: { createdAt: 'desc' },
-      take: 1000,
-    });
+  async refreshTokens(rawRefreshToken: string, _ipAddress?: string): Promise<TokenPair> {
+    // One indexed look-up instead of argon2 over up to 1000 stored tokens (IW-AUD-006)
+    const entry = await this.tokenService.findActive(rawRefreshToken);
+    if (!entry) throw new UnauthorizedException('Invalid refresh token');
+    if (entry.expiresAt < new Date()) throw new UnauthorizedException('Refresh token has expired');
 
-    let matchedEntry = null;
-    for (const entry of tokens) {
-      const isMatch = await argon2.verify(entry.tokenHash, rawRefreshToken);
-      if (isMatch) {
-        matchedEntry = entry;
-        break;
-      }
-    }
+    const user = entry.user;
+    if (!user.isActive) throw new UnauthorizedException('User account is inactive');
 
-    if (!matchedEntry) {
-      throw new UnauthorizedException('Invalid refresh token');
-    }
-
-    if (matchedEntry.expiresAt < new Date()) {
-      throw new UnauthorizedException('Refresh token has expired');
-    }
-
-    const user = matchedEntry.user;
-    if (!user.isActive) {
-      throw new UnauthorizedException('User account is inactive');
-    }
-
-    return this.tokenService.rotateRefreshToken(
-      rawRefreshToken,
-      user.id,
-      user.email,
-      user.username,
-      user.isSuperAdmin,
-    );
+    return this.tokenService.rotateRefreshToken(entry, user.id, user.email, user.username, user.isSuperAdmin);
   }
 
   /** Changes the caller's password; every refresh token and every other session stops working. */
@@ -398,17 +371,9 @@ export class AuthService {
   async logout(userId: string, sessionId?: string, logoutAll = false, rawRefreshToken?: string): Promise<void> {
     // The refresh token of this browser must stop working, or it could mint new access tokens
     if (rawRefreshToken && !logoutAll) {
-      const candidates = await this.prisma.refreshToken.findMany({
-        where: { userId, isRevoked: false },
-        select: { id: true, tokenHash: true },
-        orderBy: { createdAt: 'desc' },
-        take: 50,
-      });
-      for (const c of candidates) {
-        if (await argon2.verify(c.tokenHash, rawRefreshToken).catch(() => false)) {
-          await this.prisma.refreshToken.update({ where: { id: c.id }, data: { isRevoked: true } });
-          break;
-        }
+      const entry = await this.tokenService.findActive(rawRefreshToken);
+      if (entry && entry.userId === userId) {
+        await this.prisma.refreshToken.update({ where: { id: entry.id }, data: { isRevoked: true } });
       }
     }
 

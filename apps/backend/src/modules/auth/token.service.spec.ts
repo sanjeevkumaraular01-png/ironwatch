@@ -14,7 +14,7 @@ const argon2Mock = {
 jest.unstable_mockModule('argon2', () => ({ ...argon2Mock, default: argon2Mock }));
 
 const argon2 = argon2Mock;
-const { TokenService } = await import('./token.service');
+const { TokenService, refreshTokenHash } = await import('./token.service');
 type TokenServiceT = InstanceType<typeof TokenService>;
 
 // ---------------------------------------------------------------------------
@@ -25,8 +25,10 @@ const prismaMock = {
   refreshToken: {
     create: jest.fn(),
     findMany: jest.fn(),
+    findUnique: jest.fn(),
     update: jest.fn(),
     updateMany: jest.fn(),
+    deleteMany: jest.fn(),
   },
 };
 
@@ -99,13 +101,15 @@ describe('TokenService', () => {
       expect(result.refreshToken).not.toBe('hashed_token');
     });
 
-    it('stores the hashed refresh token in the DB', async () => {
-      await service.generateTokenPair('u1', 'u@e.com', 'u', false);
+    it('stores only the SHA-256 of the refresh token (indexed look-up, no argon2)', async () => {
+      const result = await service.generateTokenPair('u1', 'u@e.com', 'u', false);
+      expect(result.refreshToken).toMatch(/^[0-9a-f]{128}$/);
       expect(prismaMock.refreshToken.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ tokenHash: 'hashed_token', userId: 'u1' }),
+          data: expect.objectContaining({ tokenHash: refreshTokenHash(result.refreshToken), userId: 'u1' }),
         }),
       );
+      expect(argon2.hash).not.toHaveBeenCalled();
     });
 
     it('expiresIn for a 15m access token is 900 seconds', async () => {
@@ -115,67 +119,76 @@ describe('TokenService', () => {
   });
 
   // -------------------------------------------------------------------------
-  // rotateRefreshToken
+  // findActive / rotateRefreshToken (IW-AUD-006)
   // -------------------------------------------------------------------------
 
+  describe('findActive()', () => {
+    const raw = 'ab'.repeat(64);
+
+    it('finds a token with one indexed look-up', async () => {
+      prismaMock.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1', isRevoked: false });
+      expect(await service.findActive(raw)).toMatchObject({ id: 'rt-1' });
+      expect(prismaMock.refreshToken.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { tokenHash: refreshTokenHash(raw) } }));
+      expect(argon2.verify).not.toHaveBeenCalled();
+    });
+
+    it('refuses anything that is not a refresh token without asking the database', async () => {
+      for (const bad of ['', 'x'.repeat(5000), 'ZZ'.repeat(64), raw + '0']) expect(await service.findActive(bad)).toBeNull();
+      expect(prismaMock.refreshToken.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('a revoked token is not active and the legacy scan is not run for it', async () => {
+      prismaMock.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1', isRevoked: true });
+      expect(await service.findActive(raw)).toBeNull();
+      expect(prismaMock.refreshToken.findMany).not.toHaveBeenCalled();
+    });
+
+    it('still accepts a valid token from before the change, trying only a few unexpired argon2 rows', async () => {
+      prismaMock.refreshToken.findUnique.mockResolvedValue(null);
+      prismaMock.refreshToken.findMany.mockResolvedValue([{ id: 'old-1', tokenHash: '$argon2id$a' }, { id: 'old-2', tokenHash: '$argon2id$b' }]);
+      argon2.verify.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      expect(await service.findActive(raw)).toMatchObject({ id: 'old-2' });
+      const q = prismaMock.refreshToken.findMany.mock.calls[0][0];
+      expect(q.where).toMatchObject({ isRevoked: false, tokenHash: { startsWith: '$argon2' } });
+      expect(q.where.expiresAt.gt).toBeInstanceOf(Date);
+      expect(q.take).toBeLessThanOrEqual(20);
+    });
+  });
+
   describe('rotateRefreshToken()', () => {
-    const mockToken = {
-      id: 'rt-old',
-      tokenHash: 'hashed_token',
-      userId: 'u1',
-      expiresAt: new Date(Date.now() + 86400 * 1000),
-      family: 'fam-1',
-      isRevoked: false,
-    };
+    const entry = { id: 'rt-old', expiresAt: new Date(Date.now() + 86400 * 1000) };
 
     beforeEach(() => {
-      prismaMock.refreshToken.findMany.mockResolvedValue([mockToken]);
-      prismaMock.refreshToken.update.mockResolvedValue({ ...mockToken, isRevoked: true });
       prismaMock.refreshToken.create.mockResolvedValue({ id: 'rt-new' });
-      argon2.verify.mockResolvedValue(true);
     });
 
-    it('returns a new token pair when the token matches', async () => {
-      const result = await service.rotateRefreshToken('raw-token', 'u1', 'u@e.com', 'u', false);
-      expect(result).toHaveProperty('accessToken');
+    it('revokes the used token and returns a new pair', async () => {
+      prismaMock.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+      const result = await service.rotateRefreshToken(entry, 'u1', 'u@e.com', 'u', false);
       expect(result).toHaveProperty('refreshToken');
+      expect(prismaMock.refreshToken.updateMany).toHaveBeenCalledWith({ where: { id: 'rt-old', isRevoked: false }, data: { isRevoked: true } });
     });
 
-    it('revokes the used token before issuing a new one', async () => {
-      await service.rotateRefreshToken('raw-token', 'u1', 'u@e.com', 'u', false);
-      expect(prismaMock.refreshToken.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'rt-old' },
-          data: { isRevoked: true },
-        }),
-      );
+    it('a token used by a racing request at the same time gives no second pair', async () => {
+      prismaMock.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+      await expect(service.rotateRefreshToken(entry, 'u1', 'u@e.com', 'u', false)).rejects.toThrow('already been used');
+      expect(prismaMock.refreshToken.create).not.toHaveBeenCalled();
     });
 
-    it('revokes ALL user tokens and throws when no match is found (token reuse)', async () => {
-      argon2.verify.mockResolvedValue(false);
-
-      await expect(
-        service.rotateRefreshToken('stolen-token', 'u1', 'u@e.com', 'u', false),
-      ).rejects.toThrow('Refresh token is invalid or has been reused');
-
-      expect(prismaMock.refreshToken.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { userId: 'u1', isRevoked: false },
-          data: { isRevoked: true },
-        }),
-      );
+    it('throws when the token has expired', async () => {
+      prismaMock.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+      await expect(service.rotateRefreshToken({ ...entry, expiresAt: new Date(Date.now() - 1000) }, 'u1', 'u@e.com', 'u', false)).rejects.toThrow('expired');
     });
+  });
 
-    it('throws when the matched token has already expired', async () => {
-      prismaMock.refreshToken.findMany.mockResolvedValue([
-        { ...mockToken, expiresAt: new Date(Date.now() - 1000) },
-      ]);
-      argon2.verify.mockResolvedValue(true);
-      prismaMock.refreshToken.update.mockResolvedValue({});
-
-      await expect(
-        service.rotateRefreshToken('raw-token', 'u1', 'u@e.com', 'u', false),
-      ).rejects.toThrow('Refresh token has expired');
+  describe('pruneRefreshTokens()', () => {
+    it('deletes expired tokens and revoked ones older than a day', async () => {
+      prismaMock.refreshToken.deleteMany.mockResolvedValue({ count: 1083 });
+      expect(await service.pruneRefreshTokens()).toBe(1083);
+      const or = prismaMock.refreshToken.deleteMany.mock.calls[0][0].where.OR;
+      expect(or[0].expiresAt.lt).toBeInstanceOf(Date);
+      expect(or[1]).toMatchObject({ isRevoked: true });
+      expect(Date.now() - or[1].createdAt.lt.getTime()).toBeGreaterThanOrEqual(24 * 3600_000 - 1000);
     });
   });
 
