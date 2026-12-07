@@ -305,6 +305,33 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * The accounts behind the names typed at sign-in: "admin", "Admin" and admin@webyne.com are one
+   * account when they belong to the same user. Names that match nobody count once each (lower case).
+   */
+  private async distinctAccounts(targets: string[]): Promise<Map<string, string>> {
+    const names = [...new Set(targets.map((t) => t.trim().toLowerCase()).filter(Boolean))];
+    const byName = new Map<string, string>();
+    if (names.length > 1) {
+      try {
+        const users = await this.prisma.user.findMany({
+          where: { OR: [{ email: { in: names, mode: 'insensitive' } }, { username: { in: names, mode: 'insensitive' } }] },
+          select: { id: true, email: true, username: true },
+        });
+        for (const u of users) {
+          if (u.email) byName.set(u.email.toLowerCase(), `user:${u.id}`);
+          if (u.username) byName.set(u.username.toLowerCase(), `user:${u.id}`);
+        }
+      } catch {
+        // Without the lookup every name counts on its own, as before
+      }
+    }
+    // account → the first name typed for it (what the incident message shows)
+    const accounts = new Map<string, string>();
+    for (const n of names) if (!accounts.has(byName.get(n) ?? n)) accounts.set(byName.get(n) ?? n, n);
+    return accounts;
+  }
+
   private async detectLoginAttacks(ip: string | null, target: string) {
     const failTypes: SecurityEventType[] = ['LOGIN_FAILED', 'LOGIN_LOCKED'];
     if (ip) {
@@ -313,16 +340,33 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
         where: { sourceIp: ip, type: { in: failTypes }, occurredAt: { gte: since } },
         select: { target: true },
       });
-      const accounts = new Set(recent.map((r) => r.target));
-      if (accounts.size >= SECURITY_RULES.sprayUsernames) {
+      const accounts = await this.distinctAccounts(recent.map((r) => r.target ?? ''));
+      const spray = accounts.size >= SECURITY_RULES.sprayUsernames;
+      if (
+        spray &&
+        accounts.size < SECURITY_RULES.sprayUsernames * 3 &&
+        recent.length < SECURITY_RULES.bruteForceAttempts * 3 &&
+        (await this.knownAddress(ip))
+      ) {
+        // The office trying "admin", "Admin" and the e-mail of a colleague: worth a look, not a reason
+        // to lock everyone behind that address out. Many more accounts from it still block below.
+        await this.raiseIncident({
+          type: 'PASSWORD_SPRAY',
+          severity: 'WARNING',
+          ip,
+          message: `${ip}, an address your team signs in from, tried ${accounts.size} different accounts in ${SECURITY_RULES.bruteForceWindowMin} min (${[...accounts.values()].slice(0, 5).join(', ')}): the address is not blocked`,
+          dedupMinutes: SECURITY_RULES.bruteForceWindowMin,
+          metadata: { accounts: [...accounts.values()].slice(0, 20) },
+        });
+      } else if (spray) {
         await this.raiseIncident({
           type: 'PASSWORD_SPRAY',
           severity: 'CRITICAL',
           ip,
-          message: `${ip} tried ${accounts.size} different accounts in ${SECURITY_RULES.bruteForceWindowMin} min (${[...accounts].slice(0, 5).join(', ')})`,
+          message: `${ip} tried ${accounts.size} different accounts in ${SECURITY_RULES.bruteForceWindowMin} min (${[...accounts.values()].slice(0, 5).join(', ')})`,
           blockMinutes: SECURITY_RULES.loginBlockMin,
           dedupMinutes: SECURITY_RULES.loginBlockMin,
-          metadata: { accounts: [...accounts].slice(0, 20) },
+          metadata: { accounts: [...accounts.values()].slice(0, 20) },
         });
       } else if (
         recent.length >= SECURITY_RULES.bruteForceAttempts &&
@@ -456,6 +500,8 @@ export class SecurityService implements OnModuleInit, OnModuleDestroy {
     const dupe = await this.prisma.securityEvent.findFirst({
       where: {
         type: i.type,
+        // Per severity: a WARNING for the office (no block) must not hide the CRITICAL that blocks
+        severity: i.severity,
         occurredAt: { gte: minutesAgo(i.dedupMinutes) },
         ...(i.ip ? { sourceIp: i.ip } : {}),
         ...(i.target && !i.ip ? { target: i.target } : {}),

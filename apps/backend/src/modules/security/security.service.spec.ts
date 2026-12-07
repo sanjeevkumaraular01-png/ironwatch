@@ -127,6 +127,75 @@ describe('SecurityService', () => {
       expect(types).toContain('PASSWORD_SPRAY');
     });
 
+    it('counts the e-mail, the username and other spellings of one user as one account', async () => {
+      const { prisma, svc } = setup();
+      (prisma as Record<string, unknown>).user = {
+        findMany: jest.fn().mockResolvedValue([{ id: 'u1', email: 'admin@webyne.com', username: 'admin' }]),
+      };
+      prisma.securityEvent.findMany
+        .mockResolvedValueOnce([{ target: 'admin' }, { target: 'Admin' }, { target: 'ADMIN@webyne.com' }])
+        .mockResolvedValueOnce([]);
+
+      await svc.recordLoginFailure({ identifier: 'ADMIN@webyne.com', ip: '45.148.10.22', reason: 'bad_password' });
+
+      const types = prisma.securityEvent.create.mock.calls.map((c) => c[0].data.type);
+      expect(types).toEqual(['LOGIN_FAILED']);
+      expect(prisma.blockedIp.upsert).not.toHaveBeenCalled();
+    });
+
+    it('does not block the office for a few different accounts, only warns', async () => {
+      const { prisma, svc } = setup();
+      (prisma as Record<string, unknown>).session = { count: jest.fn().mockResolvedValue(2) };
+      prisma.securityEvent.findMany
+        .mockResolvedValueOnce([{ target: 'admin' }, { target: 'pooja' }, { target: 'sanjeev@webyne.com' }])
+        .mockResolvedValueOnce([]);
+
+      await svc.recordLoginFailure({ identifier: 'pooja', ip: '150.129.234.34', reason: 'unknown_user' });
+
+      const created = prisma.securityEvent.create.mock.calls.map((c) => c[0].data);
+      expect(created.map((d) => d.type)).toEqual(['LOGIN_FAILED', 'PASSWORD_SPRAY']);
+      expect(created[1].severity).toBe('WARNING');
+      expect(created[1].message).toContain('admin, pooja, sanjeev@webyne.com');
+      expect(prisma.blockedIp.upsert).not.toHaveBeenCalled();
+      expect(svc.isBlocked('150.129.234.34')).toBe(false);
+    });
+
+    it('still blocks the office address when it tries many accounts (9+)', async () => {
+      const { prisma, svc } = setup();
+      (prisma as Record<string, unknown>).session = { count: jest.fn().mockResolvedValue(2) };
+      prisma.securityEvent.findMany
+        .mockResolvedValueOnce(Array.from({ length: 9 }, (_, n) => ({ target: `user${n}` })))
+        .mockResolvedValueOnce([]);
+
+      await svc.recordLoginFailure({ identifier: 'user8', ip: '150.129.234.36', reason: 'unknown_user' });
+
+      expect(prisma.blockedIp.upsert).toHaveBeenCalled();
+    });
+
+    it('still blocks the office address after 15+ failures over a few accounts', async () => {
+      const { prisma, svc } = setup();
+      (prisma as Record<string, unknown>).session = { count: jest.fn().mockResolvedValue(2) };
+      prisma.securityEvent.findMany
+        .mockResolvedValueOnce(Array.from({ length: 15 }, (_, n) => ({ target: ['admin', 'root', 'ops'][n % 3] })))
+        .mockResolvedValueOnce([]);
+
+      await svc.recordLoginFailure({ identifier: 'ops', ip: '150.129.234.37', reason: 'unknown_user' });
+
+      expect(prisma.blockedIp.upsert).toHaveBeenCalled();
+    });
+
+    it('an earlier warning for the office does not hide the incident that blocks', async () => {
+      const { prisma, svc } = setup();
+      prisma.securityEvent.findMany
+        .mockResolvedValueOnce(Array.from({ length: 15 }, () => ({ target: 'admin' })))
+        .mockResolvedValueOnce([]);
+
+      await svc.recordLoginFailure({ identifier: 'admin', ip: '45.148.10.23', reason: 'bad_password' });
+
+      const dedupe = prisma.securityEvent.findFirst.mock.calls.map((c) => c[0].where);
+      expect(dedupe).toContainEqual(expect.objectContaining({ type: 'BRUTE_FORCE', severity: 'CRITICAL' }));
+    });
+
     it('never auto-blocks the local machine', async () => {
       const { prisma, svc } = setup();
       prisma.securityEvent.findMany
