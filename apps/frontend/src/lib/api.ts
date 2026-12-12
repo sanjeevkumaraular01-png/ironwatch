@@ -31,16 +31,40 @@ function readStorage(key: string): string | null {
   return v;
 }
 
-let isRefreshing = false;
-let refreshSubscribers: Array<(token: string) => void> = [];
+/**
+ * The session is in httpOnly cookies the page cannot read (IW-AUD-008). Builds before that kept the
+ * tokens in localStorage, where any script could take them: remove those copies.
+ */
+export function forgetStoredTokens() {
+  try {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+  } catch {
+    // storage unavailable
+  }
+}
+if (typeof window !== 'undefined') forgetStoredTokens();
 
-function subscribeTokenRefresh(cb: (token: string) => void) {
+let isRefreshing = false;
+let refreshSubscribers: Array<(ok: boolean) => void> = [];
+
+function subscribeTokenRefresh(cb: (ok: boolean) => void) {
   refreshSubscribers.push(cb);
 }
 
-function onTokenRefreshed(token: string) {
-  refreshSubscribers.forEach((cb) => cb(token));
+function onTokenRefreshed(ok: boolean) {
+  refreshSubscribers.forEach((cb) => cb(ok));
   refreshSubscribers = [];
+}
+
+/** New cookies from the refresh-token cookie; true when the session goes on. */
+export async function refreshSession(): Promise<boolean> {
+  try {
+    const r = await api.post<ApiResponse<{ expiresIn?: number }>>('/auth/refresh', {}, { _retry: true } as never);
+    return r.status === 200;
+  } catch {
+    return false;
+  }
 }
 
 const api: AxiosInstance = axios.create({
@@ -48,21 +72,19 @@ const api: AxiosInstance = axios.create({
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    // The backend accepts cookie-authenticated changes only with this header (CSRF, IW-AUD-017)
+    'X-Requested-With': 'IronWatch',
   },
   // Slow BMCs (iDRAC7) need up to 45 s for a Redfish read behind the API
   timeout: 60000,
 });
 
-// Request interceptor - attach auth token
+// Request interceptor - the organization being worked in (the session itself is the cookie)
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     if (typeof window !== 'undefined') {
-      const token = readStorage('access_token');
       const orgId = readStorage('org_id');
 
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
       if (orgId) {
         config.headers['X-Organization-Id'] = orgId;
       }
@@ -98,51 +120,29 @@ api.interceptors.response.use(
 
     if (error.response?.status === 401 && !originalRequest._retry) {
       if (isRefreshing) {
-        return new Promise((resolve) => {
-          subscribeTokenRefresh((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`;
-            resolve(api(originalRequest));
-          });
+        return new Promise((resolve, reject) => {
+          subscribeTokenRefresh((ok) => (ok ? resolve(api(originalRequest)) : reject(error)));
         });
       }
 
       originalRequest._retry = true;
       isRefreshing = true;
 
+      // The httpOnly refresh_token cookie gives new cookies; the request then goes again with them
+      const ok = await refreshSession();
+      isRefreshing = false;
+      onTokenRefreshed(ok);
+      if (ok) return api(originalRequest);
+
       try {
-        // Backend falls back to the httpOnly refresh_token cookie when the body is empty
-        const refreshToken = readStorage('refresh_token');
-        const response = await api.post<ApiResponse<{ accessToken: string; refreshToken: string }>>(
-          '/auth/refresh',
-          refreshToken ? { refreshToken } : {},
-        );
-
-        if (!response.data?.data?.accessToken) {
-          throw new Error('Refresh did not return an access token');
-        }
-
-        const { accessToken, refreshToken: newRefreshToken } = response.data.data;
-        localStorage.setItem('access_token', accessToken);
-        if (newRefreshToken) {
-          localStorage.setItem('refresh_token', newRefreshToken);
-        }
-
-        onTokenRefreshed(accessToken);
-        isRefreshing = false;
-
-        originalRequest.headers.Authorization = `Bearer ${accessToken}`;
-        return api(originalRequest);
-      } catch {
-        isRefreshing = false;
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('refresh_token');
         localStorage.removeItem('org_id');
-
-        if (typeof window !== 'undefined') {
-          window.location.href = '/login';
-        }
-        return Promise.reject(error);
+      } catch {
+        // storage unavailable
       }
+      if (typeof window !== 'undefined') {
+        window.location.href = '/login';
+      }
+      return Promise.reject(error);
     }
 
     return Promise.reject(error);

@@ -16,9 +16,25 @@ interface TokenClaims {
   isSuperAdmin?: boolean;
 }
 
+/** One cookie from a Cookie header ("a=1; access_token=x" → x). */
+export function cookieValue(header: string | undefined, name: string): string | undefined {
+  for (const part of (header ?? '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(i + 1).trim());
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
- * Org-scoped real-time channel. Clients connect to the default namespace with
- * `auth: { token }` and `query: { orgId }` (see apps/frontend/src/hooks/use-socket.ts).
+ * Org-scoped real-time channel. The web UI connects with its session cookie (it keeps no token in
+ * JavaScript, IW-AUD-008) and `query: { orgId }`; the phone app and scripts send `auth: { token }` or
+ * a Bearer header (see apps/frontend/src/hooks/use-socket.ts).
  */
 @WebSocketGateway({ cors: { origin: '*' } })
 export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -31,7 +47,14 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   ) {}
 
   async handleConnection(client: Socket) {
-    const token = (client.handshake.auth?.token as string | undefined) || this.bearerFromHeader(client);
+    let token = (client.handshake.auth?.token as string | undefined) || this.bearerFromHeader(client);
+    if (!token) {
+      // The cookie is sent by any page of the same site (the BMC console subdomain too): accept it only
+      // from the IronWatch origin, like the CORS rule for the API (cross-site WebSocket hijacking)
+      const cookie = cookieValue(client.handshake.headers.cookie, 'access_token');
+      if (cookie && this.originAllowed(client)) token = cookie;
+      else if (cookie) this.logger.warn(`Rejected socket ${client.id}: cookie sign-in from origin ${client.handshake.headers.origin ?? '(none)'}`);
+    }
     if (!token) {
       client.disconnect(true);
       return;
@@ -87,6 +110,23 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   emitToUser(userId: string, event: string, payload: unknown) {
     this.server?.to(`user:${userId}`).emit(event, payload);
+  }
+
+  /** The page's origin is the IronWatch UI: listed in CORS_ORIGIN, or the host the socket was opened on. */
+  private originAllowed(client: Socket): boolean {
+    const origin = client.handshake.headers.origin;
+    if (!origin) return false;
+    const allowed = this.configService
+      .get<string>('app.corsOrigin', 'http://localhost:3000')
+      .split(',')
+      .map((o) => o.trim().replace(/\/+$/, ''))
+      .filter(Boolean);
+    if (allowed.includes(origin.replace(/\/+$/, ''))) return true;
+    try {
+      return new URL(origin).host === client.handshake.headers.host;
+    } catch {
+      return false;
+    }
   }
 
   private bearerFromHeader(client: Socket): string | undefined {

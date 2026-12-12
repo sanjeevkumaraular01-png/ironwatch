@@ -8,8 +8,9 @@ import { useAuthStore } from '@/stores/auth.store';
 
 interface SsoResponse {
   user: Parameters<ReturnType<typeof useAuthStore.getState>['setAuth']>[0];
-  tokens: { accessToken: string; refreshToken: string };
-  organizations: Parameters<ReturnType<typeof useAuthStore.getState>['setAuth']>[3];
+  /** Only the lifetime: the session is in httpOnly cookies */
+  tokens?: { expiresIn?: number };
+  organizations: Parameters<ReturnType<typeof useAuthStore.getState>['setAuth']>[1];
 }
 
 /**
@@ -35,7 +36,7 @@ export default function SsoPage() {
       .post<{ data: SsoResponse }>('/auth/sso', { token })
       .then(({ data }) => {
         const r = data.data;
-        setAuth(r.user, r.tokens.accessToken, r.tokens.refreshToken, r.organizations ?? []);
+        setAuth(r.user, r.organizations ?? []);
         router.replace('/portal');
       })
       .catch((e: { response?: { data?: { message?: string } } }) => {

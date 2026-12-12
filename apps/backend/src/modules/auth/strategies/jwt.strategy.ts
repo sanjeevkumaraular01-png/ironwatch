@@ -5,6 +5,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import type { Request } from 'express';
 import type { JwtPayload } from '../interfaces/jwt-payload.interface';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { assertCookieRequestFromApp, hasBearer } from '../../../common/utils/web-client';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -28,6 +29,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(req: Request, payload: JwtPayload): Promise<JwtPayload> {
+    // Signed in by the cookie alone (the browser): a change must come from the IronWatch app (CSRF, IW-AUD-017)
+    if (!hasBearer(req)) assertCookieRequestFromApp(req);
+
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       select: {

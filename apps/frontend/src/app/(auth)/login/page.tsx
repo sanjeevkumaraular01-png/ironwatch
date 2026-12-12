@@ -6,7 +6,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { api } from '@/lib/api';
+import { api, refreshSession } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
 import type { User, Organization } from '@/stores/auth.store';
 import { Eye, EyeOff, Loader2, Server, Shield } from 'lucide-react';
@@ -28,7 +28,8 @@ type LdapLoginData = z.infer<typeof ldapLoginSchema>;
 
 interface LoginResponse {
   user: User;
-  tokens: { accessToken: string; refreshToken: string; expiresIn?: number } | null;
+  /** The web UI gets only the lifetime: the session is in httpOnly cookies (IW-AUD-008) */
+  tokens: { expiresIn?: number } | null;
   organizations: Organization[];
   requiresMfa?: boolean;
 }
@@ -68,28 +69,17 @@ export default function LoginPage() {
   const [resuming, setResuming] = useState(false);
   useEffect(() => {
     if (!hydrated || !authed) return;
-    let refreshToken: string | null = null;
-    try {
-      refreshToken = localStorage.getItem('refresh_token');
-    } catch {
-      return;
-    }
-    if (!refreshToken || refreshToken === 'undefined') return;
     setResuming(true);
-    api
-      .post<{ data: { accessToken: string; refreshToken?: string } }>('/auth/refresh', { refreshToken }, { _retry: true } as never)
-      .then((r) => {
-        const d = r.data.data;
-        localStorage.setItem('access_token', d.accessToken);
-        if (d.refreshToken) localStorage.setItem('refresh_token', d.refreshToken);
-        useAuthStore.setState({ accessToken: d.accessToken });
+    // The httpOnly refresh cookie (7 days, 30 in the phone app) gives a new access cookie
+    void refreshSession().then((ok) => {
+      if (ok) {
         const back = new URLSearchParams(window.location.search).get('callbackUrl');
         router.replace(back && back.startsWith('/') && !back.startsWith('//') ? back : '/dashboard');
-      })
-      .catch(() => {
+      } else {
         void useAuthStore.getState().clearAuth();
         setResuming(false);
-      });
+      }
+    });
   }, [hydrated, authed, router]);
 
   const handleLogin = async (data: LoginFormData) => {
@@ -119,11 +109,11 @@ export default function LoginPage() {
         return;
       }
 
-      if (!res.tokens?.accessToken) {
+      if (!res.tokens) {
         toast.error('Login succeeded but no session token was returned');
         return;
       }
-      setAuth(res.user, res.tokens.accessToken, res.tokens.refreshToken, res.organizations ?? []);
+      setAuth(res.user, res.organizations ?? []);
       toast.success(`Welcome back, ${res.user.firstName || res.user.username}!`);
       // Customer portal users land in their portal
       router.push(res.organizations?.[0]?.role === 'CUSTOMER' ? '/portal' : '/dashboard');
@@ -143,11 +133,11 @@ export default function LoginPage() {
         toast.info('Enter the 6-digit code from your authenticator app');
         return;
       }
-      if (!res.tokens?.accessToken) {
+      if (!res.tokens) {
         toast.error('Login succeeded but no session token was returned');
         return;
       }
-      setAuth(res.user, res.tokens.accessToken, res.tokens.refreshToken, res.organizations ?? []);
+      setAuth(res.user, res.organizations ?? []);
       toast.success(`Welcome, ${res.user.firstName || res.user.username}!`);
       // Customer portal users land in their portal
       router.push(res.organizations?.[0]?.role === 'CUSTOMER' ? '/portal' : '/dashboard');

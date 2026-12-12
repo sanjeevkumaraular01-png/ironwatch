@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { api } from '@/lib/api';
+import { api, forgetStoredTokens } from '@/lib/api';
 
 export interface User {
   id: string;
@@ -23,8 +23,6 @@ export interface Organization {
 
 export interface AuthState {
   user: User | null;
-  accessToken: string | null;
-  refreshToken: string | null;
   currentOrgId: string | null;
   organizations: Organization[];
   isAuthenticated: boolean;
@@ -33,7 +31,8 @@ export interface AuthState {
   hasHydrated: boolean;
 
   setHasHydrated: (value: boolean) => void;
-  setAuth: (user: User, accessToken: string, refreshToken: string, organizations: Organization[]) => void;
+  /** After sign-in: the session itself is in httpOnly cookies the page cannot read (IW-AUD-008) */
+  setAuth: (user: User, organizations: Organization[]) => void;
   setCurrentOrg: (orgId: string) => void;
   clearAuth: () => void;
   updateUser: (user: Partial<User>) => void;
@@ -44,8 +43,6 @@ export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
       user: null,
-      accessToken: null,
-      refreshToken: null,
       currentOrgId: null,
       organizations: [],
       isAuthenticated: false,
@@ -54,11 +51,9 @@ export const useAuthStore = create<AuthState>()(
 
       setHasHydrated: (value) => set({ hasHydrated: value }),
 
-      setAuth: (user, accessToken, refreshToken, organizations) => {
-        // Store tokens in localStorage for axios interceptor
+      setAuth: (user, organizations) => {
         if (typeof window !== 'undefined') {
-          localStorage.setItem('access_token', accessToken);
-          localStorage.setItem('refresh_token', refreshToken);
+          forgetStoredTokens();
           if (organizations[0]?.id) {
             localStorage.setItem('org_id', organizations[0].id);
           }
@@ -66,8 +61,6 @@ export const useAuthStore = create<AuthState>()(
 
         set({
           user,
-          accessToken,
-          refreshToken,
           organizations,
           currentOrgId: organizations[0]?.id || null,
           isAuthenticated: true,
@@ -89,15 +82,12 @@ export const useAuthStore = create<AuthState>()(
         }
 
         if (typeof window !== 'undefined') {
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
+          forgetStoredTokens();
           localStorage.removeItem('org_id');
         }
 
         set({
           user: null,
-          accessToken: null,
-          refreshToken: null,
           currentOrgId: null,
           organizations: [],
           isAuthenticated: false,
@@ -116,21 +106,6 @@ export const useAuthStore = create<AuthState>()(
     {
       name: 'nexusbmc-auth',
       storage: createJSONStorage(() => localStorage),
-      // accessToken is not persisted in this store; the API client keeps it under
-      // "access_token". Restore it on hydration so the live-update socket reconnects
-      // after a page reload instead of staying off until the next login.
-      merge: (persisted, current) => {
-        const merged = { ...current, ...(persisted as Partial<AuthState>) };
-        if (merged.isAuthenticated && !merged.accessToken) {
-          try {
-            const token = localStorage.getItem('access_token');
-            if (token && token !== 'undefined' && token !== 'null') merged.accessToken = token;
-          } catch {
-            // storage unavailable: the socket stays off until the next login
-          }
-        }
-        return merged;
-      },
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);
       },

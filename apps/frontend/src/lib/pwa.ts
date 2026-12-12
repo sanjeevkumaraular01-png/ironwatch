@@ -115,7 +115,7 @@ export async function disablePush() {
 /** On each app start: tells IronWatch this device is still subscribed (and to whom it now belongs). */
 async function resyncPush() {
   try {
-    if (!pushSupported() || Notification.permission !== 'granted' || !localStorage.getItem('access_token')) return;
+    if (!pushSupported() || Notification.permission !== 'granted' || !JSON.parse(localStorage.getItem('nexusbmc-auth') ?? '{}')?.state?.isAuthenticated) return;
     if (sessionStorage.getItem('iw-push-synced')) return;
     const sub = await currentSubscription();
     if (!sub) return;

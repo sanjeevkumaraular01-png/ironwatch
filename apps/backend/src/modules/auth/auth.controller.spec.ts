@@ -59,6 +59,7 @@ function fakeRes() {
 function fakeReq(overrides: Partial<{ ip: string; headers: Record<string, string>; cookies: Record<string, string> }> = {}) {
   return {
     ip: '127.0.0.1',
+    method: 'POST',
     headers: { 'user-agent': 'jest-test' },
     cookies: {},
     ...overrides,
@@ -258,5 +259,56 @@ describe('AuthController', () => {
       expect(result.backupCodes).toEqual(['BACKUP1']);
       expect(authServiceMock.verifyAndEnableMfa).toHaveBeenCalledWith('user-1', '123456');
     });
+  });
+});
+
+describe('AuthController: the web UI keeps the session in cookies only (IW-AUD-008, IW-AUD-017)', () => {
+  const rotated = { accessToken: 'access.2', refreshToken: 'raw-refresh-2', expiresIn: 900, refreshExpiresAt: new Date(Date.now() + 30 * 86_400_000) };
+  const service = {
+    ...authServiceMock,
+    login: jest.fn().mockResolvedValue({ ...authResult, tokens: rotated }),
+    refreshTokens: jest.fn().mockResolvedValue(rotated),
+    ldapLogin: jest.fn().mockResolvedValue({ ...authResult, tokens: rotated }),
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const controller = new AuthController(service as any);
+  const web = { 'user-agent': 'Mozilla/5.0', 'x-requested-with': 'IronWatch' };
+
+  it('gives the web UI only the lifetime: the tokens stay in httpOnly cookies', async () => {
+    const res = fakeRes();
+    const result = await controller.login({ login: 'alice', password: 'pw' }, fakeReq({ headers: web }) as any, res as any);
+    expect(result.tokens).toEqual({ expiresIn: 900 });
+    expect(res._cookies).toMatchObject({ access_token: 'access.2', refresh_token: 'raw-refresh-2' });
+  });
+
+  it('still returns the tokens to the phone app and scripts (no app header)', async () => {
+    const result = await controller.login({ login: 'alice', password: 'pw' }, fakeReq() as any, fakeRes() as any);
+    expect(result.tokens).toEqual({ accessToken: 'access.2', refreshToken: 'raw-refresh-2', expiresIn: 900 });
+  });
+
+  it('sets the rotated refresh token as the new cookie on every refresh, for as long as it lives', async () => {
+    const res = fakeRes();
+    const result = await controller.refresh({}, fakeReq({ headers: web, cookies: { refresh_token: 'raw-refresh' } }) as any, res as any);
+    expect(result).toEqual({ expiresIn: 900 });
+    const refreshCall = res.cookie.mock.calls.find((c: unknown[]) => c[0] === 'refresh_token');
+    expect(refreshCall?.[1]).toBe('raw-refresh-2');
+    expect((refreshCall?.[2] as { maxAge: number; path: string }).path).toBe('/api/v1/auth');
+    expect((refreshCall?.[2] as { maxAge: number }).maxAge).toBeGreaterThan(29 * 86_400_000);
+  });
+
+  it('refuses a refresh by the cookie alone from a page that is not the app', async () => {
+    await expect(controller.refresh({}, fakeReq({ cookies: { refresh_token: 'victim-refresh' } }) as any, fakeRes() as any)).rejects.toThrow(/did not come from the IronWatch app/);
+    expect(service.refreshTokens).not.toHaveBeenCalledWith('victim-refresh', expect.anything());
+  });
+
+  it('accepts a refresh token in the body (the phone app) without the header', async () => {
+    const result = await controller.refresh({ refreshToken: 'a'.repeat(128) }, fakeReq() as any, fakeRes() as any);
+    expect(result).toMatchObject({ accessToken: 'access.2', refreshToken: 'raw-refresh-2' });
+  });
+
+  it('sets the refresh cookie for directory (LDAP) sign-in too', async () => {
+    const res = fakeRes();
+    await controller.ldapLogin({ username: 'alice', password: 'pw' } as any, fakeReq({ headers: web }) as any, res as any);
+    expect(res._cookies).toMatchObject({ access_token: 'access.2', refresh_token: 'raw-refresh-2' });
   });
 });

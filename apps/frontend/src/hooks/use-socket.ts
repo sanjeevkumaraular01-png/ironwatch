@@ -5,6 +5,7 @@ import { io, Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
+import { refreshSession } from '@/lib/api';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
@@ -14,16 +15,17 @@ function socketUrl(): string {
 }
 
 let socketInstance: Socket | null = null;
+/** Last time a refused socket renewed the session and tried again (at most once a minute) */
+let lastRenewal = 0;
 
 export function useSocket() {
   const queryClient = useQueryClient();
-  const accessToken = useAuthStore((s) => s.accessToken);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const currentOrgId = useAuthStore((s) => s.currentOrgId);
   const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {
-    if (!isAuthenticated || !accessToken) {
+    if (!isAuthenticated) {
       if (socketInstance) {
         socketInstance.disconnect();
         socketInstance = null;
@@ -32,8 +34,9 @@ export function useSocket() {
     }
 
     if (!socketInstance) {
+      // Signed in by the session cookie (the page holds no token, IW-AUD-008)
       socketInstance = io(socketUrl(), {
-        auth: { token: accessToken },
+        withCredentials: true,
         query: { orgId: currentOrgId },
         transports: ['websocket', 'polling'],
         reconnection: true,
@@ -50,6 +53,13 @@ export function useSocket() {
 
     socketInstance.on('disconnect', (reason) => {
       console.log('[Socket] Disconnected:', reason);
+      // The server refuses a socket whose 15-minute access cookie ran out: renew it once and reconnect
+      if (reason === 'io server disconnect' && Date.now() - lastRenewal > 60_000) {
+        lastRenewal = Date.now();
+        void refreshSession().then((ok) => {
+          if (ok) socketInstance?.connect();
+        });
+      }
     });
 
     socketInstance.on('asset:update', (data: { assetId: string; changes: Record<string, unknown> }) => {
@@ -119,7 +129,7 @@ export function useSocket() {
         socketInstance.off('maintenance:changed');
       }
     };
-  }, [isAuthenticated, accessToken, currentOrgId, queryClient]);
+  }, [isAuthenticated, currentOrgId, queryClient]);
 
   const emit = useCallback((event: string, data?: unknown) => {
     socketRef.current?.emit(event, data);

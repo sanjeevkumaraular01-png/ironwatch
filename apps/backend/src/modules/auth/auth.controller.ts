@@ -22,9 +22,34 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { PortalRoute } from '../../common/decorators/portal-route.decorator';
 import { OrgRole } from '@prisma/client';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
+import type { TokenPair } from './token.service';
+import { assertCookieRequestFromApp, isWebClient } from '../../common/utils/web-client';
 
 /** Scope of the refresh-token cookie: the auth endpoints that need it (refresh, logout). */
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The session lives in httpOnly cookies: the access token for every API call, the refresh token only
+ * for /auth. A refresh rotates the refresh token, so its cookie is set again each time.
+ */
+function setSessionCookies(req: Request, res: Response, tokens: TokenPair) {
+  const base = { httpOnly: true, secure: req.secure, sameSite: 'strict' as const }; // secure behind HTTPS (trust proxy)
+  res.cookie('access_token', tokens.accessToken, { ...base, maxAge: tokens.expiresIn * 1000 });
+  const refreshMs = tokens.refreshExpiresAt ? Math.max(0, tokens.refreshExpiresAt.getTime() - Date.now()) : WEEK_MS;
+  // Sent to /auth/refresh and /auth/logout (which revokes it), nowhere else
+  res.cookie('refresh_token', tokens.refreshToken, { ...base, path: REFRESH_COOKIE_PATH, maxAge: refreshMs });
+}
+
+/**
+ * The web UI keeps no token in JavaScript (IW-AUD-008): it gets only the lifetime, the cookies carry the
+ * rest. The phone app and API scripts (no X-Requested-With: IronWatch) still get the tokens in the body.
+ */
+function tokensFor(req: Request, tokens: TokenPair): Partial<TokenPair> {
+  if (isWebClient(req)) return { expiresIn: tokens.expiresIn };
+  const { refreshExpiresAt: _refreshExpiresAt, ...body } = tokens;
+  return body;
+}
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -50,20 +75,8 @@ export class AuthController {
     );
 
     if (!result.requiresMfa && result.tokens) {
-      res.cookie('access_token', result.tokens.accessToken, {
-        httpOnly: true,
-        secure: req.secure, // true behind HTTPS (trust proxy reads X-Forwarded-Proto)
-        sameSite: 'strict',
-        maxAge: result.tokens.expiresIn * 1000,
-      });
-      res.cookie('refresh_token', result.tokens.refreshToken, {
-        httpOnly: true,
-        secure: req.secure, // true behind HTTPS (trust proxy reads X-Forwarded-Proto)
-        sameSite: 'strict',
-        // Sent to /auth/refresh and /auth/logout (which revokes it), nowhere else
-        path: REFRESH_COOKIE_PATH,
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
+      setSessionCookies(req, res, result.tokens);
+      return { ...result, tokens: tokensFor(req, result.tokens) };
     }
 
     return result;
@@ -76,20 +89,8 @@ export class AuthController {
   @ApiOperation({ summary: 'Sign in to the customer portal with a one-time link from the billing system' })
   async sso(@Body() dto: SsoLoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const result = await this.authService.ssoLogin(dto.token, req.ip, req.headers['user-agent']);
-    res.cookie('access_token', result.tokens.accessToken, {
-      httpOnly: true,
-      secure: req.secure,
-      sameSite: 'strict',
-      maxAge: result.tokens.expiresIn * 1000,
-    });
-    res.cookie('refresh_token', result.tokens.refreshToken, {
-      httpOnly: true,
-      secure: req.secure,
-      sameSite: 'strict',
-      path: REFRESH_COOKIE_PATH,
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-    return result;
+    setSessionCookies(req, res, result.tokens);
+    return { ...result, tokens: tokensFor(req, result.tokens) };
   }
 
   @Public()
@@ -112,12 +113,9 @@ export class AuthController {
     const result = await this.authService.ldapLogin(dto, req.ip, req.headers['user-agent']);
 
     if (result.tokens) {
-      res.cookie('access_token', result.tokens.accessToken, {
-        httpOnly: true,
-        secure: req.secure, // true behind HTTPS (trust proxy reads X-Forwarded-Proto)
-        sameSite: 'strict',
-        maxAge: result.tokens.expiresIn * 1000,
-      });
+      // The refresh cookie too: without it a directory user was signed out after 15 minutes
+      setSessionCookies(req, res, result.tokens);
+      return { ...result, tokens: tokensFor(req, result.tokens) };
     }
 
     return result;
@@ -132,21 +130,17 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
+    const fromCookie = !dto.refreshToken;
     const refreshToken = dto.refreshToken || req.cookies?.refresh_token;
     if (!refreshToken) {
       throw new UnauthorizedException('Refresh token is required');
     }
+    // The cookie alone: only the IronWatch app may use it (a forged refresh would revoke the session)
+    if (fromCookie) assertCookieRequestFromApp(req);
 
     const tokens = await this.authService.refreshTokens(refreshToken, req.ip);
-
-    res.cookie('access_token', tokens.accessToken, {
-      httpOnly: true,
-      secure: req.secure, // true behind HTTPS (trust proxy reads X-Forwarded-Proto)
-      sameSite: 'strict',
-      maxAge: tokens.expiresIn * 1000,
-    });
-
-    return tokens;
+    setSessionCookies(req, res, tokens);
+    return tokensFor(req, tokens);
   }
 
   @PortalRoute()

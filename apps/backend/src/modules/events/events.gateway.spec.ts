@@ -65,3 +65,42 @@ describe('EventsGateway', () => {
     expect(c.join).toHaveBeenCalledWith('org:orgZ');
   });
 });
+
+describe('EventsGateway: the web UI signs in with its session cookie (IW-AUD-008)', () => {
+  const findFirst = jest.fn().mockResolvedValue({ role: 'ADMIN' });
+  const config = { get: (key: string) => (key === 'app.corsOrigin' ? 'https://ironwatch.webyne.com' : SECRET) };
+  const gateway = new EventsGateway(config as never, { organizationMember: { findFirst } } as never);
+  const cookieClient = (origin: string | undefined, host = 'ironwatch.webyne.com') => ({
+    id: 'sock2',
+    handshake: {
+      auth: {},
+      query: { orgId: 'orgA' },
+      headers: { cookie: `theme=dark; access_token=${token({ sub: 'u1', orgId: 'orgA' })}`, host, ...(origin ? { origin } : {}) },
+    },
+    data: {} as Record<string, unknown>,
+    join: jest.fn(),
+    disconnect: jest.fn(),
+  });
+
+  it('accepts the cookie from the IronWatch origin', async () => {
+    const c = cookieClient('https://ironwatch.webyne.com');
+    await gateway.handleConnection(c as never);
+    expect(c.join).toHaveBeenCalledWith('org:orgA');
+    expect(c.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('refuses the cookie from the BMC console subdomain or with no origin (cross-site WebSocket hijacking)', async () => {
+    for (const origin of ['https://console.ironwatch.webyne.com', undefined]) {
+      const c = cookieClient(origin);
+      await gateway.handleConnection(c as never);
+      expect(c.disconnect).toHaveBeenCalled();
+      expect(c.join).not.toHaveBeenCalled();
+    }
+  });
+
+  it('accepts the page on the same host as the socket (development, other hostnames)', async () => {
+    const c = cookieClient('http://localhost:3000', 'localhost:3000');
+    await gateway.handleConnection(c as never);
+    expect(c.join).toHaveBeenCalledWith('org:orgA');
+  });
+});

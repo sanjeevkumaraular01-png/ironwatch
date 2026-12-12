@@ -27,6 +27,8 @@ export interface TokenPair {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
+  /** When the refresh token stops working (7 days, 30 for the phone app): the refresh cookie lives as long */
+  refreshExpiresAt?: Date;
 }
 
 @Injectable()
@@ -89,6 +91,7 @@ export class TokenService {
       expiresIn: this.parseExpirySeconds(
         this.configService.get<string>('jwt.expiresIn', '15m'),
       ),
+      refreshExpiresAt: expiresAt,
     };
   }
 
