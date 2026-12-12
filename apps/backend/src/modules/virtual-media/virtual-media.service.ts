@@ -1,14 +1,14 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
-import { bmcHostOf } from '../../common/utils/bmc-host';
 import { ConfigService } from '@nestjs/config';
+import { bmcHostOf } from '../../common/utils/bmc-host';
 import axios, { AxiosInstance } from 'axios';
-import * as https from 'https';
 import { basename } from 'path';
 import { MountStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaginationDto, paginate } from '../../common/dto/pagination.dto';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
+import { RedfishService } from '../redfish/redfish.service';
 
 const NO_REDFISH_NOTE = 'Tracked in Webyne IronWatch only: asset has no Redfish credentials, so the BMC was not told to attach the image';
 
@@ -30,6 +30,7 @@ export class VirtualMediaService {
     private readonly assetsService: AssetsService,
     private readonly credentialsService: CredentialsService,
     private readonly configService: ConfigService,
+    private readonly redfish: RedfishService,
   ) {}
 
   async uploadMedia(orgId: string, file: Express.Multer.File, name: string, userId: string) {
@@ -74,22 +75,17 @@ export class VirtualMediaService {
     return `${base}/uploads/virtual-media/${basename(filePath)}`;
   }
 
-  private async redfishClient(assetId: string): Promise<AxiosInstance | null> {
-    const asset = await this.prisma.asset.findUnique({ where: { id: assetId } });
-    const host = asset && bmcHostOf(asset);
-    if (!host) return null;
+  /**
+   * The BMC client of the Redfish module (IW-AUD-004): through the server's DC agent when it has one,
+   * the private-address policy otherwise, pinned to the BMC. Null when the server has no Redfish login
+   * or no address, then the mount is only tracked in IronWatch.
+   */
+  private async redfishClient(assetId: string, orgId: string): Promise<AxiosInstance | null> {
+    const asset = await this.prisma.asset.findFirst({ where: { id: assetId, organizationId: orgId }, select: { hostname: true, ipmiAddress: true, ipAddress: true } });
+    if (!asset || !bmcHostOf(asset)) return null;
     const creds = await this.credentialsService.findByAsset(assetId);
-    const cred = creds.find((c) => c.type === 'REDFISH');
-    if (!cred) return null;
-    const password = await this.credentialsService.decryptPassword(cred.id);
-    const port = cred.port || 443;
-    return axios.create({
-      baseURL: `${port === 443 ? 'https' : 'http'}://${host}:${port}/redfish/v1`,
-      auth: { username: cred.username ?? '', password },
-      httpsAgent: new https.Agent({ rejectUnauthorized: false }),
-      timeout: 20000,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    if (!creds.some((c) => c.type === 'REDFISH')) return null;
+    return this.redfish.openClient(assetId, orgId, 20_000);
   }
 
   /** Finds the first CD/DVD-capable VirtualMedia resource under the first Manager. */
@@ -125,7 +121,13 @@ export class VirtualMediaService {
 
     let status: MountStatus = 'MOUNTED';
     let errorMessage: string | null = null;
-    const client = await this.redfishClient(assetId);
+    let client: AxiosInstance | null = null;
+    try {
+      client = await this.redfishClient(assetId, orgId);
+    } catch (err) {
+      await this.prisma.virtualMediaMount.update({ where: { id: mount.id }, data: { status: 'ERROR', errorMessage: redfishError(err) } });
+      throw err;
+    }
     if (client) {
       try {
         const slot = await this.findMediaSlot(client);
@@ -167,7 +169,10 @@ export class VirtualMediaService {
     }
 
     let note: string | null = null;
-    const client = await this.redfishClient(mount.assetId);
+    const client = await this.redfishClient(mount.assetId, orgId).catch((err: unknown) => {
+      note = `BMC eject not sent (record cleared anyway): ${redfishError(err)}`;
+      return null;
+    });
     if (client) {
       try {
         const slot = await this.findMediaSlot(client);

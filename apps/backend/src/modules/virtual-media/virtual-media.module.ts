@@ -5,6 +5,7 @@ import { extname, join } from 'path';
 import { VirtualMediaService } from './virtual-media.service';
 import { VirtualMediaController } from './virtual-media.controller';
 import { AssetsModule } from '../assets/assets.module';
+import { RedfishModule } from '../redfish/redfish.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { AssetsModule } from '../assets/assets.module';
       },
     }),
     AssetsModule,
+    RedfishModule,
   ],
   controllers: [VirtualMediaController],
   providers: [VirtualMediaService],

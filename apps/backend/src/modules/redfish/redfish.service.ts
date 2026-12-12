@@ -1,12 +1,14 @@
 import { BadGatewayException, Injectable, NotFoundException, InternalServerErrorException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { bmcHostOf } from '../../common/utils/bmc-host';
 import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios';
+import * as http from 'http';
 import * as https from 'https';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
 import { BmcBreaker, UNREACHABLE } from './bmc-breaker';
 import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
+import { bmcLookup, pinToBmc } from '../../common/utils/bmc-http';
 
 export type RedfishPowerAction = 'On' | 'ForceOff' | 'GracefulShutdown' | 'ForceRestart' | 'GracefulRestart';
 
@@ -147,17 +149,22 @@ export class RedfishService {
     const breakerKey = `${asset.agentId ?? 'direct'}|${endpoint}`;
     this.breaker.assertClosed(breakerKey, `BMC ${host}`);
 
-    const client = axios.create({
-      baseURL: baseUrl,
-      auth: { username: as ? as.username : cred.username ?? '', password },
-      // Servers in a remote DC are reached through that DC's agent; TLS still ends at the BMC
-      httpsAgent: asset.agentId ? this.tunnel.httpsAgentFor(asset.agentId) : new https.Agent({ rejectUnauthorized: false }),
-      ...(asset.agentId && { httpAgent: this.tunnel.httpAgentFor(asset.agentId) }),
-      proxy: false,
-      // iDRAC7/8 can take 20-40 s to build /Systems; shorter limits made power state and power actions fail
-      timeout: 45000,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    // Pinned to this BMC: links and redirects the BMC hands out cannot send the stored login elsewhere
+    const client = pinToBmc(
+      axios.create({
+        baseURL: baseUrl,
+        auth: { username: as ? as.username : cred.username ?? '', password },
+        // Servers in a remote DC are reached through that DC's agent; TLS still ends at the BMC.
+        // Direct sockets re-check the address policy when they resolve the name (DNS rebinding).
+        httpsAgent: asset.agentId ? this.tunnel.httpsAgentFor(asset.agentId) : new https.Agent({ rejectUnauthorized: false, lookup: bmcLookup }),
+        httpAgent: asset.agentId ? this.tunnel.httpAgentFor(asset.agentId) : new http.Agent({ lookup: bmcLookup }),
+        proxy: false,
+        // iDRAC7/8 can take 20-40 s to build /Systems; shorter limits made power state and power actions fail
+        timeout: 45000,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      baseUrl,
+    );
 
     // Remember whether the BMC answers at all (any HTTP answer counts as reachable)
     client.interceptors.response.use(

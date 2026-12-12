@@ -7,6 +7,7 @@ import { FirmwareService } from './firmware.service';
 import { FirmwareController } from './firmware.controller';
 import { FirmwareProcessor } from './firmware.processor';
 import { AssetsModule } from '../assets/assets.module';
+import { RedfishModule } from '../redfish/redfish.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { AssetsModule } from '../assets/assets.module';
       limits: { fileSize: 512 * 1024 * 1024 }, // 512 MB
     }),
     AssetsModule,
+    RedfishModule,
   ],
   controllers: [FirmwareController],
   providers: [FirmwareService, FirmwareProcessor],

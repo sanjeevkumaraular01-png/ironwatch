@@ -3,9 +3,11 @@ import { impliedAddresses } from '../../common/utils/bmc-host';
 import { AssetType, CredentialType, Prisma } from '@prisma/client';
 import axios from 'axios';
 import * as https from 'https';
+import { isIP } from 'net';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccessService } from '../../common/access/access.service';
 import { assertDirectBmcAllowed } from '../../common/utils/network-policy';
+import { bmcLookup, pinToBmc } from '../../common/utils/bmc-http';
 import { AssetsService } from '../assets/assets.service';
 import { CredentialsService } from '../assets/credentials.service';
 import { AgentTunnelService } from '../agents/agent-tunnel.service';
@@ -168,9 +170,12 @@ export class OnboardingService {
       await assertDirectBmcAllowed(host);
     }
     const port = t.port ?? 443;
-    const httpsAgent = agentId ? this.tunnel.httpsAgentFor(agentId) : new https.Agent({ rejectUnauthorized: false });
-    const get = (path: string) =>
-      axios.get(`https://${host}:${port}${path}`, { auth: { username: t.username, password: t.password }, httpsAgent, proxy: false, timeout: 25_000, validateStatus: () => true });
+    const httpsAgent = agentId ? this.tunnel.httpsAgentFor(agentId) : new https.Agent({ rejectUnauthorized: false, lookup: bmcLookup });
+    // Pinned to the address being tested: the Systems link comes from the BMC, and "@other-host/..." or an
+    // absolute URL in it must not carry the typed login anywhere else (IW-AUD-005)
+    const baseUrl = `https://${isIP(host) === 6 ? `[${host}]` : host}:${port}/redfish/v1`;
+    const client = pinToBmc(axios.create({ baseURL: baseUrl, auth: { username: t.username, password: t.password }, httpsAgent, proxy: false, timeout: 25_000, validateStatus: () => true }), baseUrl);
+    const get = (path: string) => client.get(path);
     try {
       const systems = await get('/redfish/v1/Systems');
       if (systems.status === 401 || systems.status === 403) return { ok: false, error: 'The BMC refused the login: wrong username or password' };

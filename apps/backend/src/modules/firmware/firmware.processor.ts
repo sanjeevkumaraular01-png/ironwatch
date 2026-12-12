@@ -1,13 +1,11 @@
 import { Logger } from '@nestjs/common';
-import { bmcHostOf } from '../../common/utils/bmc-host';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import type { Job } from 'bullmq';
 import axios, { AxiosInstance } from 'axios';
-import * as https from 'https';
 import { basename } from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CredentialsService } from '../assets/credentials.service';
+import { RedfishService } from '../redfish/redfish.service';
 import { FirmwareService } from './firmware.service';
 
 interface FlashJobData {
@@ -25,7 +23,7 @@ export class FirmwareProcessor extends WorkerHost {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly credentialsService: CredentialsService,
+    private readonly redfish: RedfishService,
     private readonly firmwareService: FirmwareService,
     private readonly configService: ConfigService,
   ) {
@@ -50,7 +48,7 @@ export class FirmwareProcessor extends WorkerHost {
     }
 
     try {
-      const client = await this.buildRedfishClient(update.assetId, bmcHostOf(update.asset) ?? null);
+      const client = await this.redfishClient(update.assetId, update.asset.organizationId);
       await this.firmwareService.setProgress(updateId, 10);
 
       const updateService = await client.get('/UpdateService');
@@ -85,23 +83,16 @@ export class FirmwareProcessor extends WorkerHost {
     }
   }
 
-  private async buildRedfishClient(assetId: string, host: string | null): Promise<AxiosInstance> {
-    if (!host) throw new Error('Asset has no BMC or IP address configured');
-    const creds = await this.credentialsService.findByAsset(assetId);
-    const cred = creds.find((c) => c.type === 'REDFISH') || creds.find((c) => c.type === 'IPMI');
-    if (!cred) throw new Error('No Redfish credentials configured for asset; flashing requires the BMC UpdateService');
-
-    const password = await this.credentialsService.decryptPassword(cred.id);
-    const port = cred.port || 443;
-    return axios.create({
-      baseURL: `${port === 443 ? 'https' : 'http'}://${host}:${port}/redfish/v1`,
-      auth: { username: cred.username ?? '', password },
-      httpsAgent: new https.Agent({ rejectUnauthorized: false }),
-      timeout: 30000,
-      headers: { 'Content-Type': 'application/json' },
-      maxRedirects: 0,
-      validateStatus: (s) => s >= 200 && s < 400,
-    });
+  /**
+   * The same BMC client as every other Redfish call (IW-AUD-004): through the server's DC agent when it
+   * has one, the private-address policy otherwise, and pinned to the BMC so a task Location or action
+   * target that names another host is not followed there.
+   */
+  private async redfishClient(assetId: string, orgId: string): Promise<AxiosInstance> {
+    const client = await this.redfish.openClient(assetId, orgId, 30_000);
+    client.defaults.maxRedirects = 0;
+    client.defaults.validateStatus = (s) => s >= 200 && s < 400;
+    return client;
   }
 
   private async pollTask(client: AxiosInstance, taskPath: string, updateId: string) {
